@@ -1,0 +1,30 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    match /mosque_settings/{settingId} {
+      allow read, write: if isValidId(settingId);
+    }
+
+    match /muawineen/{muawinId} {
+      allow read, write: if isValidId(muawinId);
+    }
+
+    match /transactions/{transactionId} {
+      allow read, write: if isValidId(transactionId);
+    }
+
+    match /audit_logs/{logId} {
+      allow read, create: if isValidId(logId);
+      allow update, delete: if false;
+    }
+  }
+}

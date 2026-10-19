@@ -1,0 +1,76 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-urdu: 'Noto Nastaliq Urdu', 'Noto Sans Arabic', 'Amiri', serif;
+    --font-hindi: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
+    --font-english: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    font-family: var(--font-english);
+  }
+
+  [dir="rtl"] {
+    font-family: var(--font-urdu);
+  }
+
+  [lang="hi"] {
+    font-family: var(--font-hindi);
+  }
+}
+
+.font-urdu {
+  font-family: var(--font-urdu);
+}
+
+.font-hindi {
+  font-family: var(--font-hindi);
+}
+
+.font-arabic {
+  font-family: 'Amiri', serif;
+}
+
+@media print {
+  @page {
+    margin: 8mm;
+    size: auto;
+  }
+  
+  *, *::before, *::after {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .no-print {
+    display: none !important;
+  }
+  
+  .print-only {
+    display: block !important;
+  }
+  
+  body {
+    background: white !important;
+    color: #0f172a !important;
+  }
+
+  /* When printing from modal, isolate the printable element */
+  body:has(#printable-receipt) header,
+  body:has(#printable-receipt) footer,
+  body:has(#printable-receipt) main,
+  body:has(#printable-receipt) .no-print,
+  body:has(#printable-report) header,
+  body:has(#printable-report) footer,
+  body:has(#printable-report) main,
+  body:has(#printable-report) .no-print {
+    display: none !important;
+  }
+
+  .fixed.inset-0 {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+  }
+}

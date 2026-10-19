@@ -1,0 +1,258 @@
+{
+  "entities": {
+    "MosqueSettings": {
+      "title": "Mosque Settings",
+      "description": "General settings and configuration for the mosque committee",
+      "type": "object",
+      "properties": {
+        "mosqueNameUrdu": {
+          "type": "string",
+          "description": "Mosque name in Urdu",
+          "maxLength": 150
+        },
+        "mosqueNameHindi": {
+          "type": "string",
+          "description": "Mosque name in Hindi",
+          "maxLength": 150
+        },
+        "mosqueNameEnglish": {
+          "type": "string",
+          "description": "Mosque name in English",
+          "maxLength": 150
+        },
+        "address": {
+          "type": "string",
+          "description": "Address or location of the mosque",
+          "maxLength": 300
+        },
+        "phone": {
+          "type": "string",
+          "description": "Contact phone or WhatsApp number",
+          "maxLength": 30
+        },
+        "defaultCurrency": {
+          "type": "string",
+          "description": "Currency code symbol",
+          "enum": ["INR", "PKR", "USD", "SAR", "AED", "BDT"],
+          "maxLength": 10
+        },
+        "treasurerName": {
+          "type": "string",
+          "description": "Name of the Treasurer / Khazanchi",
+          "maxLength": 100
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Timestamp when settings were last modified",
+          "maxLength": 50
+        }
+      },
+      "required": ["mosqueNameEnglish", "defaultCurrency"]
+    },
+    "Muawin": {
+      "title": "Muawin (Patron Donor)",
+      "description": "Monthly or recurring donor/helper registered with the mosque",
+      "type": "object",
+      "properties": {
+        "serialNo": {
+          "type": "string",
+          "description": "Serial registration number (e.g. M-101)",
+          "maxLength": 50
+        },
+        "name": {
+          "type": "string",
+          "description": "Full name of the Muawin",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "description": "Phone or WhatsApp number for receipts and reminders",
+          "maxLength": 30
+        },
+        "address": {
+          "type": "string",
+          "description": "Mohalla, ward, or street address",
+          "maxLength": 250
+        },
+        "monthlyPledge": {
+          "type": "number",
+          "description": "Committed recurring pledge amount per interval"
+        },
+        "pledgeInterval": {
+          "type": "string",
+          "description": "Interval frequency of pledge",
+          "enum": ["monthly", "quarterly", "yearly", "onetime"],
+          "maxLength": 20
+        },
+        "status": {
+          "type": "string",
+          "description": "Active or Inactive membership status",
+          "enum": ["active", "inactive"],
+          "maxLength": 20
+        },
+        "joinDate": {
+          "type": "string",
+          "description": "Date joined as Muawin (YYYY-MM-DD)",
+          "maxLength": 30
+        },
+        "notes": {
+          "type": "string",
+          "description": "Additional notes or remarks",
+          "maxLength": 500
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "User UID who registered the donor",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp",
+          "maxLength": 50
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp",
+          "maxLength": 50
+        }
+      },
+      "required": ["name", "monthlyPledge", "status"]
+    },
+    "Transaction": {
+      "title": "Income or Expense Transaction",
+      "description": "Financial entry representing fund income or expense voucher",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "description": "Transaction type",
+          "enum": ["income", "expense"],
+          "maxLength": 15
+        },
+        "fundBucket": {
+          "type": "string",
+          "description": "Specific fund category bucket",
+          "enum": ["general", "construction", "zakat_sadaqah", "welfare", "ramadan_eid", "utilities"],
+          "maxLength": 30
+        },
+        "category": {
+          "type": "string",
+          "description": "Financial head or category",
+          "maxLength": 80
+        },
+        "amount": {
+          "type": "number",
+          "description": "Transaction monetary amount"
+        },
+        "date": {
+          "type": "string",
+          "description": "Date of transaction (YYYY-MM-DD)",
+          "maxLength": 30
+        },
+        "paymentMode": {
+          "type": "string",
+          "description": "Method of payment",
+          "enum": ["cash", "upi_online", "bank_transfer", "cheque"],
+          "maxLength": 25
+        },
+        "donorOrPayeeName": {
+          "type": "string",
+          "description": "Name of donor (income) or payee/vendor (expense)",
+          "maxLength": 150
+        },
+        "muawinId": {
+          "type": "string",
+          "description": "Optional ID of associated Muawin",
+          "maxLength": 128
+        },
+        "monthCovered": {
+          "type": "string",
+          "description": "Month covered for recurring pledge (YYYY-MM)",
+          "maxLength": 20
+        },
+        "receiptOrVoucherNo": {
+          "type": "string",
+          "description": "Receipt slip or voucher reference number",
+          "maxLength": 50
+        },
+        "notes": {
+          "type": "string",
+          "description": "Explanation or description of transaction",
+          "maxLength": 500
+        },
+        "recordedBy": {
+          "type": "string",
+          "description": "Name of recorder or treasurer",
+          "maxLength": 100
+        },
+        "recordedByUid": {
+          "type": "string",
+          "description": "Auth UID of the recorder",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp",
+          "maxLength": 50
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last update timestamp",
+          "maxLength": 50
+        }
+      },
+      "required": ["type", "fundBucket", "category", "amount", "date", "paymentMode", "donorOrPayeeName"]
+    },
+    "AuditLog": {
+      "title": "Audit Log",
+      "description": "Audit trail log entry for operations",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "description": "Operation type (create, update, delete)",
+          "maxLength": 50
+        },
+        "entityType": {
+          "type": "string",
+          "description": "Entity affected (muawin, transaction, settings)",
+          "maxLength": 50
+        },
+        "summary": {
+          "type": "string",
+          "description": "Human readable action summary",
+          "maxLength": 250
+        },
+        "userEmail": {
+          "type": "string",
+          "description": "User who performed action",
+          "maxLength": 100
+        },
+        "timestamp": {
+          "type": "string",
+          "description": "Action timestamp",
+          "maxLength": 50
+        }
+      },
+      "required": ["action", "entityType", "summary", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/mosque_settings/{settingId}": {
+      "schema": { "$ref": "MosqueSettings" },
+      "description": "Mosque committee configuration and general details"
+    },
+    "/muawineen/{muawinId}": {
+      "schema": { "$ref": "Muawin" },
+      "description": "Directory of registered Muawineen (monthly/recurring donors)"
+    },
+    "/transactions/{transactionId}": {
+      "schema": { "$ref": "Transaction" },
+      "description": "Ledger of all mosque income and expense entries"
+    },
+    "/audit_logs/{logId}": {
+      "schema": { "$ref": "AuditLog" },
+      "description": "System audit trail logs for transparency and auditing"
+    }
+  }
+}

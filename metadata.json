@@ -1,0 +1,6 @@
+{
+  "name": "Masjid & Muawineen Fund Tracker",
+  "description": "Multilingual income, expense, and Muawineen funding manager for mosques with real-time cloud data synchronization in Urdu, Hindi, and English.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

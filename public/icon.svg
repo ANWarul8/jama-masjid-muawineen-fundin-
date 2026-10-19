@@ -1,0 +1,226 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Gradients -->
+    <linearGradient id="outerGreenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#046345" />
+      <stop offset="50%" stop-color="#05885c" />
+      <stop offset="100%" stop-color="#02422e" />
+    </linearGradient>
+
+    <linearGradient id="goldGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#fef08a" />
+      <stop offset="35%" stop-color="#f59e0b" />
+      <stop offset="70%" stop-color="#d97706" />
+      <stop offset="100%" stop-color="#b45309" />
+    </linearGradient>
+
+    <linearGradient id="skyGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#38bdf8" />
+      <stop offset="45%" stop-color="#bae6fd" />
+      <stop offset="75%" stop-color="#f0f9ff" />
+      <stop offset="100%" stop-color="#e0f2fe" />
+    </linearGradient>
+
+    <linearGradient id="handBlueGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0284c7" />
+      <stop offset="100%" stop-color="#0369a1" />
+    </linearGradient>
+
+    <linearGradient id="handGreenGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#16a34a" />
+      <stop offset="100%" stop-color="#15803d" />
+    </linearGradient>
+
+    <filter id="dropShadow" x="-10%" y="-10%" width="120%" height="120%">
+      <feDropShadow dx="0" dy="4" stdDeviation="6" flood-color="#000000" flood-opacity="0.25" />
+    </filter>
+
+    <filter id="glowGold" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="3" result="glow" />
+      <feComposite in="SourceGraphic" in2="glow" operator="over" />
+    </filter>
+  </defs>
+
+  <!-- Base Circle (Solid Background) -->
+  <rect width="512" height="512" rx="108" fill="#ffffff" />
+
+  <!-- Outer Dark Green Ring (from Muawineen Logo) -->
+  <circle cx="256" cy="256" r="248" fill="url(#outerGreenGrad)" />
+  <circle cx="256" cy="256" r="236" fill="none" stroke="url(#goldGrad)" stroke-width="4" />
+  <circle cx="256" cy="256" r="230" fill="#ffffff" />
+  <circle cx="256" cy="256" r="222" fill="none" stroke="#05885c" stroke-width="3" />
+
+  <!-- Outer Ring Text Paths -->
+  <!-- Top Arch Path for Urdu Calligraphy -->
+  <path id="topArch" d="M 56 256 A 200 200 0 0 1 456 256" fill="none" />
+  <!-- Bottom Arch Path for English Dahrpur Bhagalpur -->
+  <path id="bottomArch" d="M 456 256 A 200 200 0 0 1 56 256" fill="none" />
+
+  <!-- Top Urdu Text: جامع مسجد و معاونین فنڈنگ -->
+  <text font-family="'Noto Nastaliq Urdu', 'Amiri', serif" font-size="25" font-weight="bold" fill="#046345">
+    <textPath href="#topArch" startOffset="50%" text-anchor="middle">
+      جامع مسجد و معاونین فنڈنگ ڈہرپور
+    </textPath>
+  </text>
+
+  <!-- Bottom English Text: JAMA MASJID & MUAWINEEN • DAHARPUR BHAGALPUR -->
+  <text font-family="'Plus Jakarta Sans', system-ui, sans-serif" font-size="12.5" font-weight="900" letter-spacing="1.5" fill="#046345">
+    <textPath href="#bottomArch" startOffset="50%" text-anchor="middle">
+      JAMA MASJID &amp; MUAWINEEN • DAHARPUR BHAGALPUR
+    </textPath>
+  </text>
+
+  <!-- Inner Scenic Emblem Circle with Sky Gradient Background -->
+  <g clip-path="url(#innerClip)">
+    <clipPath id="innerClip">
+      <circle cx="256" cy="256" r="172" />
+    </clipPath>
+
+    <!-- Sky Background from Jama Masjid banner -->
+    <circle cx="256" cy="256" r="172" fill="url(#skyGrad)" />
+
+    <!-- Soft Cloud accents -->
+    <path d="M 120 180 Q 140 160 170 170 Q 200 150 230 175 Q 260 165 280 185 L 120 185 Z" fill="#ffffff" opacity="0.45" />
+    <path d="M 280 160 Q 310 140 340 155 Q 370 145 400 170 L 280 170 Z" fill="#ffffff" opacity="0.35" />
+
+    <!-- Gold Arch from Muawineen Logo framing the Mosque -->
+    <path d="M 140 310 A 130 130 0 0 1 372 310" fill="none" stroke="url(#goldGrad)" stroke-width="7" opacity="0.85" />
+
+    <!-- ============================================== -->
+    <!-- JAMA MASJID DAHARPUR (Realistic White Architecture) -->
+    <!-- ============================================== -->
+    <g id="jamaMasjid" filter="url(#dropShadow)">
+      <!-- Main White Wall Base -->
+      <rect x="156" y="245" width="200" height="55" fill="#f8fafc" rx="2" stroke="#e2e8f0" stroke-width="1.5" />
+      <rect x="150" y="292" width="212" height="12" fill="#e2e8f0" />
+      <!-- Mosque Red Railing from photo -->
+      <rect x="154" y="286" width="204" height="6" fill="#be123c" rx="1" />
+      
+      <!-- Central Large Dome -->
+      <path d="M 218 245 C 218 185, 294 185, 294 245 Z" fill="#ffffff" stroke="#cbd5e1" stroke-width="1.5" />
+      <!-- Central Dome Crescent Finial (Gold) -->
+      <line x1="256" y1="185" x2="256" y2="162" stroke="url(#goldGrad)" stroke-width="3" stroke-linecap="round" />
+      <path d="M 256 158 A 7 7 0 1 0 263 165 A 5 5 0 1 1 256 158 Z" fill="url(#goldGrad)" />
+
+      <!-- Left Secondary Dome -->
+      <path d="M 180 245 C 180 205, 224 205, 224 245 Z" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />
+      <line x1="202" y1="205" x2="202" y2="188" stroke="url(#goldGrad)" stroke-width="2" />
+      <circle cx="202" cy="186" r="3" fill="url(#goldGrad)" />
+
+      <!-- Right Secondary Dome -->
+      <path d="M 288 245 C 288 205, 332 205, 332 245 Z" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="1" />
+      <line x1="310" y1="205" x2="310" y2="188" stroke="url(#goldGrad)" stroke-width="2" />
+      <circle cx="310" cy="186" r="3" fill="url(#goldGrad)" />
+
+      <!-- Far Left Minaret Tower (Iconic from photo) -->
+      <rect x="138" y="195" width="22" height="105" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+      <!-- Minaret Domelet & Rings -->
+      <rect x="135" y="225" width="28" height="4" fill="#047857" />
+      <rect x="135" y="255" width="28" height="4" fill="#047857" />
+      <path d="M 138 195 C 138 178, 160 178, 160 195 Z" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+      <line x1="149" y1="178" x2="149" y2="166" stroke="url(#goldGrad)" stroke-width="2" />
+      <circle cx="149" cy="165" r="2.5" fill="url(#goldGrad)" />
+
+      <!-- Far Right Minaret Tower -->
+      <rect x="352" y="195" width="22" height="105" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+      <rect x="349" y="225" width="28" height="4" fill="#047857" />
+      <rect x="349" y="255" width="28" height="4" fill="#047857" />
+      <path d="M 352 195 C 352 178, 374 178, 374 195 Z" fill="#ffffff" stroke="#cbd5e1" stroke-width="1" />
+      <line x1="363" y1="178" x2="363" y2="166" stroke="url(#goldGrad)" stroke-width="2" />
+      <circle cx="363" cy="165" r="2.5" fill="url(#goldGrad)" />
+
+      <!-- Mosque Central Arches -->
+      <path d="M 242 300 L 242 272 C 242 260, 270 260, 270 272 L 270 300 Z" fill="#064e3b" />
+      <path d="M 198 300 L 198 278 C 198 268, 220 268, 220 278 L 220 300 Z" fill="#047857" />
+      <path d="M 292 300 L 292 278 C 292 268, 314 268, 314 278 L 314 300 Z" fill="#047857" />
+    </g>
+
+    <!-- Green Village Fields / Houses from Muawineen Logo -->
+    <path d="M 90 350 Q 180 300 256 325 Q 332 300 422 350 L 422 430 L 90 430 Z" fill="#15803d" opacity="0.3" />
+    <path d="M 90 375 Q 180 325 256 345 Q 332 325 422 375 L 422 430 L 90 430 Z" fill="#22c55e" opacity="0.5" />
+
+    <!-- Small Community Village Houses (from Muawineen Logo) -->
+    <!-- Left House -->
+    <rect x="142" y="325" width="34" height="24" fill="#fef08a" stroke="#ca8a04" stroke-width="1.5" />
+    <polygon points="138,325 159,308 180,325" fill="#15803d" />
+    <rect x="154" y="335" width="10" height="14" fill="#047857" />
+    <!-- Right House -->
+    <rect x="336" y="325" width="34" height="24" fill="#fef08a" stroke="#ca8a04" stroke-width="1.5" />
+    <polygon points="332,325 353,308 374,325" fill="#15803d" />
+    <rect x="348" y="335" width="10" height="14" fill="#047857" />
+
+    <!-- ============================================== -->
+    <!-- MUAWINEEN SHAKING HANDS & CHARITY COIN TREE -->
+    <!-- ============================================== -->
+    <!-- Green Tree of Growth & Prosperity with Gold Rupee Coin -->
+    <g id="muawinTree" filter="url(#dropShadow)">
+      <!-- Tree Leaves -->
+      <path d="M 256 270 Q 235 245 256 220 Q 277 245 256 270 Z" fill="#16a34a" />
+      <path d="M 240 258 Q 215 245 230 228 Q 252 245 240 258 Z" fill="#22c55e" />
+      <path d="M 272 258 Q 297 245 282 228 Q 260 245 272 258 Z" fill="#22c55e" />
+      <!-- Tree Trunk -->
+      <path d="M 253 268 L 253 296 L 259 296 L 259 268 Z" fill="#92400e" />
+
+      <!-- Center Gold Coin (₹ Rupee Charity) from Muawineen Logo -->
+      <circle cx="256" cy="318" r="22" fill="url(#goldGrad)" stroke="#78350f" stroke-width="2" filter="url(#glowGold)" />
+      <circle cx="256" cy="318" r="18" fill="none" stroke="#fef3c7" stroke-width="1.5" stroke-dasharray="3 2" />
+      <!-- ₹ Rupee Symbol -->
+      <text x="256" y="325" font-family="'Plus Jakarta Sans', system-ui, sans-serif" font-size="19" font-weight="900" fill="#78350f" text-anchor="middle">
+        ₹
+      </text>
+    </g>
+
+    <!-- Supporting People / Community Uplifting Hands (Blue & Green) -->
+    <!-- Blue Figure (Left) -->
+    <g id="blueCommunity">
+      <circle cx="178" cy="360" r="12" fill="#0284c7" />
+      <!-- Hands extending upward supporting the mosque & fund -->
+      <path d="M 120 410 C 135 375, 175 365, 205 385 C 190 395, 170 410, 150 435 Z" fill="url(#handBlueGrad)" />
+      <path d="M 100 420 C 120 370, 165 350, 185 360 C 175 380, 145 420, 120 440 Z" fill="#38bdf8" opacity="0.6" />
+    </g>
+
+    <!-- Green Figure (Right) -->
+    <g id="greenCommunity">
+      <circle cx="334" cy="360" r="12" fill="#16a34a" />
+      <!-- Hands extending upward -->
+      <path d="M 392 410 C 377 375, 337 365, 307 385 C 322 395, 342 410, 362 435 Z" fill="url(#handGreenGrad)" />
+      <path d="M 412 420 C 392 370, 347 350, 327 360 C 337 380, 367 420, 392 440 Z" fill="#4ade80" opacity="0.6" />
+    </g>
+
+    <!-- Central Gold Handshake (Trust, Unity & Cooperation) -->
+    <g id="handshake" filter="url(#dropShadow)">
+      <!-- Left Cuff Blue -->
+      <path d="M 185 410 L 210 395 L 222 412 L 197 427 Z" fill="#0284c7" stroke="#0369a1" stroke-width="1.5" />
+      <!-- Right Cuff Green -->
+      <path d="M 327 410 L 302 395 L 290 412 L 315 427 Z" fill="#16a34a" stroke="#15803d" stroke-width="1.5" />
+      
+      <!-- Gold Clasped Hands -->
+      <!-- Left Hand -->
+      <path d="M 208 400 C 220 390, 248 395, 260 410 L 246 426 C 235 418, 222 418, 212 416 Z" fill="url(#goldGrad)" stroke="#92400e" stroke-width="1.5" />
+      <!-- Right Hand Fingers Clasping -->
+      <path d="M 260 405 C 272 400, 290 405, 304 415 L 292 428 C 280 420, 268 420, 255 424 Z" fill="url(#goldGrad)" stroke="#92400e" stroke-width="1.5" />
+      <ellipse cx="242" cy="420" rx="6" ry="4" fill="#d97706" />
+      <ellipse cx="254" cy="424" rx="6" ry="4" fill="#d97706" />
+      <ellipse cx="266" cy="426" rx="6" ry="4" fill="#d97706" />
+    </g>
+
+    <!-- DAHRPUR Banner Ribbon (From Muawineen Logo) -->
+    <g filter="url(#dropShadow)">
+      <path d="M 195 240 Q 256 226 317 240 L 312 254 Q 256 242 200 254 Z" fill="#ffffff" stroke="#046345" stroke-width="1" />
+      <text x="256" y="250" font-family="'Plus Jakarta Sans', system-ui, sans-serif" font-size="11" font-weight="900" fill="#046345" text-anchor="middle" letter-spacing="2">
+        DAHRPUR
+      </text>
+    </g>
+
+  </g>
+
+  <!-- Inner Gold & Green Border Dividers -->
+  <circle cx="256" cy="256" r="172" fill="none" stroke="url(#goldGrad)" stroke-width="4.5" />
+  <circle cx="256" cy="256" r="167" fill="none" stroke="#046345" stroke-width="2" />
+
+  <!-- Side Star Embellishments -->
+  <g fill="url(#goldGrad)">
+    <polygon points="56,256 50,250 56,244 62,250" />
+    <polygon points="456,256 450,250 456,244 462,250" />
+  </g>
+</svg>
