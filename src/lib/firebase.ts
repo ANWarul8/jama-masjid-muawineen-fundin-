@@ -1,15 +1,93 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut } from 'firebase/auth';
-import { getFirestore, doc, getDocFromServer } from 'firebase/firestore';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  EmailAuthProvider,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  updateEmail,
+  updatePassword,
+  verifyBeforeUpdateEmail,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  linkWithCredential,
+  signOut,
+  type ConfirmationResult,
+} from 'firebase/auth';
+import {
+  initializeFirestore,
+  getFirestore,
+  memoryLocalCache,
+  doc,
+  getDocFromServer,
+  type Firestore
+} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-// Initialize Firebase App
+// Downgrade only Firestore SDK's benign offline-transition notice ("Could not reach Cloud Firestore backend")
+// to console.warn so slow/offline mobile devices operate smoothly via local cache without triggering false fatal errors.
+// All real Firestore errors (permission-denied, missing index, handleFirestoreError, etc.) continue to log as console.error.
+if (typeof console !== 'undefined' && typeof console.error === 'function') {
+  const originalConsoleError = console.error.bind(console);
+  console.error = (...args: unknown[]) => {
+    const first = typeof args[0] === 'string' ? args[0] : '';
+    const second = typeof args[1] === 'string' ? args[1] : '';
+    const combined = `${first} ${second}`;
+    if (
+      combined.includes('@firebase/firestore') &&
+      combined.includes('Could not reach Cloud Firestore backend')
+    ) {
+      console.warn(...args);
+      return;
+    }
+    originalConsoleError(...args);
+  };
+}
+
+// One-time cleanup of any legacy stuck Firestore IndexedDB offline write queue from prior versions
+// so old failed background mutations cannot replay in a backoff loop on page load.
+const LEGACY_IDB_PURGED_KEY = 'firestore_legacy_idb_purged_v1';
+if (typeof window !== 'undefined' && typeof indexedDB !== 'undefined') {
+  try {
+    if (!localStorage.getItem(LEGACY_IDB_PURGED_KEY)) {
+      const legacyDbName = `firestore/[DEFAULT]/${firebaseConfig.projectId}/${firebaseConfig.firestoreDatabaseId}/main`;
+      indexedDB.deleteDatabase(legacyDbName);
+      localStorage.setItem(LEGACY_IDB_PURGED_KEY, '1');
+    }
+  } catch {
+    // ignore storage/IDB restriction in private iframes
+  }
+}
+
+// 1. Initialize Firebase App
 const app = initializeApp(firebaseConfig);
 
-// Initialize Firestore Database instance with configured database ID
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// 2. Initialize Firestore Database with memoryLocalCache + fast auto-detect transport.
+// App data caches already persist in localStorage via MosqueContext; using memoryLocalCache prevents
+// stale IndexedDB write queues from replaying across sessions and eliminates IndexedDB startup lock stalls.
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: memoryLocalCache(),
+        experimentalAutoDetectLongPolling: true,
+        ignoreUndefinedProperties: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
 
-// Initialize Firebase Authentication
+export const db = createFirestoreInstance();
+
+// 3. Initialize Firebase Authentication
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 
@@ -39,7 +117,56 @@ export interface FirestoreErrorInfo {
   };
 }
 
+const QUOTA_COOLDOWN_MS = 30 * 60 * 1000; // 30 minutes
+const QUOTA_COOLDOWN_KEY = 'firestore_quota_cooldown_until';
+let memoryQuotaCooldownUntil = 0;
+
+export function isQuotaExhaustedError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as { code?: string })?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    code.includes('resource-exhausted') ||
+    msg.includes('resource-exhausted') ||
+    msg.includes('quota limit exceeded') ||
+    msg.includes('quota exceeded')
+  );
+}
+
+export function markFirestoreQuotaExhausted(error?: unknown): void {
+  if (error && !isQuotaExhaustedError(error)) return;
+  const until = Date.now() + QUOTA_COOLDOWN_MS;
+  memoryQuotaCooldownUntil = until;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      sessionStorage.setItem(QUOTA_COOLDOWN_KEY, String(until));
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isFirestoreQuotaExhausted(): boolean {
+  const now = Date.now();
+  if (memoryQuotaCooldownUntil > now) return true;
+  try {
+    if (typeof sessionStorage !== 'undefined') {
+      const raw = Number(sessionStorage.getItem(QUOTA_COOLDOWN_KEY) || '0');
+      if (Number.isFinite(raw) && raw > now) {
+        memoryQuotaCooldownUntil = raw;
+        return true;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return false;
+}
+
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null) {
+  if (isQuotaExhaustedError(error)) {
+    markFirestoreQuotaExhausted(error);
+  }
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
@@ -75,16 +202,41 @@ export function sanitizeForFirestore(obj: Record<string, any>): Record<string, a
 }
 
 export async function testConnection() {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return;
+  }
   try {
-    await getDocFromServer(doc(db, 'mosque_settings', 'general'));
+    await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn("Client currently offline or initial connection pending:", error.message);
+      console.warn('Client currently offline or initial connection pending:', error.message);
     }
   }
 }
 
-testConnection();
+if (typeof window !== 'undefined') {
+  window.setTimeout(() => {
+    void testConnection();
+  }, 1200);
+} else {
+  void testConnection();
+}
 
-export { signInWithPopup, signOut };
+export {
+  EmailAuthProvider,
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  updateEmail,
+  updatePassword,
+  verifyBeforeUpdateEmail,
+  reauthenticateWithCredential,
+  reauthenticateWithPopup,
+  linkWithCredential,
+  signOut,
+};
+export type { ConfirmationResult };
 export default app;

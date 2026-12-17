@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
-import { Transaction, Muawin } from '../types';
+import { createPortal } from 'react-dom';
+import { Transaction, Muawin, FolderType } from '../types';
 import { useMosque } from '../context/MosqueContext';
 import { exportElementToPdf, sharePdfFile, triggerDirectPrint } from '../lib/pdfGenerator';
+import { generateUpiQrDataUrl, DEFAULT_MOSQUE_QR_URL } from '../lib/qrHelper';
+import { openShareUrl } from '../lib/shareHelper';
 import { Printer, Share2, X, Download, CheckCircle2, Send, Loader2 } from 'lucide-react';
 
 interface ReceiptModalProps {
@@ -11,34 +14,60 @@ interface ReceiptModalProps {
 }
 
 export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose, muawin }) => {
-  const { language } = useMosque();
+  const { language, formatLocalizedText, getLocalizedCategory, getFolderTitle, getFolderPaymentProfile, settings } = useMosque();
   const [isGeneratingPdf, setIsGeneratingPdf] = useState<boolean>(false);
   const [shareSuccess, setShareSuccess] = useState<boolean>(false);
+  const [activeQrUrl, setActiveQrUrl] = useState<string>(DEFAULT_MOSQUE_QR_URL);
+
+  const folderKey: FolderType = transaction
+    ? (transaction.folder === 'madrasa_nizamia' || transaction.category?.startsWith('cat_madrasa_')
+        ? 'madrasa_nizamia'
+        : (transaction.folder === 'muawineen' || transaction.category === 'cat_muawin_pledge')
+          ? 'muawineen'
+          : 'jama_masjid')
+    : 'jama_masjid';
+  const paymentProfile = getFolderPaymentProfile(folderKey);
+
+  React.useEffect(() => {
+    let isCurrent = true;
+    const resolveQr = async () => {
+      if (paymentProfile.qrCodeMode === 'custom_image' && paymentProfile.customQrImageUrl) {
+        if (isCurrent) setActiveQrUrl(paymentProfile.customQrImageUrl);
+      } else if (paymentProfile.qrCodeMode === 'auto_upi' && paymentProfile.upiId?.trim()) {
+        const gen = await generateUpiQrDataUrl(paymentProfile.upiId, paymentProfile.upiPayeeName);
+        if (isCurrent) setActiveQrUrl(gen);
+      } else {
+        if (isCurrent) setActiveQrUrl(DEFAULT_MOSQUE_QR_URL);
+      }
+    };
+    resolveQr();
+    return () => { isCurrent = false; };
+  }, [paymentProfile.qrCodeMode, paymentProfile.customQrImageUrl, paymentProfile.upiId, paymentProfile.upiPayeeName]);
 
   if (!transaction) return null;
 
   const isIncome = transaction.type === 'income';
-  const isMuawineen = transaction.folder === 'muawineen' || (transaction.category === 'cat_muawin_pledge');
 
-  // Strict folder title separation - NEVER mix them up!
-  const folderTitle = isMuawineen
-    ? (language === 'ur' ? 'معاونین فنڈنگ' : language === 'hi' ? 'मुआविनीन फ़ंडिंग' : 'Muawineen Funding')
-    : (language === 'ur' ? 'جامع مسجد' : language === 'hi' ? 'जामा मस्जिद' : 'Jamia Masjid');
+  // Dynamic customized folder title
+  const folderTitle = getFolderTitle(folderKey);
+  const showQr = settings.showQrOnReceipts !== false;
 
   const cleanPhone = (transaction.phone || muawin?.phone || '').replace(/[^0-9]/g, '');
   const amt = Number(transaction.amount || 0);
 
   const handlePrint = () => {
-    triggerDirectPrint('printable-receipt');
+    triggerDirectPrint('printable-receipt', language);
   };
 
   const handleDownloadPdf = async () => {
     const elem = document.getElementById('printable-receipt');
     if (!elem) return;
     setIsGeneratingPdf(true);
+    await new Promise((r) => setTimeout(r, 50));
     try {
       const fileName = `Receipt_${transaction.receiptOrVoucherNo || transaction.id}.pdf`;
-      await exportElementToPdf(elem, fileName, 'a5', 'p');
+      const qrUrl = showQr ? activeQrUrl : undefined;
+      await exportElementToPdf(elem, fileName, 'a5', 'p', true, qrUrl, language);
     } finally {
       setIsGeneratingPdf(false);
     }
@@ -48,9 +77,11 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose
     const elem = document.getElementById('printable-receipt');
     if (!elem) return;
     setIsGeneratingPdf(true);
+    await new Promise((r) => setTimeout(r, 50));
     try {
       const fileName = `Receipt_${transaction.receiptOrVoucherNo || transaction.id}.pdf`;
-      const pdfFile = await exportElementToPdf(elem, fileName, 'a5', 'p');
+      const qrUrl = showQr ? activeQrUrl : undefined;
+      const pdfFile = await exportElementToPdf(elem, fileName, 'a5', 'p', false, qrUrl, language);
       if (pdfFile) {
         const shared = await sharePdfFile(
           pdfFile,
@@ -64,26 +95,68 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose
           // Fallback to WhatsApp link if Web Share API files is unsupported
           handleWhatsAppShare();
         }
+      } else {
+        handleWhatsAppShare();
       }
+    } catch (err) {
+      console.warn('Receipt share error, falling back to WhatsApp:', err);
+      handleWhatsAppShare();
     } finally {
       setIsGeneratingPdf(false);
     }
   };
 
+  const isMadrasa = folderKey === 'madrasa_nizamia';
+  const cleanItem = (transaction.itemName || '').trim();
+  const isGoodsOnly = amt <= 0 && Boolean(cleanItem);
+  const isGoods = isIncome && transaction.donationKind === 'goods' && amt <= 0;
+
   const handleWhatsAppShare = () => {
-    const shareText = isIncome 
-      ? `السلام علیکم ورحمۃ اللہ وبرکاتہ!%0A*${folderTitle} باضابطہ رسید موصولی:*%0Aمحترم: ${transaction.donorOrPayeeName} صاحب!%0Aرقم: INR ${amt.toLocaleString('en-IN')}%0Aتاریخ: ${transaction.date}%0Aرسید نمبر: ${transaction.receiptOrVoucherNo}%0A%0Aجَزَاكُمُ اللَّهُ خَيْرًا وَأَحْسَنَ الْجَزَاء (اللہ تعالیٰ آپ کو جزائے خیر عطا فرمائے۔ آمین)`
-      : `*${folderTitle} واؤچر ادائیگی:*%0Aنام: ${transaction.donorOrPayeeName}%0Aرقم: INR ${amt.toLocaleString('en-IN')}%0Aتاریخ: ${transaction.date}%0Aواؤچر نمبر: ${transaction.receiptOrVoucherNo}`;
+    const localizedName = formatLocalizedText(transaction.donorOrPayeeName);
+    const localizedCat = isGoods ? `سامان عطیہ: ${cleanItem}` : getLocalizedCategory(transaction.category);
+    const amountLineHi = amt > 0 ? `%0Aरक़म: INR ${amt.toLocaleString('en-IN')}` : '';
+    const itemLineHi = cleanItem ? `%0Aसामान / वस्तु: ${cleanItem}` : '';
+    const amountLineEn = amt > 0 ? `%0AAmount: INR ${amt.toLocaleString('en-IN')}` : '';
+    const itemLineEn = cleanItem ? `%0AItem / Goods: ${cleanItem}` : '';
+    const amountLineUr = amt > 0 ? `%0Aرقم: INR ${amt.toLocaleString('en-IN')}` : '';
+    const itemLineUr = cleanItem ? `%0Aسامان: ${cleanItem}` : '';
+
+    let shareText = '';
+    if (language === 'hi') {
+      shareText = isIncome 
+        ? (isMadrasa
+            ? `*${folderTitle} आधिकारिक रसीद:*%0Aमान्यवर: ${localizedName} जी${amountLineHi}${itemLineHi}%0Aदिनांक: ${transaction.date}%0A%0Aजज़ाकल्लाहु ख़ैरा`
+            : isGoods 
+              ? `*${folderTitle} आधिकारिक सामान पावती रसीद:*%0Aमान्यवर: ${localizedName} जी%0Aसामान / वस्तु: ${cleanItem || 'सामग्री'}%0Aदिनांक: ${transaction.date}%0Aरसीद संख्या: ${transaction.receiptOrVoucherNo}%0A%0Aजज़ाकल्लाहु ख़ैरा (धन्यवाद)`
+              : `*${folderTitle} आधिकारिक पावती रसीद:*%0Aमान्यवर: ${localizedName} जी%0Aविवरण: ${localizedCat}%0Aरक़म: INR ${amt.toLocaleString('en-IN')}%0Aदिनांक: ${transaction.date}%0Aरसीद संख्या: ${transaction.receiptOrVoucherNo}%0A%0Aजज़ाकल्लाहु ख़ैरा (धन्यवाद)`)
+        : `*${folderTitle} भुगतान वाउचर:*%0Aनाम: ${localizedName}${isMadrasa ? '' : `%0Aविवरण: ${localizedCat}`}${amountLineHi}${itemLineHi}%0Aदिनांक: ${transaction.date}${isMadrasa ? '' : `%0Aवाउचर संख्या: ${transaction.receiptOrVoucherNo}`}`;
+    } else if (language === 'en') {
+      shareText = isIncome 
+        ? (isMadrasa
+            ? `*${folderTitle} Official Receipt:*%0AContributor: ${localizedName}${amountLineEn}${itemLineEn}%0ADate: ${transaction.date}%0A%0AJazakallahu Khairan`
+            : isGoods
+              ? `*${folderTitle} Official In-Kind Donation Receipt:*%0AContributor: ${localizedName}%0AItem Donated: ${cleanItem || 'Goods'}%0ADate: ${transaction.date}%0AReceipt No: ${transaction.receiptOrVoucherNo}%0A%0AJazakallahu Khairan (Thank you)`
+              : `*${folderTitle} Official Payment Receipt:*%0AContributor: ${localizedName}%0ACategory: ${localizedCat}%0AAmount: INR ${amt.toLocaleString('en-IN')}%0ADate: ${transaction.date}%0AReceipt No: ${transaction.receiptOrVoucherNo}%0A%0AJazakallahu Khairan (Thank you)`)
+        : `*${folderTitle} Payment Voucher:*%0APayee: ${localizedName}${isMadrasa ? '' : `%0AParticulars: ${localizedCat}`}${amountLineEn}${itemLineEn}%0ADate: ${transaction.date}${isMadrasa ? '' : `%0AVoucher No: ${transaction.receiptOrVoucherNo}`}`;
+    } else {
+      shareText = isIncome 
+        ? (isMadrasa
+            ? `السلام علیکم ورحمۃ اللہ وبرکاتہ!%0A*${folderTitle} باضابطہ رسید:*%0Aمحترم: ${localizedName} صاحب!${amountLineUr}${itemLineUr}%0Aتاریخ: ${transaction.date}%0A%0Aجَزَاكُمُ اللَّهُ خَيْرًا`
+            : isGoods
+              ? `السلام علیکم ورحمۃ اللہ وبرکاتہ!%0A*${folderTitle} باضابطہ رسید برائے سامان:*%0Aمحترم: ${localizedName} صاحب!%0Aسامان کا عطیہ: ${cleanItem || 'سامان'}%0Aتاریخ: ${transaction.date}%0Aرسید نمبر: ${transaction.receiptOrVoucherNo}%0A%0Aجَزَاكُمُ اللَّهُ خَيْرًا وَأَحْسَنَ الْجَزَاء (اللہ تعالیٰ آپ کو جزائے خیر عطا فرمائے۔ آمین)`
+              : `السلام علیکم ورحمۃ اللہ وبرکاتہ!%0A*${folderTitle} باضابطہ رسید موصولی:*%0Aمحترم: ${localizedName} صاحب!%0Aمد: ${localizedCat}%0Aرقم: INR ${amt.toLocaleString('en-IN')}%0Aتاریخ: ${transaction.date}%0Aرسید نمبر: ${transaction.receiptOrVoucherNo}%0A%0Aجَزَاكُمُ اللَّهُ خَيْرًا وَأَحْسَنَ الْجَزَاء (اللہ تعالیٰ آپ کو جزائے خیر عطا فرمائے۔ آمین)`)
+        : `*${folderTitle} واؤچر ادائیگی:*%0Aنام: ${localizedName}${isMadrasa ? '' : `%0Aمد: ${localizedCat}`}${amountLineUr}${itemLineUr}%0Aتاریخ: ${transaction.date}${isMadrasa ? '' : `%0Aواؤچر نمبر: ${transaction.receiptOrVoucherNo}`}`;
+    }
 
     const url = cleanPhone 
       ? `https://wa.me/${cleanPhone}?text=${shareText}`
       : `https://wa.me/?text=${shareText}`;
     
-    window.open(url, '_blank');
+    void openShareUrl(url, decodeURIComponent(shareText));
   };
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
+  return createPortal(
+    <div className="receipt-portal fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto">
       <div className="bg-white rounded-2xl shadow-2xl max-w-lg w-full overflow-hidden border border-emerald-100 flex flex-col my-auto animate-in fade-in zoom-in-95 duration-150">
         
         {/* Modal Controls Header (Hidden in print) */}
@@ -148,6 +221,23 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose
           </div>
         </div>
 
+        {/* Smooth Generation Progress Overlay */}
+        {isGeneratingPdf && (
+          <div className="bg-emerald-50/95 border-b border-emerald-200 px-4 py-2.5 flex items-center justify-between no-print animate-in fade-in duration-150">
+            <div className="flex items-center gap-2.5">
+              <div className="w-6 h-6 rounded-full bg-emerald-200/80 flex items-center justify-center">
+                <Loader2 className="w-3.5 h-3.5 text-emerald-800 animate-spin" />
+              </div>
+              <span className="font-nastaleeq text-xs font-bold text-emerald-950">
+                {language === 'ur' ? 'رسید کی پی ڈی ایف تیار ہو رہی ہے...' : language === 'hi' ? 'रसीद पीडीएफ तैयार हो रही है...' : 'Generating receipt PDF...'}
+              </span>
+            </div>
+            <span className="text-[10px] font-mono font-bold text-emerald-800 bg-white px-2 py-0.5 rounded border border-emerald-200">
+              {language === 'ur' ? 'ایک لمحہ' : 'Wait'}
+            </span>
+          </div>
+        )}
+
         {/* Share notification banner */}
         {shareSuccess && (
           <div className="bg-emerald-50 border-b border-emerald-200 px-4 py-2 text-xs text-emerald-800 font-bold flex items-center gap-2">
@@ -158,23 +248,78 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose
 
         {/* Printable Receipt Body (High DPI capture target) */}
         <div 
-          className="p-8 bg-white text-slate-800 print:p-6" 
+          className={`p-8 bg-white text-slate-800 print:p-6 relative ${
+            language === 'ur' ? 'font-nastaleeq' : language === 'hi' ? 'font-hindi' : 'font-sans'
+          }`} 
           id="printable-receipt"
+          dir={language === 'ur' ? 'rtl' : 'ltr'}
           style={{ backgroundColor: '#ffffff', color: '#1e293b' }}
         >
           
+          {/* Subtle Watermark: Only for Jama Masjid receipts (ultra-light 0.022 opacity) */}
+          {folderKey === 'jama_masjid' && (
+            <div 
+              className="watermark-bg absolute inset-0 flex items-center justify-center pointer-events-none select-none overflow-hidden z-0"
+              style={{ opacity: 0.022 }}
+              aria-hidden="true"
+            >
+              <img 
+                src="/assets/aistudio/IMG-20260517-WA0001_292e0485.jpg" 
+                alt="Jama Masjid Watermark"
+                className="w-[320px] h-[320px] object-contain grayscale filter"
+                crossOrigin="anonymous"
+              />
+            </div>
+          )}
+
           {/* Header */}
-          <div className="text-center pb-4 border-b-2 border-emerald-600/30">
-            <p className="font-arabic text-emerald-800 text-lg font-bold tracking-wide">
-              بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
-            </p>
-            <h2 className="text-2xl font-black text-slate-900 mt-1 tracking-tight">
+          <div className="relative z-10 text-center pb-4 border-b-2 border-emerald-600/30">
+            
+            {/* Scannable UPI QR Photo: Directly ABOVE heading */}
+            {showQr && (
+              <div className="flex flex-col items-center justify-center mb-1 text-center">
+                <div className="w-[50px] sm:w-[56px] h-[50px] sm:h-[56px] p-0.5 bg-white rounded-md border border-slate-300 shadow-xs overflow-hidden flex items-center justify-center">
+                  <img 
+                    src={activeQrUrl} 
+                    alt="یو پی آئی کیو آر کوڈ"
+                    className="w-full h-full object-contain rounded"
+                    crossOrigin="anonymous"
+                  />
+                </div>
+                <span className="text-[8px] font-bold text-emerald-950 mt-0.5 leading-none font-nastaleeq block text-center">
+                  {language === 'ur' ? 'اسکین کر کے تعاون کریں' : language === 'hi' ? 'स्कैन कर सहयोग दें' : 'Scan & Donate'}
+                </span>
+                {paymentProfile.upiId && (
+                  <span className="text-[8px] font-mono font-black text-slate-900 leading-none mt-0.5 block text-center">
+                    UPI ID: {paymentProfile.upiId}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="px-4">
+            {language === 'ur' ? (
+              <p className="font-arabic text-emerald-800 text-lg font-bold tracking-wide text-center block w-full">
+                بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ
+              </p>
+            ) : language === 'hi' ? (
+              <p className="text-emerald-800 text-sm font-bold tracking-wide text-center block w-full">
+                ॥ बिस्मिल्लाहिर्रहमानिर्रहीम ॥
+              </p>
+            ) : (
+              <p className="text-emerald-800 text-xs font-bold uppercase tracking-wider text-center block w-full font-mono">
+                In the Name of Allah, Most Gracious, Most Merciful
+              </p>
+            )}
+
+            <h2 className="text-2xl font-black text-slate-900 mt-1 tracking-tight text-center">
               {folderTitle}
             </h2>
             <div className="mt-2.5 inline-block px-4 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-bold uppercase tracking-wider">
               {isIncome 
                 ? (language === 'ur' ? 'باضابطہ رسید برائے وصولیابی' : language === 'hi' ? 'आधिकारिक पावती रसीद' : 'Official Payment Receipt')
                 : (language === 'ur' ? 'باضابطہ ادائیگی واؤچر' : language === 'hi' ? 'आधिकारिक भुगतान वाउचर' : 'Official Payment Voucher')}
+            </div>
             </div>
           </div>
 
@@ -203,8 +348,14 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose
                   : (language === 'ur' ? 'مبلغ رقم ادا کی گئی بنام:' : language === 'hi' ? 'भुगतान किया गया بنام:' : 'Paid to / disbursed for:')}
               </p>
               <p className="text-xl font-black text-slate-900 mt-1">
-                {transaction.donorOrPayeeName}
+                {formatLocalizedText(transaction.donorOrPayeeName)}
               </p>
+              {!isMadrasa && transaction.category && (
+                <p className="text-xs text-slate-600 mt-0.5 font-medium">
+                  {getLocalizedCategory(transaction.category)}
+                  {transaction.notes && ` • ${formatLocalizedText(transaction.notes)}`}
+                </p>
+              )}
               {transaction.phone && (
                 <span className="inline-block mt-1 text-xs bg-slate-100 text-slate-700 px-2 py-0.5 rounded font-mono">
                   {language === 'ur' ? 'فون / واٹس ایپ:' : language === 'hi' ? 'फ़ोन / WhatsApp:' : 'Phone:'} {transaction.phone}
@@ -213,20 +364,31 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose
             </div>
           </div>
 
-          {/* Amount Box */}
+          {/* Amount / Goods Box */}
           <div 
             className="my-3 p-4 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 text-white flex items-center justify-between shadow-sm"
             style={{ background: 'linear-gradient(to right, #059669, #0f766e)', color: '#ffffff' }}
           >
             <div>
               <span className="text-xs text-emerald-100 block">
-                {language === 'ur' ? 'کل موصولہ رقم' : language === 'hi' ? 'कुल प्राप्त राशि' : 'Total Amount (INR)'}
+                {isGoodsOnly
+                  ? (language === 'ur' ? 'سامان / جنس' : language === 'hi' ? 'सामान / वस्तु' : 'Goods / Saman')
+                  : (language === 'ur' ? 'کل رقم' : language === 'hi' ? 'कुल रक़म' : 'Total Amount (INR)')}
               </span>
-              <span className="text-2xl sm:text-3xl font-black font-mono tracking-tight">
-                ₹ {amt.toLocaleString('en-IN')}
-              </span>
+              {amt > 0 && (
+                <span className="font-black tracking-tight block text-2xl sm:text-3xl font-mono tabular-nums">
+                  ₹ {amt.toLocaleString('en-IN')}
+                </span>
+              )}
+              {cleanItem && (
+                <span className={`font-black tracking-tight block font-nastaleeq ${amt > 0 ? 'text-base sm:text-lg text-emerald-100 mt-1' : 'text-xl sm:text-2xl mt-1'}`}>
+                  {amt > 0
+                    ? `${language === 'ur' ? 'سامان:' : language === 'hi' ? 'सामान:' : 'Saman:'} ${formatLocalizedText(cleanItem)}`
+                    : formatLocalizedText(cleanItem)}
+                </span>
+              )}
             </div>
-            <CheckCircle2 className="w-8 h-8 text-emerald-200 opacity-90" />
+            <CheckCircle2 className="w-8 h-8 text-emerald-200 opacity-90 shrink-0" />
           </div>
 
           {/* Footer & Signature */}
@@ -279,6 +441,7 @@ export const ReceiptModal: React.FC<ReceiptModalProps> = ({ transaction, onClose
         </div>
 
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };

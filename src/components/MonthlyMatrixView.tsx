@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useMosque } from '../context/MosqueContext';
 import { Muawin, Transaction } from '../types';
+import { openShareUrl } from '../lib/shareHelper';
 import { 
   CalendarCheck, 
   ArrowDownLeft, 
@@ -33,8 +34,12 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
     language, 
     currency, 
     settings,
-    isAdmin 
+    isAdmin,
+    isMemberReadOnly,
+    canEditFolder,
+    formatLocalizedText 
   } = useMosque();
+  const canWriteMuawineen = !isMemberReadOnly && isAdmin && canEditFolder('muawineen');
 
   const [filterMode, setFilterMode] = useState<'all' | 'paid' | 'unpaid'>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -130,7 +135,7 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
       ? `https://wa.me/${phone}?text=${message}`
       : `https://wa.me/?text=${message}`;
 
-    window.open(url, '_blank');
+    void openShareUrl(url, decodeURIComponent(message));
   };
 
   const handlePrintSheet = () => {
@@ -138,11 +143,11 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-8">
       
       {/* Top Banner and Month Selector */}
-      <div className="bg-white rounded-2xl p-6 border border-slate-200/80 shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-4 pb-5 border-b border-slate-100">
+      <div className="bg-white rounded-3xl p-6 sm:p-8 border border-slate-200/80 shadow-xs">
+        <div className="flex flex-wrap items-center justify-between gap-5 pb-6 border-b border-slate-100">
           <div>
             <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
               <CalendarCheck className="w-6 h-6 text-emerald-700" />
@@ -242,7 +247,7 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
       </div>
 
       {/* Main Matrix Table */}
-      <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+      <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden">
         
         {/* Printable Header (Visible only when printing) */}
         <div className="hidden print:block p-6 text-center border-b border-slate-200">
@@ -254,11 +259,11 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
           <table className="w-full text-start text-xs">
             <thead className="bg-slate-50 border-b border-slate-100 text-slate-500 font-bold uppercase tracking-wider">
               <tr>
-                <th className="py-3 px-4 text-start">{t('serialNo')}</th>
-                <th className="py-3 px-4 text-start">{t('name')}</th>
-                <th className="py-3 px-4 text-start">{t('phone')}</th>
-                <th className="py-3 px-4 text-start">{t('monthlyPledge')}</th>
-                <th className="py-3 px-4 text-start">{t('status')} ({activeMonth})</th>
+                <th className="py-4 px-5 sm:px-6 text-start">{t('serialNo')}</th>
+                <th className="py-4 px-5 sm:px-6 text-start">{t('name')}</th>
+                <th className="py-4 px-5 sm:px-6 text-start">{t('phone')}</th>
+                <th className="py-4 px-5 sm:px-6 text-start">{t('monthlyPledge')}</th>
+                <th className="py-4 px-5 sm:px-6 text-start">{t('status')} ({activeMonth})</th>
                 <th className="py-3 px-4 text-end no-print">اقدامات / Actions</th>
               </tr>
             </thead>
@@ -280,9 +285,9 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
 
                     {/* Name & Address */}
                     <td className="py-3.5 px-4">
-                      <span className="font-bold text-slate-900 block">{muawin.name}</span>
+                      <span className="font-bold text-slate-900 block">{formatLocalizedText(muawin.name)}</span>
                       {muawin.address && (
-                        <span className="text-[11px] text-slate-400 block line-clamp-1">{muawin.address}</span>
+                        <span className="text-[11px] text-slate-400 block line-clamp-1">{formatLocalizedText(muawin.address)}</span>
                       )}
                     </td>
 
@@ -332,15 +337,17 @@ export const MonthlyMatrixView: React.FC<MonthlyMatrixViewProps> = ({
                           </button>
                         ) : (
                           <>
-                            {isAdmin && (
-                              <button
-                                onClick={() => onQuickCollect(muawin)}
-                                className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1 shadow-xs transition-colors cursor-pointer"
-                              >
-                                <ArrowDownLeft className="w-3.5 h-3.5" />
-                                <span>{t('quickCollect')}</span>
-                              </button>
-                            )}
+                            <button
+                              onClick={() => onQuickCollect(muawin)}
+                              className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 shadow-xs transition-colors cursor-pointer ${
+                                canEditFolder('muawineen')
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                  : 'bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300'
+                              }`}
+                            >
+                              <ArrowDownLeft className="w-3.5 h-3.5" />
+                              <span>{t('quickCollect')}</span>
+                            </button>
                             <button
                               onClick={() => handleSendReminder(muawin)}
                               className="p-1.5 text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"

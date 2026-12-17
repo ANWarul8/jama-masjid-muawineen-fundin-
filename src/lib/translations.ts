@@ -3,7 +3,7 @@ import { Language, FundBucket, PaymentMode, TransactionType, PledgeInterval } fr
 export const translations = {
   ur: {
     // App Brand & Navigation
-    appTitle: 'مسجد و معاونین فنڈ مینجر',
+    appTitle: 'Muawineen Unified Hub',
     appSubtitle: 'آمدنی، اخراجات اور معاونین فنڈنگ کا لائیو کلاؤڈ نظام',
     navDashboard: 'ڈیش بورڈ',
     navMuawineen: 'معاونین فنڈنگ',
@@ -20,6 +20,25 @@ export const translations = {
     allUsersSynced: 'تمام صارفین کیلئے کلاؤڈ ہم آہنگ',
     lastSync: 'آخری ہم آہنگی',
     records: 'ریکارڈز',
+    internetOnline: 'آن لائن',
+    internetOffline: 'آف لائن موڈ',
+    cloudSyncedShort: 'کلاؤڈ سنک',
+    cloudPendingShort: 'اپلوڈ باقی',
+    cloudSyncingShort: 'سنک جاری',
+    cloudCachedShort: 'مقامی کیش',
+    cloudErrorShort: 'سنک خرابی',
+    statusPopoverTitle: 'انٹرنیٹ اور کلاؤڈ سنک کی صورتحال',
+    internetConnectionLabel: 'انٹرنیٹ کنکشن',
+    cloudSyncLabel: 'کلاؤڈ سنک',
+    lastSyncLabel: 'آخری کلاؤڈ سنک',
+    internetConnectedDesc: 'انٹرنیٹ سے جڑا ہوا ہے',
+    internetOfflineDesc: 'انٹرنیٹ بند ہے (آف لائن موڈ فعال)',
+    cloudSyncedDesc: 'تمام ریکارڈز کلاؤڈ سے مکمل ہم آہنگ ہیں',
+    cloudPendingDesc: 'آف لائن تبدیلیاں محفوظ ہیں — انٹرنیٹ آتے ہی کلاؤڈ پر جائیں گی',
+    cloudSyncingDesc: 'ڈیٹا کلاؤڈ سرور سے ہم آہنگ ہو رہا ہے...',
+    cloudCachedDesc: 'آف لائن محفوظ شدہ ڈیٹا دکھایا جا رہا ہے',
+    cloudErrorDesc: 'کلاؤڈ سرور سے رابطہ کرنے میں دشواری',
+    neverSynced: 'ابھی تصدیق باقی ہے',
 
     // Stats
     totalBalance: 'موجودہ خالص فنڈ (میزان)',
@@ -61,6 +80,11 @@ export const translations = {
     cat_ramadan_taraweeh: 'رمضان و تراویح چندہ',
     cat_water_cooler: 'کولر و صفائی تعاون',
     cat_other_income: 'دیگر آمدنی',
+    cat_goods_donation: 'سامان / اشیاء کا عطیہ',
+    cat_madrasa_tickets: 'ٹکٹ / کوپن چندہ',
+    cat_madrasa_fees: 'طلبہ فیس و داخلہ',
+    cat_madrasa_donation: 'مدرسہ عام چندہ و عطیات',
+    cat_madrasa_qurbani: 'چرمِ قربانی و موسمی فنڈ',
 
     // Categories - Expense
     cat_imam_honorarium: 'امام صاحب کا مشاہرہ',
@@ -74,6 +98,11 @@ export const translations = {
     cat_ramadan_iftar: 'افطار و سحری انتظامات',
     cat_generator_fuel: 'جنریٹر و ڈیزل',
     cat_misc_expense: 'متفرق اخراجات',
+    cat_madrasa_tax_bills: 'ٹیکس، بجلی و سرکاری بل',
+    cat_madrasa_ticket_printing: 'ٹکٹ بک چھپائی و رسیدات',
+    cat_madrasa_salaries: 'اساتذہ و عملہ تنخواہ',
+    cat_madrasa_mess: 'دارالاقامہ و طعامِ طلبہ',
+    cat_madrasa_books_repairs: 'کتب، فرنیچر و تعمیرات',
 
     // Actions & Buttons
     addNewMuawin: 'نیا معاون درج کریں',
@@ -147,7 +176,7 @@ export const translations = {
 
   hi: {
     // App Brand & Navigation
-    appTitle: 'मस्जिद व मुआविनीन फ़ंड ट्रैकर',
+    appTitle: 'Muawineen Unified Hub',
     appSubtitle: 'आय, व्यय एवं मुआविनीन फ़ंडिंग का लाइव क्लाउड प्रबंधन',
     navDashboard: 'डैशबोर्ड',
     navMuawineen: 'मुआविनीन फ़ंडिंग',
@@ -164,6 +193,25 @@ export const translations = {
     allUsersSynced: 'सभी उपयोगकर्ताओं के लिए रीयल-टाइम सिंक',
     lastSync: 'अंतिम सिंक',
     records: 'रिकॉर्ड्स',
+    internetOnline: 'ऑनलाइन',
+    internetOffline: 'ऑफलाइन मोड',
+    cloudSyncedShort: 'क्लाउड सिंक',
+    cloudPendingShort: 'अपलोड बाकी',
+    cloudSyncingShort: 'सिंक जारी',
+    cloudCachedShort: 'लोकल कैश',
+    cloudErrorShort: 'सिंक त्रुटि',
+    statusPopoverTitle: 'इंटरनेट व क्लाउड सिंक स्थिति',
+    internetConnectionLabel: 'इंटरनेट कनेक्शन',
+    cloudSyncLabel: 'क्लाउड सिंक',
+    lastSyncLabel: 'अंतिम क्लाउड सिंक',
+    internetConnectedDesc: 'इंटरनेट से जुड़ा हुआ है',
+    internetOfflineDesc: 'इंटरनेट बंद है (ऑफलाइन मोड सक्रिय)',
+    cloudSyncedDesc: 'सभी रिकॉर्ड क्लाउड से पूरी तरह सिंक हैं',
+    cloudPendingDesc: 'ऑफलाइन बदलाव डिवाइस में सुरक्षित हैं — इंटरनेट आते ही क्लाउड में जाएंगे',
+    cloudSyncingDesc: 'डेटा क्लाउड सर्वर से सिंक हो रहा है...',
+    cloudCachedDesc: 'डिवाइस में सेव ऑफलाइन डेटा दिखाया जा रहा है',
+    cloudErrorDesc: 'क्लाउड सर्वर से जुड़ने में समस्या',
+    neverSynced: 'अभी पुष्टि शेष है',
 
     // Stats
     totalBalance: 'वर्तमान कुल शेष राशि (बैलेंस)',
@@ -205,6 +253,11 @@ export const translations = {
     cat_ramadan_taraweeh: 'रमज़ान व तरावीह चंदा',
     cat_water_cooler: 'कूलर व सफ़ाई सहयोग',
     cat_other_income: 'अन्य आय',
+    cat_goods_donation: 'सामान / सामग्री का दान',
+    cat_madrasa_tickets: 'टिकट / कूपन चंदा',
+    cat_madrasa_fees: 'छात्र शुल्क व प्रवेश',
+    cat_madrasa_donation: 'मदरसा आम चंदा व दान',
+    cat_madrasa_qurbani: 'क़ुर्बानी खालें व मौसमी फ़ंड',
 
     // Categories - Expense
     cat_imam_honorarium: 'इमाम साहब का मानदेय',
@@ -218,6 +271,11 @@ export const translations = {
     cat_ramadan_iftar: 'इफ़्तार व सहरी इंतज़ाम',
     cat_generator_fuel: 'जनरेटर व डीज़ल',
     cat_misc_expense: 'विविध ख़र्च',
+    cat_madrasa_tax_bills: 'टैक्स, बिजली व सरकारी बिल',
+    cat_madrasa_ticket_printing: 'टिकट बुक छपाई व रसीदें',
+    cat_madrasa_salaries: 'असातिज़ा व स्टाफ़ तनख़्वाह',
+    cat_madrasa_mess: 'दारुल इक़ामा व छात्र भोजन',
+    cat_madrasa_books_repairs: 'किताबें, फ़र्नीचर व निर्माण',
 
     // Actions & Buttons
     addNewMuawin: 'नया मुआविन जोड़ें',
@@ -291,7 +349,7 @@ export const translations = {
 
   en: {
     // App Brand & Navigation
-    appTitle: 'Masjid & Muawineen Fund Tracker',
+    appTitle: 'Muawineen Unified Hub',
     appSubtitle: 'Live Cloud Income, Expense & Muawineen Funding Management',
     navDashboard: 'Dashboard',
     navMuawineen: 'Muawineen Patrons',
@@ -308,6 +366,25 @@ export const translations = {
     allUsersSynced: 'Live Cloud Sync For All Users',
     lastSync: 'Last Sync',
     records: 'Records',
+    internetOnline: 'Online',
+    internetOffline: 'Offline Mode',
+    cloudSyncedShort: 'Cloud Synced',
+    cloudPendingShort: 'Pending Sync',
+    cloudSyncingShort: 'Syncing...',
+    cloudCachedShort: 'Cached',
+    cloudErrorShort: 'Sync Error',
+    statusPopoverTitle: 'Connectivity & Cloud Sync',
+    internetConnectionLabel: 'Internet Connection',
+    cloudSyncLabel: 'Cloud Sync',
+    lastSyncLabel: 'Last Cloud Sync',
+    internetConnectedDesc: 'Connected to the internet',
+    internetOfflineDesc: 'No internet (Offline mode active)',
+    cloudSyncedDesc: 'All records are synced with the cloud',
+    cloudPendingDesc: 'Offline changes saved locally — will upload once online',
+    cloudSyncingDesc: 'Synchronizing data with the cloud server...',
+    cloudCachedDesc: 'Showing locally cached offline data',
+    cloudErrorDesc: 'Unable to reach cloud sync server',
+    neverSynced: 'Waiting for server confirmation',
 
     // Stats
     totalBalance: 'Net Available Fund Balance',
@@ -349,6 +426,11 @@ export const translations = {
     cat_ramadan_taraweeh: 'Ramadan & Taraweeh Chanda',
     cat_water_cooler: 'Water & Maintenance Help',
     cat_other_income: 'Other Income',
+    cat_goods_donation: 'In-Kind Goods Donation',
+    cat_madrasa_tickets: 'Tickets & Coupon Chanda',
+    cat_madrasa_fees: 'Student Fees & Admission',
+    cat_madrasa_donation: 'Madrasa General Donation',
+    cat_madrasa_qurbani: 'Qurbani & Seasonal Fund',
 
     // Categories - Expense
     cat_imam_honorarium: 'Imam Monthly Honorarium',
@@ -362,6 +444,11 @@ export const translations = {
     cat_ramadan_iftar: 'Iftar & Ramadan Logistics',
     cat_generator_fuel: 'Generator & Fuel',
     cat_misc_expense: 'Miscellaneous Expenses',
+    cat_madrasa_tax_bills: 'Tax & Government/Utility Bills',
+    cat_madrasa_ticket_printing: 'Ticket Book Printing & Slips',
+    cat_madrasa_salaries: 'Teachers & Staff Salaries',
+    cat_madrasa_mess: 'Hostel & Student Mess',
+    cat_madrasa_books_repairs: 'Books, Furniture & Repairs',
 
     // Actions & Buttons
     addNewMuawin: 'Register New Muawin',

@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useMosque } from '../context/MosqueContext';
 import { Transaction, FundBucket, PaymentMode } from '../types';
+import { openShareUrl } from '../lib/shareHelper';
 import { 
   Building2, 
   ArrowDownLeft, 
@@ -97,7 +98,7 @@ export const JamaMasjidView: React.FC<JamaMasjidViewProps> = ({
       ? (settings.mosqueNameUrdu || 'جامع مسجد')
       : language === 'hi'
         ? (settings.mosqueNameHindi || 'जामा मस्जिद')
-        : (settings.mosqueNameEnglish || 'Jamia Masjid');
+        : (settings.mosqueNameEnglish || 'Jama Masjid');
 
     const shareText = tx.type === 'income'
       ? t('whatsappReceiptTemplate')(
@@ -110,10 +111,10 @@ export const JamaMasjidView: React.FC<JamaMasjidViewProps> = ({
         )
       : `Voucher: ${tx.receiptOrVoucherNo} - ${tx.donorOrPayeeName} - ${currency} ${tx.amount}`;
 
-    window.open(`https://wa.me/?text=${shareText}`, '_blank');
+    void openShareUrl(`https://wa.me/?text=${shareText}`, decodeURIComponent(shareText));
   };
 
-  const mosqueTitle = language === 'ur' ? 'جامع مسجد' : language === 'hi' ? 'जामा मस्जिद' : 'Jamia Masjid';
+  const mosqueTitle = language === 'ur' ? 'جامع مسجد' : language === 'hi' ? 'जामा मस्जिद' : 'Jama Masjid';
 
   return (
     <div className="space-y-6">

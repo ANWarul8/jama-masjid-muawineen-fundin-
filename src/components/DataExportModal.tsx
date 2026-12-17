@@ -42,13 +42,18 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
     setSelectedFolder(folder);
   }, [folder, isOpen]);
 
+  const resolveTxFolder = (tx: Transaction): FolderType => {
+    if (tx.folder) return tx.folder;
+    if (tx.category?.startsWith('cat_madrasa_')) return 'madrasa_nizamia';
+    return (tx.muawinId || tx.category === 'cat_muawin_pledge') ? 'muawineen' : 'jama_masjid';
+  };
+
   // Filter transactions based on selected folder and date range
   const filteredTransactions = useMemo(() => {
     return transactions.filter(tx => {
       // Folder filter
       if (selectedFolder !== 'all') {
-        const txFolder = tx.folder || (tx.muawinId || tx.category === 'cat_muawin_pledge' ? 'muawineen' : 'jama_masjid');
-        if (txFolder !== selectedFolder) return false;
+        if (resolveTxFolder(tx) !== selectedFolder) return false;
       }
 
       // Date range filter
@@ -108,6 +113,7 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
       'Folder',
       'Type',
       'Amount',
+      'Goods / Saman',
       'Category',
       'Fund Bucket',
       'Donor / Payee Name',
@@ -128,8 +134,13 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
     };
 
     const rows = records.map(tx => {
-      const resolvedFolder = tx.folder || (tx.muawinId || tx.category === 'cat_muawin_pledge' ? 'muawineen' : 'jama_masjid');
-      const folderLabel = resolvedFolder === 'muawineen' ? 'Muawineen Funding' : 'Jamia Masjid';
+      const resolvedFolder = resolveTxFolder(tx);
+      const folderLabel =
+        resolvedFolder === 'madrasa_nizamia'
+          ? 'Madrasa Nizamia'
+          : resolvedFolder === 'muawineen'
+            ? 'Muawineen Funding'
+            : 'Jama Masjid';
       
       return [
         escapeCSV(tx.id),
@@ -137,6 +148,7 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
         escapeCSV(folderLabel),
         escapeCSV(tx.type),
         escapeCSV(tx.amount),
+        escapeCSV(tx.itemName || ''),
         escapeCSV(tx.category || ''),
         escapeCSV(tx.fundBucket || 'general'),
         escapeCSV(tx.donorOrPayeeName || ''),
@@ -170,9 +182,11 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
       },
       transactions: records.map(tx => ({
         id: tx.id,
-        folder: tx.folder || (tx.muawinId || tx.category === 'cat_muawin_pledge' ? 'muawineen' : 'jama_masjid'),
+        folder: resolveTxFolder(tx),
         type: tx.type,
         amount: Number(tx.amount || 0),
+        donationKind: tx.donationKind || 'cash',
+        itemName: tx.itemName || null,
         date: tx.date,
         category: tx.category,
         fundBucket: tx.fundBucket,
@@ -342,7 +356,7 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
             <label className="text-xs font-bold text-slate-700 uppercase tracking-wider block mb-2">
               {language === 'ur' ? '2. فولڈر کا دائرہ اختیار' : language === 'hi' ? '2. फ़ोल्डर दायरा' : '2. Folder Scope'}
             </label>
-            <div className="grid grid-cols-3 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
               <button
                 type="button"
                 onClick={() => setSelectedFolder('all')}
@@ -352,7 +366,7 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                {language === 'ur' ? 'تمام فولڈرز (مکمل)' : language === 'hi' ? 'सभी फ़ोल्डर (पूर्ण)' : 'All Folders'}
+                {language === 'ur' ? 'تمام فولڈرز' : language === 'hi' ? 'सभी फ़ोल्डर' : 'All Folders'}
               </button>
               
               <button
@@ -364,7 +378,7 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                {language === 'ur' ? 'جامع مسجد فنڈ' : language === 'hi' ? 'जामा मस्जिद फ़ंड' : 'Jamia Masjid'}
+                {language === 'ur' ? 'جامع مسجد' : language === 'hi' ? 'जामा मस्जिद' : 'Jama Masjid'}
               </button>
 
               <button
@@ -376,7 +390,19 @@ export const DataExportModal: React.FC<DataExportModalProps> = ({
                     : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
-                {language === 'ur' ? 'معاونین فنڈنگ' : language === 'hi' ? 'मुआविनीन फंडिंग' : 'Muawineen'}
+                {language === 'ur' ? 'معاونین فنڈنگ' : language === 'hi' ? 'मुआविनीन' : 'Muawineen'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setSelectedFolder('madrasa_nizamia')}
+                className={`px-3 py-2.5 rounded-xl text-xs font-black border transition-all cursor-pointer ${
+                  selectedFolder === 'madrasa_nizamia'
+                    ? 'bg-amber-700 text-white border-amber-700 shadow-xs'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                {language === 'ur' ? 'مدرسہ نظامیہ' : language === 'hi' ? 'मदरसा निज़ामिया' : 'Madrasa Nizamia'}
               </button>
             </div>
           </div>

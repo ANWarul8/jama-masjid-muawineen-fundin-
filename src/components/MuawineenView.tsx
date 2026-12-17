@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useMosque } from '../context/MosqueContext';
 import { Muawin, Transaction } from '../types';
+import { openShareUrl } from '../lib/shareHelper';
 import { 
   HeartHandshake, 
   Search, 
@@ -105,7 +106,7 @@ export const MuawineenView: React.FC<MuawineenViewProps> = ({
       ? `https://wa.me/${phone}?text=${message}`
       : `https://wa.me/?text=${message}`;
 
-    window.open(url, '_blank');
+    void openShareUrl(url, decodeURIComponent(message));
   };
 
   const handleDelete = async (m: Muawin) => {

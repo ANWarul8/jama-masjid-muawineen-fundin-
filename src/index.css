@@ -1,46 +1,260 @@
 @import "tailwindcss";
 
+/* Global accessible font-size scaling (+15% default, configurable from Kashkol Drawer) */
+html {
+  font-size: 115%;
+}
+
+html[data-font-scale="normal"] {
+  font-size: 100%;
+}
+
+html[data-font-scale="large"] {
+  font-size: 115%;
+}
+
+html[data-font-scale="xlarge"] {
+  font-size: 125%;
+}
+
+/* Prevent horizontal page sway and scrolling on all mobile screens */
+html, body {
+  max-width: 100vw !important;
+  overflow-x: hidden !important;
+  position: relative;
+  -webkit-overflow-scrolling: touch;
+}
+
+#root {
+  max-width: 100vw !important;
+  overflow-x: hidden !important;
+}
+
+/* Unbreakable 7-column calendar layout across all viewports & production builds */
+.masjid-cal-grid-7 {
+  display: grid !important;
+  grid-template-columns: repeat(7, minmax(0, 1fr)) !important;
+  width: 100%;
+}
+
+.masjid-cal-cell {
+  min-width: 0 !important;
+  overflow: hidden;
+}
+
+/* 1. Official Jameel Noori Nastaleeq Webfont (font-display: swap for instant first text paint) */
+@font-face {
+  font-family: 'Jameel Noori Nastaleeq';
+  src: local('Jameel Noori Nastaleeq'),
+       local('JameelNooriNastaleeq'),
+       url('/fonts/jameel-noori-nastaleeq.woff') format('woff'),
+       url('https://fonts.cdnfonts.com/s/149204/JameelNooriNastaleeqRegular.woff') format('woff');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Jameel Noori Nastaleeq';
+  src: local('Jameel Noori Nastaleeq'),
+       local('JameelNooriNastaleeq'),
+       url('/fonts/jameel-noori-nastaleeq.woff') format('woff'),
+       url('https://fonts.cdnfonts.com/s/149204/JameelNooriNastaleeqRegular.woff') format('woff');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
 @layer base {
   :root {
-    --font-urdu: 'Noto Nastaliq Urdu', 'Noto Sans Arabic', 'Amiri', serif;
+    --font-quran: 'Scheherazade New', 'Amiri', 'Traditional Arabic', serif;
+    --font-nastaleeq: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Amiri', serif;
+    --font-urdu: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Noto Sans Arabic', 'Amiri', serif;
     --font-hindi: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif;
     --font-english: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
 
-  body {
-    font-family: var(--font-english);
+  /* Language defaults (layered without wildcard !important so Arabic ayats/duas never get overwritten) */
+  html[lang="ur"],
+  html[lang="ur"] body {
+    font-family: var(--font-nastaleeq);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
   }
 
-  [dir="rtl"] {
-    font-family: var(--font-urdu);
-  }
-
-  [lang="hi"] {
+  html[lang="hi"],
+  html[lang="hi"] body {
     font-family: var(--font-hindi);
+  }
+
+  html[lang="en"],
+  html[lang="en"] body {
+    font-family: var(--font-english);
   }
 }
 
-.font-urdu {
-  font-family: var(--font-urdu);
+/* Explicit Script Typography Utilities (ordered cleanly so Arabic & Urdu never collide) */
+.font-nastaleeq,
+.font-urdu,
+[lang="ur"] .font-nastaleeq,
+[dir="rtl"] .font-nastaleeq {
+  font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Amiri', serif !important;
+  letter-spacing: 0 !important;
+  word-spacing: 0.04em;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  font-feature-settings: "liga" 1, "kern" 1;
 }
 
 .font-hindi {
-  font-family: var(--font-hindi);
+  font-family: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif !important;
 }
 
-.font-arabic {
-  font-family: 'Amiri', serif;
+/* Crystal-clear Qur'anic Naskh for Arabic Ayats, Khutbas, and Duas — always wins over UR/HI/EN */
+.font-quran,
+.font-amiri,
+.font-arabic,
+[lang="ar"],
+[dir="rtl"] .font-quran,
+[dir="rtl"] .font-amiri,
+[dir="rtl"] .font-arabic,
+html[lang="ur"] .font-quran,
+html[lang="ur"] .font-amiri,
+html[lang="ur"] .font-arabic,
+html[lang="hi"] .font-quran,
+html[lang="hi"] .font-amiri,
+html[lang="hi"] .font-arabic {
+  font-family: 'Scheherazade New', 'Amiri', 'Traditional Arabic', serif !important;
+  letter-spacing: 0 !important;
+  word-spacing: 0.08em;
+  font-weight: 500;
+  font-feature-settings: "liga" 1, "mark" 1, "mkmk" 1, "calt" 1;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  overflow: visible;
+}
+
+/* Monospace numerals kept clean */
+.font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
+
+/* Scoped language typography for Annual Namaz Timetable Preview & PDF Export */
+[data-timetable-lang="ur"],
+[data-timetable-lang="ur"] * {
+  font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Amiri', serif !important;
+}
+
+[data-timetable-lang="hi"],
+[data-timetable-lang="hi"] * {
+  font-family: 'Noto Sans Devanagari', 'Plus Jakarta Sans', sans-serif !important;
+}
+
+[data-timetable-lang="en"],
+[data-timetable-lang="en"] * {
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif !important;
+}
+
+[data-timetable-lang] .timetable-mono,
+[data-timetable-lang] .font-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
+}
+
+/* Highly readable, balanced bold Nastaleeq names for elders & public ledger */
+.name-cell-bold {
+  font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Amiri', serif !important;
+  font-weight: 700 !important;
+  color: #020617 !important;
+  font-size: 18px;
+  line-height: 1.25;
+  letter-spacing: 0.15px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Explicit sRGB/Hex color tokens for printable sheets & modals:
+   Bypasses Tailwind v4 oklch() color functions that cause html2canvas crashes */
+#printable-pdf-sheet,
+#printable-receipt,
+#printable-open-cashbook,
+#printable-masjid-calendar,
+.pdf-page,
+.pdf-report-portal,
+.receipt-portal {
+  --color-slate-950: #020617 !important;
+  --color-slate-900: #0f172a !important;
+  --color-slate-800: #1e293b !important;
+  --color-slate-700: #334155 !important;
+  --color-slate-600: #475569 !important;
+  --color-slate-500: #64748b !important;
+  --color-slate-400: #94a3b8 !important;
+  --color-slate-300: #cbd5e1 !important;
+  --color-slate-200: #e2e8f0 !important;
+  --color-slate-100: #f1f5f9 !important;
+  --color-slate-50: #f8fafc !important;
+  --color-emerald-950: #022c22 !important;
+  --color-emerald-900: #064e3b !important;
+  --color-emerald-800: #065f46 !important;
+  --color-emerald-700: #047857 !important;
+  --color-emerald-600: #059669 !important;
+  --color-emerald-300: #6ee7b7 !important;
+  --color-emerald-200: #a7f3d0 !important;
+  --color-emerald-100: #d1fae5 !important;
+  --color-emerald-50: #ecfdf5 !important;
+  --color-amber-900: #78350f !important;
+  --color-amber-700: #b45309 !important;
+  --color-amber-600: #d97706 !important;
+  --color-amber-500: #f59e0b !important;
+  --color-amber-300: #fcd34d !important;
+  --color-amber-50: #fffbeb !important;
+  --color-rose-950: #4c0519 !important;
+  --color-rose-900: #881337 !important;
+  --color-rose-800: #9f1239 !important;
+  --color-rose-700: #be123c !important;
+  --color-rose-600: #e11d48 !important;
+  --color-rose-100: #ffe4e6 !important;
+  --color-rose-50: #fff1f2 !important;
+  --color-indigo-700: #4338ca !important;
+  --color-indigo-600: #4f46e5 !important;
 }
 
 @media print {
   @page {
-    margin: 8mm;
-    size: auto;
+    margin: 6mm 5mm;
+    size: A4 portrait;
   }
   
   *, *::before, *::after {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Force Jameel Noori Nastaleeq in print */
+  [dir="rtl"],
+  [dir="rtl"] *,
+  .font-nastaleeq,
+  .font-urdu,
+  html[lang="ur"] * {
+    font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', 'Amiri', serif !important;
+  }
+
+  /* Respect active script on 12-Month Taqreer print sheet regardless of app UI language */
+  .taqreer-print-ltr,
+  .taqreer-print-ltr * {
+    font-family: 'Noto Sans Devanagari', 'Inter', system-ui, sans-serif !important;
+  }
+
+  .taqreer-print-ur,
+  .taqreer-print-ur * {
+    font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', serif !important;
+  }
+
+  .taqreer-arabic-ayah,
+  .font-quran,
+  .font-amiri,
+  .font-arabic {
+    font-family: 'Scheherazade New', 'Amiri', 'Traditional Arabic', serif !important;
+    font-feature-settings: "liga" 1, "mark" 1, "mkmk" 1, "calt" 1 !important;
   }
 
   .no-print {
@@ -51,26 +265,765 @@
     display: block !important;
   }
   
-  body {
+  html, body {
     background: white !important;
     color: #0f172a !important;
+    overflow: visible !important;
+    width: 100% !important;
+    height: auto !important;
+    margin: 0 !important;
+    padding: 0 !important;
   }
 
-  /* When printing from modal, isolate the printable element */
-  body:has(#printable-receipt) header,
-  body:has(#printable-receipt) footer,
-  body:has(#printable-receipt) main,
-  body:has(#printable-receipt) .no-print,
-  body:has(#printable-report) header,
-  body:has(#printable-report) footer,
-  body:has(#printable-report) main,
-  body:has(#printable-report) .no-print {
+  /* When printing from portal modals, hide the entire background app in #root */
+  body.is-printing-pdf-report #root,
+  body.is-printing-receipt #root,
+  body.is-printing-document:has(.pdf-report-portal) #root,
+  body.is-printing-document:has(.receipt-portal) #root,
+  body:has(.pdf-report-portal) #root,
+  body:has(.receipt-portal) #root {
     display: none !important;
   }
 
-  .fixed.inset-0 {
+  /* When printing OpenCashBook inside #root, hide navigation & headers */
+  body.is-printing-document header,
+  body.is-printing-document footer,
+  body.is-printing-document nav,
+  body.is-printing-document aside,
+  body.is-printing-document .no-print,
+  body:has(#printable-open-cashbook) header,
+  body:has(#printable-open-cashbook) footer,
+  body:has(#printable-open-cashbook) nav,
+  body:has(#printable-open-cashbook) aside,
+  body:has(#printable-open-cashbook) .no-print {
+    display: none !important;
+  }
+
+  /* Unconstrain portal modals for 100% full-width printing */
+  .pdf-report-portal,
+  .receipt-portal {
     position: static !important;
     background: transparent !important;
     padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    display: block !important;
+    width: 100% !important;
+  }
+
+  .pdf-report-portal > div,
+  .receipt-portal > div {
+    max-width: 100% !important;
+    width: 100% !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
+    display: block !important;
+  }
+
+  /* Unconstrain modal overlay containers */
+  .fixed.inset-0,
+  body.is-printing-document .fixed.inset-0,
+  body:has(#printable-open-cashbook) .fixed.inset-0 {
+    position: static !important;
+    background: transparent !important;
+    padding: 0 !important;
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    display: block !important;
+  }
+
+  .max-w-4xl,
+  .max-w-lg,
+  body.is-printing-document .max-w-4xl,
+  body.is-printing-document .max-w-lg,
+  body:has(#printable-open-cashbook) .max-w-4xl {
+    max-width: 100% !important;
+    width: 100% !important;
+    max-height: none !important;
+    height: auto !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: transparent !important;
+    display: block !important;
+  }
+
+  #printable-receipt,
+  #printable-pdf-sheet,
+  #printable-open-cashbook {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 auto !important;
+    overflow: visible !important;
+    max-height: none !important;
+    height: auto !important;
+    background: white !important;
+    color: #0f172a !important;
+    padding: 0 !important;
+  }
+
+  #printable-receipt {
+    page-break-inside: avoid !important;
+  }
+
+  table {
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    width: 100% !important;
+    font-size: 13.5px !important;
+  }
+
+  th {
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    padding: 3.5px 5px !important;
+  }
+
+  td {
+    font-size: 13.5px !important;
+    padding: 2.5px 5px !important;
+    line-height: 1.25 !important;
+  }
+
+  /* Explicit color retention for Income (Green) and Expense (Red) */
+  .income-col {
+    color: #047857 !important;
+    background-color: #ecfdf5 !important;
+    font-weight: 700 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  th.income-col {
+    background-color: #d1fae5 !important;
+    color: #065f46 !important;
+    font-weight: 900 !important;
+  }
+
+  .expense-col {
+    color: #b91c1c !important;
+    background-color: #fff1f2 !important;
+    font-weight: 700 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  th.expense-col {
+    background-color: #ffe4e6 !important;
+    color: #9f1239 !important;
+    font-weight: 900 !important;
+  }
+
+  .font-nastaleeq,
+  [dir="rtl"] td {
+    font-size: 16px !important;
+    line-height: 1.25 !important;
+  }
+
+  .name-cell-bold {
+    font-weight: 700 !important;
+    font-size: 18px !important;
+    color: #000000 !important;
+    line-height: 1.25 !important;
+  }
+
+  tr {
+    page-break-inside: avoid !important;
+  }
+
+  /* Fixed repeating QR badge for Jama Masjid printed pages */
+  .print-fixed-qr-badge {
+    position: fixed !important;
+    top: 2.5mm !important;
+    z-index: 99999 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+  }
+  [dir="rtl"] .print-fixed-qr-badge {
+    left: 4mm !important;
+    right: auto !important;
+  }
+  [dir="ltr"] .print-fixed-qr-badge {
+    right: 4mm !important;
+    left: auto !important;
+  }
+  .print-fixed-qr-badge .qr-box {
+    width: 52px !important;
+    height: 52px !important;
+    padding: 1.5px !important;
+    background: #ffffff !important;
+    border: 1px solid #94a3b8 !important;
+    border-radius: 6px !important;
+    overflow: hidden !important;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.08) !important;
+  }
+  .print-fixed-qr-badge img {
+    width: 100% !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    display: block !important;
+  }
+  .print-fixed-qr-badge .qr-label {
+    font-size: 8px !important;
+    font-weight: 700 !important;
+    color: #064e3b !important;
+    margin-top: 1.5px !important;
+    text-align: center !important;
+    line-height: 1 !important;
+    white-space: nowrap !important;
+  }
+
+  /* Ultra-faint watermark: Exactly centered per page with exact single-layer 0.022 opacity */
+  .watermark-bg,
+  .pdf-page .watermark-bg,
+  #printable-receipt .watermark-bg {
+    position: absolute !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    transform: none !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    opacity: 0.022 !important;
+    pointer-events: none !important;
+    z-index: 0 !important;
+    filter: grayscale(100%) !important;
+  }
+
+  .screen-only-qr {
+    display: none !important;
+  }
+
+  .pdf-page {
+    page-break-after: always !important;
+    break-after: page !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    min-height: 0 !important;
+    height: auto !important;
+    max-height: 280mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 2mm 2.5mm !important;
+    box-sizing: border-box !important;
+    position: relative !important;
+    display: flex !important;
+    flex-direction: column !important;
+    justify-content: flex-start !important;
+    overflow: hidden !important;
+  }
+  .pdf-page:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  /* =========================================================================
+     COMPACT PURE-WHITE CLASSIC BOOK PRINT FOR 12-MONTH TAQREER LIBRARY
+     Strictly scoped to #printable-pdf-sheet.taqreer-print-root so Cashbook,
+     Receipt, Calendar, and other books remain untouched.
+     ========================================================================= */
+  #printable-pdf-sheet.taqreer-print-root {
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 0 !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: #ffffff !important;
+    color: #0a0a0a !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root .taqreer-book-outer-frame {
+    border: 1.5px solid #18181b !important;
+    background-color: #ffffff !important;
+    border-radius: 3px !important;
+    padding: 2.5px !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root .taqreer-book-inner-frame {
+    border: 0.75px solid #52525b !important;
+    background-color: #ffffff !important;
+    border-radius: 2px !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root table.taqreer-print-table {
+    width: 100% !important;
+    max-width: 100% !important;
+    border-collapse: collapse !important;
+    border-spacing: 0 !important;
+    table-layout: fixed !important;
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+    font-size: inherit !important;
+    overflow: visible !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root table.taqreer-print-table thead {
+    display: table-header-group !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root table.taqreer-print-table tbody {
+    display: table-row-group !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root table.taqreer-print-table tr,
+  #printable-pdf-sheet.taqreer-print-root table.taqreer-print-table td,
+  #printable-pdf-sheet.taqreer-print-root table.taqreer-print-table th {
+    page-break-inside: auto !important;
+    break-inside: auto !important;
+    padding: 0 !important;
+    border: none !important;
+    font-size: inherit !important;
+    line-height: inherit !important;
+    overflow: visible !important;
+    vertical-align: top !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root .taqreer-print-header-cell {
+    padding: 1.5mm 4.5mm 2mm 4.5mm !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root .taqreer-print-body-cell {
+    padding: 1.5mm 4.5mm 3mm 4.5mm !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root .taqreer-print-block {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    overflow: visible !important;
+    margin-bottom: 1.9mm !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root .taqreer-print-flow-block {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+    overflow: visible !important;
+    margin-bottom: 1.9mm !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root .taqreer-print-heading {
+    break-after: avoid !important;
+    page-break-after: avoid !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root .taqreer-brand-sans,
+  #printable-pdf-sheet.taqreer-print-root .taqreer-brand-sans * {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+    line-height: 1.25 !important;
+  }
+
+  /* Calibrated compact Urdu Nastaleeq metrics: crisp printed-book density with zero clipped nuqtas */
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-ur,
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-ur .font-nastaleeq {
+    font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', serif !important;
+    font-size: 16px !important;
+    line-height: 2.08 !important;
+    overflow: visible !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-ur p,
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-ur div {
+    overflow: visible !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-ur .taqreer-print-title {
+    font-size: 21px !important;
+    line-height: 1.98 !important;
+    padding-top: 1px !important;
+    padding-bottom: 2px !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-ur .taqreer-print-body {
+    font-size: 16px !important;
+    line-height: 2.08 !important;
+    padding-top: 1px !important;
+    padding-bottom: 1.5px !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-ur .taqreer-print-sher {
+    font-size: 16.5px !important;
+    line-height: 2.04 !important;
+    padding-top: 1px !important;
+    padding-bottom: 1px !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-ur .taqreer-print-meta {
+    font-size: 14px !important;
+    line-height: 1.8 !important;
+  }
+
+  /* Compact Hindi Devanagari print metrics with safe matra clearance */
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-hi {
+    font-family: 'Noto Sans Devanagari', 'Hind', system-ui, sans-serif !important;
+    font-size: 12.2px !important;
+    line-height: 1.62 !important;
+    overflow: visible !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-hi .taqreer-print-title {
+    font-size: 17.5px !important;
+    line-height: 1.38 !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-hi .taqreer-print-body {
+    font-size: 12.2px !important;
+    line-height: 1.62 !important;
+    padding-top: 1px !important;
+    padding-bottom: 1px !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-hi .taqreer-print-sher {
+    font-size: 12.5px !important;
+    line-height: 1.6 !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-hi .taqreer-print-meta {
+    font-size: 10.5px !important;
+    line-height: 1.4 !important;
+  }
+
+  /* Compact crisp Roman Urdu print metrics */
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-roman {
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
+    font-size: 11.8px !important;
+    line-height: 1.52 !important;
+    overflow: visible !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-roman .taqreer-print-title {
+    font-size: 17px !important;
+    line-height: 1.32 !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-roman .taqreer-print-body {
+    font-size: 11.8px !important;
+    line-height: 1.52 !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-roman .taqreer-print-sher {
+    font-size: 12.2px !important;
+    line-height: 1.5 !important;
+  }
+
+  #printable-pdf-sheet.taqreer-print-root.taqreer-print-roman .taqreer-print-meta {
+    font-size: 10px !important;
+    line-height: 1.35 !important;
+  }
+
+  /* Arabic Khutba & Qur'an Ayat in Scheherazade New + Amiri */
+  #printable-pdf-sheet.taqreer-print-root .taqreer-arabic-ayah {
+    font-family: 'Scheherazade New', 'Amiri', 'Traditional Arabic', serif !important;
+    font-size: 17.5px !important;
+    line-height: 1.96 !important;
+    word-spacing: 0.06em !important;
+    font-feature-settings: "liga" 1, "mark" 1, "mkmk" 1, "calt" 1 !important;
+    padding-top: 1px !important;
+    padding-bottom: 1.5px !important;
+    overflow: visible !important;
+  }
+
+  /* ── SINGLE-PAGE PRINT ISOLATION FOR JAMA MASJID DAHRPUR CALENDAR ── */
+  body.is-printing-calendar header,
+  body.is-printing-calendar nav,
+  body.is-printing-calendar footer,
+  body.is-printing-calendar aside,
+  body.is-printing-calendar .no-print,
+  body:has(#printable-masjid-calendar) header,
+  body:has(#printable-masjid-calendar) nav,
+  body:has(#printable-masjid-calendar) footer,
+  body:has(#printable-masjid-calendar) aside,
+  body:has(#printable-masjid-calendar) .no-print {
+    display: none !important;
+  }
+
+  html,
+  html[data-font-scale="normal"],
+  html[data-font-scale="large"],
+  html[data-font-scale="xlarge"] {
+    font-size: 100% !important;
+  }
+
+  body.is-printing-calendar main,
+  body:has(#printable-masjid-calendar) main,
+  body.is-printing-full-year main {
+    max-width: 100% !important;
+    width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  body.is-printing-calendar .max-w-5xl,
+  body:has(#printable-masjid-calendar) .max-w-5xl,
+  body.is-printing-calendar .max-w-6xl,
+  body:has(#printable-masjid-calendar) .max-w-6xl,
+  body.is-printing-full-year .max-w-6xl {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  /* When printing full year (12 pages), hide single-month sheet and show 12-month print stack */
+  body.is-printing-full-year #printable-masjid-calendar {
+    display: none !important;
+  }
+
+  body.is-printing-full-year #printable-masjid-year-calendar {
+    display: block !important;
+  }
+
+  #printable-masjid-calendar,
+  .cal-year-print-sheet {
+    width: 100% !important;
+    max-width: 100% !important;
+    max-height: 282mm !important;
+    margin: 0 !important;
+    border-radius: 6px !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+    overflow: hidden !important;
+  }
+
+  .cal-year-print-sheet {
+    page-break-after: always !important;
+    break-after: page !important;
+  }
+
+  .cal-year-print-sheet:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
+
+  #printable-masjid-calendar .cal-print-header,
+  .cal-year-print-sheet .cal-print-header {
+    padding: 10px 16px !important;
+  }
+
+  #printable-masjid-calendar .cal-print-legend,
+  .cal-year-print-sheet .cal-print-legend {
+    padding: 5px 16px !important;
+    font-size: 11px !important;
+  }
+
+  #printable-masjid-calendar .cal-print-cell,
+  .cal-year-print-sheet .cal-print-cell {
+    min-height: 82px !important;
+    padding: 5px 6px !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+
+  #printable-masjid-calendar[data-rows="6"] .cal-print-cell,
+  .cal-year-print-sheet[data-rows="6"] .cal-print-cell {
+    min-height: 69px !important;
+    padding: 4px 5px !important;
+  }
+
+  #printable-masjid-calendar .cal-greg-num,
+  .cal-year-print-sheet .cal-greg-num {
+    font-size: 14px !important;
+  }
+
+  #printable-masjid-calendar .cal-hijri-block,
+  .cal-year-print-sheet .cal-hijri-block {
+    font-size: 13px !important;
+  }
+
+  #printable-masjid-calendar .cal-event-tag,
+  .cal-year-print-sheet .cal-event-tag {
+    font-size: 9px !important;
+    padding: 1.5px 3.5px !important;
+    line-height: 1.15 !important;
+  }
+
+  #printable-masjid-calendar .cal-print-events,
+  .cal-year-print-sheet .cal-print-events {
+    padding: 8px 14px !important;
+  }
+
+  #printable-masjid-calendar .cal-print-footer,
+  .cal-year-print-sheet .cal-print-footer {
+    padding: 8px 14px !important;
+  }
+
+  /* =========================================================================
+     CLASSIC ISLAMIC BOOK-PAGE PRINT ISOLATION (All 5 Kitab o Hadees Books)
+     Strictly scoped to body.is-printing-book-page so Cashbook, Receipt,
+     Calendar, and Taqreer Portal print layouts remain untouched.
+     ========================================================================= */
+  body.is-printing-book-page {
+    background: #FBF6EC !important;
+    color: #1C1917 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.is-printing-book-page header:not(.islamic-book-running-header),
+  body.is-printing-book-page footer:not(.islamic-book-running-footer),
+  body.is-printing-book-page nav,
+  body.is-printing-book-page aside,
+  body.is-printing-book-page .no-print,
+  body.is-printing-book-page .pdf-report-portal,
+  body.is-printing-book-page .receipt-portal {
+    display: none !important;
+  }
+
+  body.is-printing-book-page main,
+  body.is-printing-book-page .max-w-4xl,
+  body.is-printing-book-page .max-w-5xl,
+  body.is-printing-book-page .max-w-6xl,
+  body.is-printing-book-page .max-w-7xl {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet {
+    max-width: 100% !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 2mm !important;
+    box-shadow: none !important;
+    border: none !important;
+    border-radius: 0 !important;
+    background-color: #FBF6EC !important;
+    color: #1C1917 !important;
+    overflow: visible !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.is-printing-book-page .islamic-book-outer-frame {
+    border: 1.5px solid #064E3B !important;
+    background-color: #FBF6EC !important;
+    border-radius: 6px !important;
+    padding: 3px !important;
+    overflow: visible !important;
+  }
+
+  body.is-printing-book-page .islamic-book-inner-frame {
+    border: 1px solid rgba(180, 83, 9, 0.55) !important;
+    background-color: #FBF6EC !important;
+    border-radius: 4px !important;
+    padding: 7mm 9mm !important;
+    overflow: visible !important;
+  }
+
+  body.is-printing-book-page .islamic-book-running-header,
+  body.is-printing-book-page .islamic-book-running-footer {
+    display: flex !important;
+    border-color: #C9B794 !important;
+  }
+
+  /* Pure-white compact override for Taqreer book-page printing (Fehrist & Month Index) */
+  body.is-printing-book-page:has(.islamic-book-page-sheet[data-book-variant="white-classic"]) {
+    background: #ffffff !important;
+    color: #0a0a0a !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet[data-book-variant="white-classic"] {
+    padding: 0 !important;
+    background-color: #ffffff !important;
+    color: #0a0a0a !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet[data-book-variant="white-classic"] .islamic-book-outer-frame {
+    border: 1.5px solid #18181b !important;
+    background-color: #ffffff !important;
+    border-radius: 3px !important;
+    padding: 2.5px !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet[data-book-variant="white-classic"] .islamic-book-inner-frame {
+    border: 0.75px solid #52525b !important;
+    background-color: #ffffff !important;
+    border-radius: 2px !important;
+    padding: 4mm 5.5mm !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet[data-book-variant="white-classic"] .islamic-book-running-header,
+  body.is-printing-book-page .islamic-book-page-sheet[data-book-variant="white-classic"] .islamic-book-running-footer {
+    border-color: #d4d4d8 !important;
+  }
+
+  body.is-printing-book-page .book-entry-block {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    overflow: visible !important;
+  }
+
+  body.is-printing-book-page .khutbah-thaniya-print-break {
+    break-before: page !important;
+    page-break-before: always !important;
+  }
+
+  /* Override legacy cashbook Nastaleeq line-height (1.25) inside printed book pages */
+  body.is-printing-book-page .islamic-book-page-sheet .font-nastaleeq,
+  body.is-printing-book-page .islamic-book-page-sheet.font-nastaleeq,
+  body.is-printing-book-page .islamic-book-page-sheet[dir="rtl"]:not(.font-quran) {
+    font-family: 'Jameel Noori Nastaleeq', 'Noto Nastaliq Urdu', serif !important;
+    font-size: 17.5px !important;
+    line-height: 2.38 !important;
+    overflow: visible !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet.font-quran,
+  body.is-printing-book-page .islamic-book-page-sheet.font-quran *:not(.font-sans),
+  body.is-printing-book-page .islamic-book-page-sheet.font-quran [lang="ar"],
+  body.is-printing-book-page .islamic-book-page-sheet .font-quran,
+  body.is-printing-book-page .islamic-book-page-sheet [lang="ar"] {
+    font-family: 'Scheherazade New', 'Amiri', 'Traditional Arabic', serif !important;
+    font-size: 20.5px !important;
+    line-height: 2.32 !important;
+    word-spacing: 0.08em !important;
+    font-feature-settings: "liga" 1, "mark" 1, "mkmk" 1, "calt" 1 !important;
+    overflow: visible !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet .font-hindi,
+  body.is-printing-book-page .islamic-book-page-sheet.font-hindi {
+    font-family: 'Noto Sans Devanagari', 'Hind', system-ui, sans-serif !important;
+    line-height: 1.88 !important;
+    overflow: visible !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet .font-sans,
+  body.is-printing-book-page .islamic-book-page-sheet [dir="ltr"].font-sans {
+    font-family: system-ui, -apple-system, 'Noto Sans Devanagari', sans-serif !important;
+    font-size: 12px !important;
+    line-height: 1.55 !important;
+    overflow: visible !important;
+  }
+
+  body.is-printing-book-page .islamic-book-page-sheet p,
+  body.is-printing-book-page .islamic-book-page-sheet h1,
+  body.is-printing-book-page .islamic-book-page-sheet h2,
+  body.is-printing-book-page .islamic-book-page-sheet h3,
+  body.is-printing-book-page .islamic-book-page-sheet div {
+    overflow: visible !important;
   }
 }

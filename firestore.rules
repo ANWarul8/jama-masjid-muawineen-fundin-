@@ -1,30 +1,681 @@
 rules_version = '2';
+
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default deny
+
+    // ── Global Default-Deny Safety Net (Pillar 1) ──
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // ── Hardened Global Primitives ──
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
     function isValidId(id) {
-      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    match /mosque_settings/{settingId} {
-      allow read, write: if isValidId(settingId);
+    // Primary Jama Masjid Dahrpur owner (strictly for legacy migration, store & feedback admin)
+    function isPrimaryMigrationOwner() {
+      return isSignedIn()
+        && request.auth.token.email == 'r15anwarul80@gmail.com';
     }
 
-    match /muawineen/{muawinId} {
-      allow read, write: if isValidId(muawinId);
+    // Shared community login account for Jama Masjid Dahrpur (Read-Only by default in app;
+    // officers unlock scoped editing via separate Role ID & Password).
+    // Dynamically honors /shared_community_access/default_mosque when rotated by Sadar/Admin,
+    // and falls back to jamamasjiddaharpur@gmail.com before the first rotation.
+    function isSharedCommunityAccount() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/shared_community_access/default_mosque)
+          ? (
+              (request.auth.token.email is string
+                && request.auth.token.email.lower() == get(/databases/$(database)/documents/shared_community_access/default_mosque).data.activeEmail.lower())
+              || (
+                'activeUid' in get(/databases/$(database)/documents/shared_community_access/default_mosque).data
+                && get(/databases/$(database)/documents/shared_community_access/default_mosque).data.activeUid is string
+                && get(/databases/$(database)/documents/shared_community_access/default_mosque).data.activeUid != ''
+                && request.auth.uid == get(/databases/$(database)/documents/shared_community_access/default_mosque).data.activeUid
+              )
+            )
+          : (request.auth.token.email is string && request.auth.token.email.lower() == 'jamamasjiddaharpur@gmail.com')
+      );
     }
 
-    match /transactions/{transactionId} {
-      allow read, write: if isValidId(transactionId);
+    function isValidSharedCommunityAccess(data) {
+      return data.keys().hasAll(['mosqueId', 'orgId', 'activeEmail', 'updatedAt'])
+        && data.keys().hasOnly(['mosqueId', 'orgId', 'activeEmail', 'previousEmail', 'activeUid', 'updatedAt'])
+        && isValidId(data.mosqueId)
+        && isValidId(data.orgId)
+        && data.activeEmail is string && data.activeEmail.size() >= 5 && data.activeEmail.size() <= 160
+        && (!('previousEmail' in data) || (data.previousEmail is string && data.previousEmail.size() <= 160))
+        && (!('activeUid' in data) || (data.activeUid is string && data.activeUid.size() <= 128))
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
     }
 
-    match /audit_logs/{logId} {
-      allow read, create: if isValidId(logId);
+    function isDesignatedCommunityMosque(mosqueId) {
+      return isSharedCommunityAccount()
+        && isValidId(mosqueId)
+        && exists(/databases/$(database)/documents/public_portal/default_mosque)
+        && get(/databases/$(database)/documents/public_portal/default_mosque).data.mosqueId == mosqueId;
+    }
+
+    // ── Organization RBAC Helpers (Master Gate) ──
+    function memberDocPath(orgId, userId) {
+      return /databases/$(database)/documents/organizations/$(orgId)/members/$(userId);
+    }
+
+    function isOrgMember(orgId) {
+      return isSignedIn() && exists(memberDocPath(orgId, request.auth.uid));
+    }
+
+    function getMemberData(orgId) {
+      return get(memberDocPath(orgId, request.auth.uid)).data;
+    }
+
+    function mapAppFolderToOrgFolder(appFolder) {
+      return appFolder == 'muawineen'
+        ? 'muawineen'
+        : (appFolder == 'madrasa_nizamia' || appFolder == 'madrassa_nizamia')
+          ? 'madrassa_nizamia'
+          : 'masjid';
+    }
+
+    function canEditFolder(orgId, folderId) {
+      let member = getMemberData(orgId);
+      let canonical = mapAppFolderToOrgFolder(folderId);
+      return isOrgMember(orgId) && (
+        member.role in ['developer', 'sadar'] ||
+        (member.role == 'khajanchi' && canonical in member.assignedFolders)
+      );
+    }
+
+    function isMosqueOwner(mosqueId) {
+      return isSignedIn() && request.auth.uid == mosqueId;
+    }
+
+    function isMosqueMemberOrOwner(mosqueId) {
+      return isMosqueOwner(mosqueId) || isOrgMember(mosqueId) || isDesignatedCommunityMosque(mosqueId);
+    }
+
+    function canEditMosqueFolder(mosqueId, appFolder) {
+      return isDesignatedCommunityMosque(mosqueId)
+        || (isOrgMember(mosqueId)
+          ? canEditFolder(mosqueId, appFolder)
+          : isMosqueOwner(mosqueId));
+    }
+
+    function canManageMosqueAdmin(mosqueId) {
+      return isDesignatedCommunityMosque(mosqueId)
+        || (isOrgMember(mosqueId)
+          ? getMemberData(mosqueId).role in ['developer', 'sadar']
+          : isMosqueOwner(mosqueId));
+    }
+
+    // ── Validation Blueprints (Pillar 2 & Pillar 5) ──
+    function isValidOrganization(data, orgId) {
+      return data.keys().hasAll(['orgId', 'orgCode', 'nameEnglish', 'legacyMosqueId', 'ownerUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'orgId', 'orgCode', 'nameEnglish', 'nameUrdu', 'nameHindi',
+          'city', 'legacyMosqueId', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.orgId == orgId
+        && data.orgCode is string && data.orgCode.size() >= 3 && data.orgCode.size() <= 32
+        && data.nameEnglish is string && data.nameEnglish.size() >= 1 && data.nameEnglish.size() <= 150
+        && (!('nameUrdu' in data) || (data.nameUrdu is string && data.nameUrdu.size() <= 150))
+        && (!('nameHindi' in data) || (data.nameHindi is string && data.nameHindi.size() <= 150))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 150))
+        && data.legacyMosqueId is string && isValidId(data.legacyMosqueId)
+        && data.ownerUid is string && isValidId(data.ownerUid)
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidOrgMember(data, orgId, userId) {
+      return data.keys().hasAll(['uid', 'orgId', 'email', 'mobile', 'role', 'assignedFolders', 'pinHash', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'uid', 'orgId', 'email', 'mobile', 'displayName',
+          'role', 'assignedFolders', 'pinHash', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == userId
+        && data.orgId == orgId
+        && data.email is string && data.email.size() <= 160
+        && data.mobile is string && data.mobile.size() <= 40
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && data.role in ['developer', 'sadar', 'khajanchi', 'member']
+        && data.assignedFolders is list
+        && data.assignedFolders.size() <= 3
+        && data.assignedFolders.hasOnly(['masjid', 'muawineen', 'madrassa_nizamia'])
+        && (data.pinHash == null || (data.pinHash is string && data.pinHash.size() == 64 && data.pinHash.matches('^[a-fA-F0-9]{64}$')))
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidMosqueProfile(data, mosqueId) {
+      return data.keys().hasAll(['mosqueId', 'nameEnglish', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'mosqueId', 'nameUrdu', 'nameHindi', 'nameEnglish', 'city',
+          'primaryEmail', 'primaryPhone', 'migratedFromLegacy', 'cleanedMadinaMasjidNaya',
+          'migratedCounts', 'createdAt', 'updatedAt'
+        ])
+        && data.mosqueId == mosqueId
+        && data.nameEnglish is string && data.nameEnglish.size() >= 1 && data.nameEnglish.size() <= 150
+        && (!('primaryEmail' in data) || (data.primaryEmail is string && data.primaryEmail.size() <= 160))
+        && (!('primaryPhone' in data) || (data.primaryPhone is string && data.primaryPhone.size() <= 40))
+        && (!('nameUrdu' in data) || (data.nameUrdu is string && data.nameUrdu.size() <= 150))
+        && (!('nameHindi' in data) || (data.nameHindi is string && data.nameHindi.size() <= 150))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 150))
+        && (!('migratedFromLegacy' in data) || data.migratedFromLegacy is bool)
+        && (!('cleanedMadinaMasjidNaya' in data) || data.cleanedMadinaMasjidNaya is bool)
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidTransaction(data, txId) {
+      return data.keys().hasAll(['id', 'type', 'amount', 'date', 'donorOrPayeeName', 'createdAt', 'updatedAt'])
+        && data.id == txId
+        && data.type in ['income', 'expense']
+        && data.amount is number && data.amount >= 0
+        && data.date is string && data.date.size() >= 1 && data.date.size() <= 40
+        && data.donorOrPayeeName is string && data.donorOrPayeeName.size() <= 200
+        && (!('folder' in data) || data.folder in ['jama_masjid', 'muawineen', 'madrasa_nizamia', 'masjid', 'madrassa_nizamia', 'all'])
+        && (!('category' in data) || (data.category is string && data.category.size() <= 150))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && (!('receiptOrVoucherNo' in data) || (data.receiptOrVoucherNo is string && data.receiptOrVoucherNo.size() <= 80))
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidMember(data, memberId) {
+      return data.keys().hasAll(['id', 'name', 'monthlyPledge', 'status', 'createdAt', 'updatedAt'])
+        && data.id == memberId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.monthlyPledge is number && data.monthlyPledge >= 0
+        && data.status in ['active', 'inactive']
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 600))
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidAnnouncement(data, announcementId) {
+      return data.keys().hasAll(['id', 'titleUrdu', 'titleEnglish', 'messageUrdu', 'messageEnglish', 'priority', 'pinned', 'active', 'authorName', 'authorRole', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly([
+          'id', 'titleUrdu', 'titleHindi', 'titleEnglish',
+          'messageUrdu', 'messageHindi', 'messageEnglish',
+          'priority', 'pinned', 'active', 'expiresAt',
+          'authorName', 'authorRole', 'createdAt', 'updatedAt'
+        ])
+        && data.id == announcementId
+        && data.titleUrdu is string && data.titleUrdu.size() >= 1 && data.titleUrdu.size() <= 200
+        && data.titleEnglish is string && data.titleEnglish.size() >= 1 && data.titleEnglish.size() <= 200
+        && data.messageUrdu is string && data.messageUrdu.size() >= 1 && data.messageUrdu.size() <= 1200
+        && data.messageEnglish is string && data.messageEnglish.size() >= 1 && data.messageEnglish.size() <= 1200
+        && (!('titleHindi' in data) || (data.titleHindi is string && data.titleHindi.size() <= 200))
+        && (!('messageHindi' in data) || (data.messageHindi is string && data.messageHindi.size() <= 1200))
+        && data.priority in ['urgent', 'important', 'general']
+        && data.pinned is bool
+        && data.active is bool
+        && (!('expiresAt' in data) || (data.expiresAt is string && data.expiresAt.size() <= 50))
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120
+        && data.authorRole is string && data.authorRole.size() >= 1 && data.authorRole.size() <= 40
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['mosqueNameEnglish', 'defaultCurrency'])
+        && data.mosqueNameEnglish is string && data.mosqueNameEnglish.size() >= 1 && data.mosqueNameEnglish.size() <= 150
+        && data.defaultCurrency in ['INR', 'PKR', 'USD', 'SAR', 'AED', 'BDT']
+        && (!('mosqueNameUrdu' in data) || (data.mosqueNameUrdu is string && data.mosqueNameUrdu.size() <= 150))
+        && (!('mosqueNameHindi' in data) || (data.mosqueNameHindi is string && data.mosqueNameHindi.size() <= 150))
+        && (!('address' in data) || (data.address is string && data.address.size() <= 300))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && (!('primaryEmail' in data) || (data.primaryEmail is string && data.primaryEmail.size() <= 160))
+        && (!('primaryPhone' in data) || (data.primaryPhone is string && data.primaryPhone.size() <= 40));
+    }
+
+    function isValidCommunityPost(data, postId) {
+      return data.keys().hasAll(['id', 'authorName', 'authorId', 'category', 'text', 'createdAt', 'createdAtMs'])
+        && data.keys().hasOnly([
+          'id', 'authorName', 'authorId', 'authorUid', 'authorLocation',
+          'category', 'text', 'imageDataUrl', 'createdAt', 'createdAtMs'
+        ])
+        && data.id == postId
+        && data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 80
+        && data.authorId is string && data.authorId.size() >= 6 && data.authorId.size() <= 128
+        && (!('authorUid' in data) || (isSignedIn() && data.authorUid == request.auth.uid))
+        && (!('authorLocation' in data) || (data.authorLocation is string && data.authorLocation.size() <= 120))
+        && data.category in ['general', 'islamic', 'event', 'poster']
+        && data.text is string && data.text.size() <= 2000
+        && (!('imageDataUrl' in data) || (data.imageDataUrl is string && data.imageDataUrl.size() <= 420000))
+        && (data.text.size() > 0 || ('imageDataUrl' in data && data.imageDataUrl.size() > 20))
+        && data.createdAt is string && data.createdAt.size() <= 50
+        && data.createdAtMs is number && data.createdAtMs > 0;
+    }
+
+    function isValidPublicPortalPointer(data) {
+      return data.keys().hasAll(['mosqueId', 'nameEnglish', 'updatedAt'])
+        && data.keys().hasOnly(['mosqueId', 'orgId', 'nameEnglish', 'nameUrdu', 'nameHindi', 'city', 'updatedAt'])
+        && isValidId(data.mosqueId)
+        && (!('orgId' in data) || isValidId(data.orgId))
+        && data.nameEnglish is string && data.nameEnglish.size() >= 1 && data.nameEnglish.size() <= 150
+        && (!('nameUrdu' in data) || (data.nameUrdu is string && data.nameUrdu.size() <= 150))
+        && (!('nameHindi' in data) || (data.nameHindi is string && data.nameHindi.size() <= 150))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 150))
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidHashedCredentialEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['id', 'salt', 'passHash'])
+        && entry.keys().hasOnly(['id', 'salt', 'passHash', 'email', 'updatedAt'])
+        && entry.id is string && entry.id.size() >= 1 && entry.id.size() <= 80
+        && entry.salt is string && entry.salt.size() >= 8 && entry.salt.size() <= 64
+        && entry.passHash is string && entry.passHash.size() == 64 && entry.passHash.matches('^[a-fA-F0-9]{64}$')
+        && (!('email' in entry) || (entry.email is string && entry.email.size() <= 160))
+        && (!('updatedAt' in entry) || (entry.updatedAt is string && entry.updatedAt.size() <= 50));
+    }
+
+    function isValidRbacVault(data, mosqueId) {
+      return data.keys().hasAll(['mosqueId', 'sadar', 'masjid', 'muawin', 'madrasa', 'updatedAt'])
+        && data.keys().hasOnly([
+          'mosqueId', 'sadar', 'admin', 'masjid', 'muawin', 'madrasa',
+          'sadarVaultCipher', 'sadarVaultIv', 'sadarVaultSalt',
+          'updatedByRole', 'updatedAt'
+        ])
+        && data.mosqueId == mosqueId
+        && isValidHashedCredentialEntry(data.sadar)
+        && isValidHashedCredentialEntry(data.masjid)
+        && isValidHashedCredentialEntry(data.muawin)
+        && isValidHashedCredentialEntry(data.madrasa)
+        && (!('admin' in data) || isValidHashedCredentialEntry(data.admin))
+        && (!('sadarVaultCipher' in data) || (data.sadarVaultCipher is string && data.sadarVaultCipher.size() >= 16 && data.sadarVaultCipher.size() <= 4096))
+        && (!('sadarVaultIv' in data) || (data.sadarVaultIv is string && data.sadarVaultIv.size() >= 12 && data.sadarVaultIv.size() <= 64))
+        && (!('sadarVaultSalt' in data) || (data.sadarVaultSalt is string && data.sadarVaultSalt.size() >= 12 && data.sadarVaultSalt.size() <= 64))
+        && (!('updatedByRole' in data) || (data.updatedByRole is string && data.updatedByRole.size() <= 40))
+        && data.updatedAt is string && data.updatedAt.size() <= 50;
+    }
+
+    function isValidCtetAttempt(data, userId, paperDocId) {
+      return data.keys().hasAll([
+          'id', 'userId', 'paperId', 'examYear', 'sessionName', 'classLevel',
+          'stream', 'mode', 'score', 'total', 'correct', 'wrong', 'skipped',
+          'timeTakenSeconds', 'completedAt', 'answers', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'userId', 'paperId', 'paperDocId', 'examYear', 'sessionName', 'classLevel',
+          'stream', 'languageOrder', 'languagePairLabel', 'mode', 'score', 'total',
+          'correct', 'wrong', 'skipped', 'timeTakenSeconds', 'completedAt',
+          'autoSubmitted', 'answers', 'updatedAt'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.userId == userId
+        && data.paperId is string && data.paperId.size() >= 1 && data.paperId.size() <= 128
+        && (!('paperDocId' in data) || data.paperDocId == paperDocId)
+        && data.examYear is number && data.examYear >= 2015 && data.examYear <= 2050
+        && data.sessionName is string && data.sessionName.size() <= 200
+        && data.classLevel is string && data.classLevel.size() <= 120
+        && data.stream is string && data.stream.size() >= 1 && data.stream.size() <= 40
+        && (!('languageOrder' in data) || data.languageOrder in ['ur_hi', 'hi_ur'])
+        && (!('languagePairLabel' in data) || (data.languagePairLabel is string && data.languagePairLabel.size() <= 160))
+        && data.mode in ['timed_cbt', 'practice']
+        && data.total is number && data.total >= 1 && data.total <= 300
+        && data.score is number && data.score >= 0 && data.score <= data.total
+        && data.correct is number && data.correct >= 0 && data.correct <= data.total
+        && data.wrong is number && data.wrong >= 0 && data.wrong <= data.total
+        && data.skipped is number && data.skipped >= 0 && data.skipped <= data.total
+        && data.timeTakenSeconds is number && data.timeTakenSeconds >= 0 && data.timeTakenSeconds <= 86400
+        && data.completedAt is string && data.completedAt.size() >= 1 && data.completedAt.size() <= 50
+        && (!('autoSubmitted' in data) || data.autoSubmitted is bool)
+        && data.answers is map && data.answers.size() <= 200
+        && data.updatedAt is string && data.updatedAt.size() >= 1 && data.updatedAt.size() <= 50;
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // RBAC ORGANIZATIONS, MEMBERS & PER-FOLDER TRANSACTIONS
+    // ═══════════════════════════════════════════════════════════════════════
+    match /org_codes/{orgCode} {
+      allow get: if isSignedIn() && isValidId(orgCode);
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(orgCode)
+        && request.resource.data.keys().hasAll(['orgCode', 'orgId', 'legacyMosqueId', 'ownerUid', 'nameEnglish', 'createdAt'])
+        && request.resource.data.orgCode == orgCode
+        && request.resource.data.ownerUid == request.auth.uid;
       allow update, delete: if false;
+    }
+
+    match /user_orgs/{userId} {
+      allow get: if isSignedIn() && request.auth.uid == userId;
+      allow list: if false;
+      allow create, update: if isSignedIn() && isValidId(userId) && request.auth.uid == userId
+        && request.resource.data.keys().hasAll(['uid', 'orgId', 'legacyMosqueId', 'updatedAt'])
+        && request.resource.data.uid == userId
+        && isValidId(request.resource.data.orgId);
+      allow delete: if false;
+    }
+
+    match /organizations/{orgId} {
+      allow get: if isSignedIn() && isValidId(orgId) && (request.auth.uid == orgId || isOrgMember(orgId));
+      allow list: if false;
+      allow create: if isSignedIn() && isValidId(orgId) && request.auth.uid == orgId
+        && isValidOrganization(request.resource.data, orgId)
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow update: if isSignedIn() && isValidId(orgId)
+        && isValidOrganization(request.resource.data, orgId)
+        && request.resource.data.orgId == resource.data.orgId
+        && request.resource.data.ownerUid == resource.data.ownerUid
+        && request.resource.data.createdAt == resource.data.createdAt
+        && (request.auth.uid == orgId || (isOrgMember(orgId) && getMemberData(orgId).role in ['developer', 'sadar']));
+      allow delete: if false;
+
+      match /members/{userId} {
+        allow get: if isSignedIn() && isValidId(orgId) && isValidId(userId)
+          && (request.auth.uid == userId || (isOrgMember(orgId) && getMemberData(orgId).role in ['developer', 'sadar']));
+        allow list: if isSignedIn() && isValidId(orgId) && isOrgMember(orgId)
+          && getMemberData(orgId).role in ['developer', 'sadar'];
+        allow create: if isSignedIn() && isValidId(orgId) && isValidId(userId)
+          && request.auth.uid == userId
+          && isValidOrgMember(request.resource.data, orgId, userId)
+          && request.resource.data.pinHash == null
+          && (
+            // Self-registering as owner of their own organization
+            (orgId == request.auth.uid && (
+              (isPrimaryMigrationOwner() && request.resource.data.role == 'developer') ||
+              request.resource.data.role == 'sadar'
+            )) ||
+            // Joining an existing organization via Org Code strictly starts as read-only member
+            (orgId != request.auth.uid
+              && exists(/databases/$(database)/documents/organizations/$(orgId))
+              && request.resource.data.role == 'member'
+              && request.resource.data.assignedFolders.size() == 0)
+          );
+        allow update: if isSignedIn() && isValidId(orgId) && isValidId(userId)
+          && isValidOrgMember(request.resource.data, orgId, userId)
+          && request.resource.data.uid == resource.data.uid
+          && request.resource.data.orgId == resource.data.orgId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && (
+            // Action 1: Member updating their own PIN hash or profile email/mobile (cannot change role/folders)
+            (request.auth.uid == userId
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pinHash', 'email', 'mobile', 'displayName', 'updatedAt'])) ||
+            // Action 2: Sadar managing non-developer members, roles, assigned folders, and PIN resets
+            (isOrgMember(orgId)
+              && getMemberData(orgId).role == 'sadar'
+              && resource.data.role != 'developer'
+              && request.resource.data.role in ['sadar', 'khajanchi', 'member']) ||
+            // Action 3: Developer managing member roles & folder assignments (PIN reset for others stays Sadar-only)
+            (isOrgMember(orgId)
+              && getMemberData(orgId).role == 'developer'
+              && (request.resource.data.pinHash == resource.data.pinHash || request.auth.uid == userId))
+          );
+        allow delete: if false;
+      }
+
+      match /folders/{folderId}/transactions/{txId} {
+        allow list: if isSignedIn() && isOrgMember(orgId);
+        allow get: if isSignedIn() && isValidId(txId) && isOrgMember(orgId);
+        allow create, update: if isSignedIn() && isValidId(txId)
+          && folderId in ['masjid', 'muawineen', 'madrassa_nizamia']
+          && canEditFolder(orgId, folderId)
+          && isValidTransaction(request.resource.data, txId);
+        allow delete: if isSignedIn() && isValidId(txId)
+          && folderId in ['masjid', 'muawineen', 'madrassa_nizamia']
+          && canEditFolder(orgId, folderId);
+      }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // PRESERVED PER-MOSQUE RECORDS: /mosques/{mosqueId}/...
+    // Keeps existing Jama Masjid Dahrpur records intact while honoring
+    // organization RBAC membership & assignedFolders for joined members.
+    // ═══════════════════════════════════════════════════════════════════════
+    match /mosques/{mosqueId} {
+      allow get: if isMosqueMemberOrOwner(mosqueId) && isValidId(mosqueId);
+      allow list: if false;
+      allow create: if isMosqueOwner(mosqueId) && isValidId(mosqueId) && isValidMosqueProfile(request.resource.data, mosqueId);
+      allow update: if canManageMosqueAdmin(mosqueId) && isValidId(mosqueId) && isValidMosqueProfile(request.resource.data, mosqueId)
+        && request.resource.data.mosqueId == resource.data.mosqueId
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+
+      match /settings/{settingId} {
+        allow list: if isValidId(mosqueId);
+        allow get: if isValidId(mosqueId) && isValidId(settingId);
+        allow create, update: if canManageMosqueAdmin(mosqueId) && isValidId(settingId) && isValidSettings(request.resource.data);
+        allow delete: if canManageMosqueAdmin(mosqueId) && isValidId(settingId);
+      }
+
+      match /rbac_credentials/{vaultId} {
+        allow get: if isValidId(mosqueId) && vaultId == 'vault';
+        allow list: if false;
+        allow create, update: if isValidId(mosqueId)
+          && vaultId == 'vault'
+          && canManageMosqueAdmin(mosqueId)
+          && isValidRbacVault(request.resource.data, mosqueId);
+        allow delete: if false;
+      }
+
+      match /transactions/{transactionId} {
+        allow list: if isValidId(mosqueId);
+        allow get: if isValidId(mosqueId) && isValidId(transactionId);
+        allow create: if isValidId(transactionId)
+          && isValidTransaction(request.resource.data, transactionId)
+          && canEditMosqueFolder(mosqueId, ('folder' in request.resource.data) ? request.resource.data.folder : 'jama_masjid');
+        allow update: if isValidId(transactionId)
+          && isValidTransaction(request.resource.data, transactionId)
+          && canEditMosqueFolder(mosqueId, ('folder' in request.resource.data) ? request.resource.data.folder : 'jama_masjid');
+        allow delete: if isValidId(transactionId)
+          && canEditMosqueFolder(mosqueId, ('folder' in resource.data) ? resource.data.folder : 'jama_masjid');
+      }
+
+      match /members/{memberId} {
+        allow list: if isValidId(mosqueId);
+        allow get: if isValidId(mosqueId) && isValidId(memberId);
+        allow create, update: if isValidId(memberId)
+          && isValidMember(request.resource.data, memberId)
+          && canEditMosqueFolder(mosqueId, 'muawineen');
+        allow delete: if isValidId(memberId)
+          && canEditMosqueFolder(mosqueId, 'muawineen');
+      }
+
+      match /announcements/{announcementId} {
+        allow list: if isMosqueMemberOrOwner(mosqueId);
+        allow get: if isMosqueMemberOrOwner(mosqueId) && isValidId(announcementId);
+        allow create, update: if isValidId(announcementId)
+          && isValidAnnouncement(request.resource.data, announcementId)
+          && (canManageMosqueAdmin(mosqueId) || (isOrgMember(mosqueId) && getMemberData(mosqueId).role == 'khajanchi'));
+        allow delete: if isValidId(announcementId) && canManageMosqueAdmin(mosqueId);
+      }
+
+      match /deleted_transactions/{deletedId} {
+        allow list: if isMosqueMemberOrOwner(mosqueId);
+        allow get: if isMosqueMemberOrOwner(mosqueId) && isValidId(deletedId);
+        allow create, update: if isValidId(deletedId)
+          && canEditMosqueFolder(mosqueId, ('originalFolder' in request.resource.data) ? request.resource.data.originalFolder : 'jama_masjid');
+        allow delete: if isValidId(deletedId)
+          && canEditMosqueFolder(mosqueId, ('originalFolder' in resource.data) ? resource.data.originalFolder : 'jama_masjid');
+      }
+
+      match /cash_book_archives/{archiveId} {
+        allow list: if isMosqueMemberOrOwner(mosqueId);
+        allow get: if isMosqueMemberOrOwner(mosqueId) && isValidId(archiveId);
+        allow create, update, delete: if isValidId(archiveId) && canManageMosqueAdmin(mosqueId);
+      }
+
+      match /audit_logs/{logId} {
+        allow list: if isMosqueMemberOrOwner(mosqueId);
+        allow get: if isMosqueMemberOrOwner(mosqueId) && isValidId(logId);
+        allow create: if isMosqueMemberOrOwner(mosqueId) && isValidId(logId);
+        allow update, delete: if false;
+      }
+
+      match /user_presence/{deviceId} {
+        allow list: if isMosqueMemberOrOwner(mosqueId);
+        allow get, create, update, delete: if isMosqueMemberOrOwner(mosqueId) && isValidId(deviceId);
+      }
+    }
+
+    // ═══════════════════════════════════════════════════════════════════════
+    // LEGACY DATA MIGRATION (Jama Masjid Dahrpur) & CLEANUP (Madina Masjid Naya)
+    // ═══════════════════════════════════════════════════════════════════════
+    match /mosque_settings/{docId} {
+      allow read: if isPrimaryMigrationOwner();
+      allow write: if false;
+    }
+    match /transactions/{docId} {
+      allow read: if isPrimaryMigrationOwner();
+      allow write: if false;
+    }
+    match /muawineen/{docId} {
+      allow read: if isPrimaryMigrationOwner();
+      allow write: if false;
+    }
+    match /announcements/{docId} {
+      allow read: if isPrimaryMigrationOwner();
+      allow write: if false;
+    }
+    match /deleted_transactions/{docId} {
+      allow read: if isPrimaryMigrationOwner();
+      allow write: if false;
+    }
+    match /cash_book_archives/{docId} {
+      allow read: if isPrimaryMigrationOwner();
+      allow write: if false;
+    }
+    match /audit_logs/{docId} {
+      allow read: if isPrimaryMigrationOwner();
+      allow write: if false;
+    }
+
+    match /tenants/{tenantId} {
+      allow read, delete: if isPrimaryMigrationOwner();
+      allow create, update: if false;
+
+      match /{subCol}/{subDocId} {
+        allow read, delete: if isPrimaryMigrationOwner();
+        allow create, update: if false;
+      }
+    }
+
+    // ── Authenticated Utility Collections ──
+    match /open_cash_book_entries/{entryId} {
+      allow read, write: if isSignedIn();
+    }
+    match /open_cash_book_config/{configId} {
+      allow read, write: if isSignedIn();
+    }
+    match /feedback_submissions/{submissionId} {
+      allow create: if isSignedIn();
+      allow read, update, delete: if isPrimaryMigrationOwner();
+    }
+    match /user_presence/{deviceId} {
+      allow list: if isSignedIn();
+      allow get, create, update, delete: if isSignedIn() && isValidId(deviceId);
+    }
+    match /push_subscriptions/{subId} {
+      allow list: if isSignedIn();
+      allow get, create, update, delete: if isSignedIn() && isValidId(subId);
+    }
+    match /namaz_push_schedules/{deviceId} {
+      allow list: if isSignedIn();
+      allow get, create, update, delete: if isSignedIn() && isValidId(deviceId);
+    }
+    match /android_device_tokens/{tokenId} {
+      allow list: if isSignedIn();
+      allow get, create, update, delete: if isSignedIn() && isValidId(tokenId);
+    }
+    // Public non-financial storefront catalog (accessible directly without login)
+    match /shop_products/{productId} {
+      allow read: if true;
+      allow write: if isPrimaryMigrationOwner();
+    }
+    match /shop_product_galleries/{galleryKey} {
+      allow read: if true;
+      allow write: if isPrimaryMigrationOwner();
+    }
+    match /shop_orders/{orderId} {
+      allow create: if isValidId(orderId)
+        && request.resource.data.keys().hasAll(['id', 'customerName', 'phone', 'pincode', 'streetAddress', 'items', 'totalAmount', 'status', 'createdAt'])
+        && request.resource.data.id == orderId
+        && request.resource.data.customerName is string && request.resource.data.customerName.size() >= 1 && request.resource.data.customerName.size() <= 150
+        && request.resource.data.phone is string && request.resource.data.phone.size() >= 6 && request.resource.data.phone.size() <= 30
+        && request.resource.data.status == 'pending'
+        && request.resource.data.totalAmount is number && request.resource.data.totalAmount >= 0;
+      allow read, update, delete: if isPrimaryMigrationOwner();
+    }
+    match /video_meetings/{meetingId} {
+      allow read, write: if isSignedIn();
+      match /{subCol}/{subDocId} {
+        allow read, write: if isSignedIn();
+      }
+    }
+    // Public Community Posts & Posters (Anyone can read & publish with Author Name; strict schema validation; admin/author delete)
+    match /community_posts/{postId} {
+      allow read: if true;
+      allow create: if isValidId(postId) && isValidCommunityPost(request.resource.data, postId);
+      allow update: if false;
+      allow delete: if isValidId(postId)
+        && (isPrimaryMigrationOwner()
+          || (isSignedIn() && 'authorUid' in resource.data && resource.data.authorUid == request.auth.uid));
+    }
+
+    // Non-sensitive pointer for public read-only ledger browsing
+    match /public_portal/{docId} {
+      allow get: if isValidId(docId);
+      allow list: if false;
+      allow create, update: if isValidId(docId)
+        && isValidPublicPortalPointer(request.resource.data)
+        && !isSharedCommunityAccount()
+        && (isPrimaryMigrationOwner() || (isSignedIn() && canManageMosqueAdmin(request.resource.data.mosqueId)));
+      allow delete: if false;
+    }
+
+    // Authenticated-only dynamic shared community login binding (never publicly readable)
+    match /shared_community_access/{docId} {
+      allow get: if isSignedIn() && docId == 'default_mosque'
+        && (isPrimaryMigrationOwner() || isSharedCommunityAccount());
+      allow list: if false;
+      allow create: if isSignedIn()
+        && docId == 'default_mosque'
+        && isValidSharedCommunityAccess(request.resource.data)
+        && exists(/databases/$(database)/documents/public_portal/default_mosque)
+        && request.resource.data.mosqueId == get(/databases/$(database)/documents/public_portal/default_mosque).data.mosqueId
+        && (isPrimaryMigrationOwner() || isSharedCommunityAccount());
+      allow update: if isSignedIn()
+        && docId == 'default_mosque'
+        && isValidSharedCommunityAccess(request.resource.data)
+        && request.resource.data.mosqueId == resource.data.mosqueId
+        && request.resource.data.orgId == resource.data.orgId
+        && (isPrimaryMigrationOwner() || isSharedCommunityAccount());
+      allow delete: if false;
+    }
+
+    // Private per-user CTET Mock Test results (owner-isolated, preserved across app updates & devices)
+    match /user_ctet_attempts/{userId}/papers/{paperDocId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(paperDocId)
+        && request.auth.uid == userId;
+      allow list: if isSignedIn() && isValidId(userId)
+        && request.auth.uid == userId
+        && resource.data.userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(userId) && isValidId(paperDocId)
+        && request.auth.uid == userId
+        && isValidCtetAttempt(request.resource.data, userId, paperDocId);
+      allow update: if isSignedIn() && isValidId(userId) && isValidId(paperDocId)
+        && request.auth.uid == userId
+        && isValidCtetAttempt(request.resource.data, userId, paperDocId)
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.paperId == resource.data.paperId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'id', 'paperDocId', 'examYear', 'sessionName', 'classLevel', 'stream',
+          'languageOrder', 'languagePairLabel', 'mode', 'score', 'total',
+          'correct', 'wrong', 'skipped', 'timeTakenSeconds', 'completedAt',
+          'autoSubmitted', 'answers', 'updatedAt'
+        ]);
+      allow delete: if false;
     }
   }
 }

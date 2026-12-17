@@ -1,244 +1,152 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useMosque } from '../context/MosqueContext';
-import { Language, Currency } from '../types';
+import { FolderType } from '../types';
 import { TabType } from './Navigation';
-import { DataExportModal } from './DataExportModal';
-import { PWAInstallModal } from './PWAInstallModal';
-import { 
-  Building2, 
-  HeartHandshake,
-  Cloud, 
-  CloudOff, 
-  RefreshCw, 
-  ShieldCheck, 
-  LogOut, 
-  Sparkles,
-  Lock,
-  HardDriveDownload
-} from 'lucide-react';
+import { IslamicCalendarModal } from './IslamicCalendarModal';
+import { ArrowLeft, KeyRound, Menu, Clock } from 'lucide-react';
 
 interface HeaderProps {
   activeTab: TabType;
-  onOpenIncomeModal: () => void;
-  onOpenExpenseModal: () => void;
-  onOpenMuawinModal: () => void;
+  onOpenDrawer: () => void;
+  onOpenModuleUnlock?: (folder?: FolderType) => void;
+  onBackFromSubView?: () => void;
+  showBackButton?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
   activeTab,
-  onOpenIncomeModal,
-  onOpenExpenseModal,
-  onOpenMuawinModal
+  onOpenDrawer,
+  onOpenModuleUnlock,
+  onBackFromSubView,
+  showBackButton = false,
 }) => {
-  const { 
-    language, 
-    setLanguage, 
-    currency, 
-    setCurrency, 
-    syncStatus, 
-    lastSyncTime, 
-    currentUser, 
-    logout, 
-    isAdmin, 
-    isKhazanchi,
-    logoutKhazanchi,
-    t,
-    loadSeedData,
-    muawineen,
-    transactions,
-    formatMoney
-  } = useMosque();
+  const { language, canEditFolder } = useMosque();
 
-  const [isExportModalOpen, setIsExportModalOpen] = useState<boolean>(false);
+  const [isClockCalendarOpen, setIsClockCalendarOpen] = useState<boolean>(false);
+  const [nowTime, setNowTime] = useState<Date>(() => new Date());
 
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setNowTime(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const clockHours24 = nowTime.getHours();
+  const clockHours12 = String(clockHours24 % 12 || 12).padStart(2, '0');
+  const clockMinutes = String(nowTime.getMinutes()).padStart(2, '0');
+  const clockSeconds = String(nowTime.getSeconds()).padStart(2, '0');
+  const clockAmPm = clockHours24 >= 12 ? 'PM' : 'AM';
 
   const isMuawineenTab = activeTab === 'muawineen' || activeTab === 'matrix';
+  const isMadrasaTab = activeTab === 'madrasa_nizamia';
+  const isLedgerTab =
+    activeTab === 'jama_masjid' ||
+    activeTab === 'muawineen' ||
+    activeTab === 'madrasa_nizamia' ||
+    activeTab === 'matrix';
+  const currentFolder: FolderType = isMadrasaTab
+    ? 'madrasa_nizamia'
+    : isMuawineenTab
+      ? 'muawineen'
+      : 'jama_masjid';
 
-  // Strict folder title separation - NEVER mix them up!
-  const headerTitle = isMuawineenTab
-    ? (language === 'ur' ? 'معاونین فنڈنگ' : language === 'hi' ? 'मुआविनीन फंडिंग' : 'Muawineen Funding')
-    : (language === 'ur' ? 'جامع مسجد' : language === 'hi' ? 'जामा मस्जिद' : 'Jamia Masjid');
-
-  const subtitle = isMuawineenTab
-    ? (language === 'ur' ? 'ماہانہ تعاون اور آمد و خرچ کا حساب کتاب' : language === 'hi' ? 'मासिक सहयोग एवं हिसाब-किताब' : 'Monthly Contributions & Accounts')
-    : (language === 'ur' ? 'آمدنی و اخراجات کا حساب کتاب' : language === 'hi' ? 'आय-व्यय का हिसाब-किताब' : 'Income & Expense Accounts');
+  const canEditCurrentFolder = isLedgerTab && canEditFolder(currentFolder);
 
   return (
-    <header className="bg-white border-b border-slate-200/80 sticky top-0 z-30 shadow-xs no-print">
-      
-      {/* Top Status & Controls Bar */}
-      <div className="bg-slate-900 text-slate-300 text-[11px] px-4 sm:px-6 py-1.5 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          {syncStatus === 'synced' && (
-            <span className="flex items-center gap-1.5 text-emerald-400 font-medium">
-              <span className="relative flex h-2 w-2">
-                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-              </span>
-              <Cloud className="w-3.5 h-3.5" />
-              <span>{t('allUsersSynced')}</span>
-            </span>
-          )}
-          {syncStatus === 'syncing' && (
-            <span className="flex items-center gap-1.5 text-amber-300 font-medium">
-              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-              <span>{t('cloudSyncing')}</span>
-            </span>
-          )}
-          {syncStatus === 'offline' && (
-            <span className="flex items-center gap-1.5 text-rose-400 font-medium">
-              <CloudOff className="w-3.5 h-3.5" />
-              <span>{t('cloudOffline')}</span>
-            </span>
-          )}
-          {lastSyncTime && (
-            <span className="text-slate-400 hidden sm:inline">
-              • {lastSyncTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-            </span>
-          )}
-        </div>
-
-        <div className="flex items-center gap-2.5">
-          {/* Mobile App Install Button (PWA / WebAPK) */}
-          <PWAInstallModal />
-
-          {/* Database Backup Export Button (Admin) */}
-          {isAdmin && (
+    <header className="bg-white border-b border-slate-200 sticky top-0 z-30 no-print">
+      <div className="max-w-7xl mx-auto px-2.5 sm:px-6 lg:px-8 min-h-[56px] py-1 flex items-center justify-between gap-2">
+        {/* Left: Back or Brand Emblem + Compact Live Digital Clock */}
+        <div className="flex items-center gap-2 shrink-0">
+          {showBackButton && onBackFromSubView ? (
             <button
-              onClick={() => setIsExportModalOpen(true)}
-              className="text-emerald-300 hover:text-emerald-100 font-bold flex items-center gap-1.5 bg-emerald-950/70 hover:bg-emerald-900/90 px-2.5 py-1 rounded-lg border border-emerald-500/40 cursor-pointer text-[11px] shadow-2xs transition-all"
-              title="JSON / CSV Database Backup"
+              type="button"
+              onClick={onBackFromSubView}
+              className="min-h-[44px] min-w-[44px] rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 flex items-center justify-center shrink-0 cursor-pointer transition-colors"
+              aria-label={language === 'ur' ? 'واپس جائیں' : language === 'hi' ? 'वापस जाएँ' : 'Back'}
+              title={language === 'ur' ? 'واپس جائیں' : language === 'hi' ? 'वापस जाएँ' : 'Back'}
             >
-              <HardDriveDownload className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{language === 'ur' ? 'ڈیٹا بیک اپ (Export)' : language === 'hi' ? 'डेटा बैकअप (Export)' : 'Backup Data'}</span>
+              <ArrowLeft className={`w-4 h-4 ${language === 'ur' ? 'rotate-180' : ''}`} />
             </button>
-          )}
-
-          {/* Sample data button if empty */}
-          {muawineen.length === 0 && (
-            <button
-              onClick={loadSeedData}
-              className="text-amber-300 hover:text-amber-200 font-semibold flex items-center gap-1 bg-amber-950/50 px-2 py-0.5 rounded border border-amber-500/30 cursor-pointer"
-            >
-              <Sparkles className="w-3 h-3" />
-              <span>{t('loadDemoData')}</span>
-            </button>
-          )}
-
-          {/* Google Auth Button (Optional) */}
-          {currentUser ? (
-            <div className="flex items-center gap-1.5 ms-1">
-              <span className="text-slate-300 font-medium hidden md:inline text-[11px]">
-                {currentUser.displayName || currentUser.email}
-              </span>
-              <button
-                onClick={logout}
-                className="text-slate-400 hover:text-rose-400 p-0.5 cursor-pointer"
-                title={t('signOut')}
-              >
-                <LogOut className="w-3.5 h-3.5" />
-              </button>
+          ) : (
+            <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden border border-emerald-700/80 bg-white shrink-0">
+              <img
+                src="/icon.svg"
+                alt="Muawineen Unified Hub"
+                className="w-full h-full object-cover"
+              />
             </div>
-          ) : null}
-        </div>
-      </div>
+          )}
 
-      {/* Main Header Bar */}
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-4">
-        
-        {/* Brand & Folder Specific Info with Combined Emblem Logo */}
-        <div className="flex items-center gap-3">
-          <div className="relative w-12 h-12 rounded-2xl overflow-hidden border-2 border-emerald-600 shadow-md shadow-emerald-700/20 bg-white shrink-0 group">
-            <img
-              src="/icon.svg"
-              alt="جامع مسجد و معاونین ڈہرپور"
-              className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-110"
-            />
-          </div>
-          <div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-800 bg-emerald-100/90 px-2 py-0.5 rounded-md">
-                  {language === 'ur' ? 'حساب و کتاب' : language === 'hi' ? 'हिसाब-ओ-किताब' : 'Hisab-O-Kitab'}
-                </span>
-              </div>
-              <h1 className="text-xl font-black text-slate-900 tracking-tight mt-0.5">
-                {headerTitle}
-              </h1>
-            </div>
-            <p className="text-xs text-slate-500 font-medium">
-              {subtitle}
-            </p>
-          </div>
-        </div>
-
-        {/* Language & Currency Switchers */}
-        <div className="flex items-center gap-2">
-          
-          {/* Language Switcher */}
-          <div className="flex items-center bg-slate-100 p-1 rounded-xl border border-slate-200">
-            <button
-              onClick={() => setLanguage('ur')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer font-urdu ${
-                language === 'ur'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              اردو
-            </button>
-            <button
-              onClick={() => setLanguage('hi')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer font-hindi ${
-                language === 'hi'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              हिन्दी
-            </button>
-            <button
-              onClick={() => setLanguage('en')}
-              className={`px-3 py-1 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                language === 'en'
-                  ? 'bg-emerald-700 text-white shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              EN
-            </button>
-          </div>
-
-          {/* Currency Switcher */}
-          <select
-            value={currency}
-            onChange={(e) => setCurrency(e.target.value as Currency)}
-            className="bg-slate-100 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-emerald-500 cursor-pointer"
+          {/* Compact Live Digital Clock right beside the App Logo (always LTR, tabular-nums, never clips) */}
+          <button
+            type="button"
+            dir="ltr"
+            onClick={() => setIsClockCalendarOpen(true)}
+            title={
+              language === 'ur'
+                ? 'مکمل اسلامی و انگریزی کیلنڈر کھولیں'
+                : language === 'hi'
+                  ? 'इस्लामी व अंग्रेज़ी कैलेंडर खोलें'
+                  : 'Open Islamic & Gregorian Calendar'
+            }
+            className="shrink-0 inline-flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-xl bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-600/50 shadow-xs transition-colors cursor-pointer"
           >
-            <option value="INR">₹ INR</option>
-            <option value="PKR">₨ PKR</option>
-            <option value="USD">$ USD</option>
-            <option value="SAR">SAR</option>
-            <option value="AED">AED</option>
-            <option value="BDT">৳ BDT</option>
-          </select>
-
+            <Clock className="w-3 h-3 text-amber-300 shrink-0 hidden xs:inline sm:inline" />
+            <span className="font-mono text-[11px] sm:text-xs font-black tabular-nums tracking-tight text-white whitespace-nowrap leading-none">
+              {clockHours12}:{clockMinutes}
+              <span className="text-[10px] text-emerald-300/90 hidden sm:inline">:{clockSeconds}</span>
+            </span>
+            <span className="font-sans text-[9px] sm:text-[10px] font-black text-amber-300 uppercase leading-none whitespace-nowrap">
+              {clockAmPm}
+            </span>
+          </button>
         </div>
 
+        {/* Center space intentionally left completely blank next to the list icon */}
+        <div className="flex-1 min-w-0" aria-hidden="true" />
+
+        {/* Right: Quick Module Unlock (when viewing read-only ledger) + Top-Right 3-Line Kashkol Drawer Button */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {isLedgerTab && !canEditCurrentFolder && onOpenModuleUnlock && (
+            <button
+              type="button"
+              onClick={() => onOpenModuleUnlock(currentFolder)}
+              className="min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition-colors cursor-pointer border bg-amber-50 hover:bg-amber-100 text-amber-950 border-amber-300"
+            >
+              <KeyRound className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+              <span className="hidden sm:inline">
+                {language === 'ur' ? 'ایڈٹ اَن لاک' : language === 'hi' ? 'अनलॉक करें' : 'Unlock Edit'}
+              </span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={onOpenDrawer}
+            aria-label="Open Kashkol Menu"
+            title={
+              language === 'ur'
+                ? 'فہرست اور مالیاتی کھاتے کھولیں'
+                : language === 'hi'
+                  ? 'मेनू, वित्तीय मॉड्यूल व सेटिंग्स खोलें'
+                  : 'Open Modules & Settings Menu'
+            }
+            className="min-h-[44px] min-w-[44px] px-2.5 rounded-xl bg-emerald-950 hover:bg-emerald-900 text-[#FAF8F3] border border-amber-400/40 flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <Menu className="w-5 h-5 shrink-0" />
+            <span className="hidden md:inline font-nastaleeq text-sm font-bold leading-none">
+              فہرست
+            </span>
+          </button>
+        </div>
       </div>
 
-
-
-      {/* Database Export & Offline Backup Modal */}
-      <DataExportModal
-        isOpen={isExportModalOpen}
-        onClose={() => setIsExportModalOpen(false)}
-        transactions={transactions}
-        folder={isMuawineenTab ? 'muawineen' : 'jama_masjid'}
-        language={language}
-        formatMoney={formatMoney}
+      {/* Dual Islamic & Gregorian Calendar Modal triggered by Header Clock */}
+      <IslamicCalendarModal
+        isOpen={isClockCalendarOpen}
+        onClose={() => setIsClockCalendarOpen(false)}
       />
-
     </header>
   );
 };

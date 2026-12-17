@@ -3,159 +3,360 @@ import { usePWAInstall } from '../hooks/usePWAInstall';
 import { useMosque } from '../context/MosqueContext';
 import {
   Smartphone,
-  Download,
-  Share,
   X,
   CheckCircle2,
-  ExternalLink,
-  ShieldCheck,
-  Sparkles
+  ArrowDownToLine,
+  HelpCircle,
+  Share2,
+  MoreVertical,
+  Download,
+  Sparkles,
+  ExternalLink
 } from 'lucide-react';
 
 export const PWAInstallModal: React.FC = () => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const { language } = useMosque();
   const [isOpen, setIsOpen] = useState(false);
+  const [isInstalling, setIsInstalling] = useState(false);
+  const [installSuccess, setInstallSuccess] = useState(false);
 
-  // If already running standalone on Android / Desktop, hide prompt button
+  // If already running inside the installed standalone mobile app, hide the button
   if (isInstalled) {
     return null;
   }
 
-  const handleInstallClick = async () => {
+  // 1-Click Install Action
+  const handlePrimaryInstallClick = async () => {
     if (isInstallable) {
-      await install();
+      setIsInstalling(true);
+      try {
+        const accepted = await install();
+        if (accepted) {
+          setInstallSuccess(true);
+          setTimeout(() => {
+            setIsOpen(false);
+            setInstallSuccess(false);
+          }, 3000);
+        }
+      } catch (err) {
+        console.warn('Install prompt error:', err);
+        setIsOpen(true);
+      } finally {
+        setIsInstalling(false);
+      }
     } else {
+      // If native prompt is not yet ready or on iOS/manual browser, show the guide modal
       setIsOpen(true);
     }
   };
 
+  // Direct offline web app launcher file download
+  const handleDirectFileDownload = () => {
+    const htmlContent = `<!DOCTYPE html>
+<html lang="ur" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>جامع مسجد ڈاہر پور - حساب و کتاب</title>
+  <meta http-equiv="refresh" content="0; url=${window.location.origin}">
+  <style>
+    body { font-family: sans-serif; text-align: center; padding: 40px 20px; background: #064e3b; color: white; }
+    .card { background: white; color: #0f172a; padding: 24px; border-radius: 16px; max-width: 400px; margin: 0 auto; }
+    a { display: inline-block; background: #059669; color: white; padding: 12px 24px; border-radius: 8px; text-decoration: none; font-weight: bold; margin-top: 16px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>جامع مسجد ڈاہر پور</h2>
+    <p>ایپ کھولنے کے لیے نیچے بٹن دبائیں:</p>
+    <a href="${window.location.origin}">ایپ کھولیں (Open App)</a>
+  </div>
+</body>
+</html>`;
+
+    const blob = new Blob([htmlContent], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'Hisab-O-Kitab-Masjid.html';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <>
-      {/* Prominent Header / Navbar Install Button */}
+    <div className="flex items-center gap-1.5">
+      {/* 1. Header Install Button */}
       <button
-        onClick={handleInstallClick}
-        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-linear-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-bold text-xs shadow-md shadow-emerald-700/25 active:scale-98 transition-all cursor-pointer border border-emerald-400/40"
-        title="Install Mobile App (APK / PWA)"
+        onClick={handlePrimaryInstallClick}
+        className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-700 hover:to-teal-700 text-white font-black text-xs shadow-md shadow-emerald-700/25 active:scale-95 transition-all cursor-pointer border border-emerald-400/40"
+        title={
+          language === 'ur'
+            ? 'موبائل ایپ انسٹال کریں'
+            : language === 'hi'
+              ? 'मोबाइल ऐप इंस्टॉल करें'
+              : 'Install Mobile App'
+        }
       >
         <Smartphone className="w-3.5 h-3.5 text-emerald-100 animate-pulse" />
         <span>
           {language === 'ur'
-            ? 'موبائل ایپ انسٹال کریں (APK)'
+            ? 'موبائل ایپ انسٹال کریں'
             : language === 'hi'
-              ? 'मोबाइल ऐप इंस्टॉल करें (APK)'
-              : 'Install App (APK)'}
+              ? 'मोबाइल ऐप इंस्टॉल करें'
+              : 'Install App'}
         </span>
       </button>
 
-      {/* Guided Installation Modal */}
+      {/* 2. Help & Instructions Button */}
+      <button
+        onClick={() => setIsOpen(true)}
+        className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 transition cursor-pointer"
+        title={
+          language === 'ur'
+            ? 'انسٹالیشن گائیڈ'
+            : language === 'hi'
+              ? 'इंस्टॉलेशन गाइड'
+              : 'Install Guide'
+        }
+      >
+        <HelpCircle className="w-3.5 h-3.5" />
+      </button>
+
+      {/* Installation & Help Modal */}
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-xs animate-in fade-in duration-200">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-200/90 w-full max-w-md overflow-hidden flex flex-col">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs overflow-y-auto no-print">
+          <div 
+            className="bg-white rounded-3xl max-w-md w-full shadow-2xl border border-slate-100 overflow-hidden animate-in fade-in zoom-in-95 duration-200 my-auto flex flex-col"
+            dir={language === 'ur' ? 'rtl' : 'ltr'}
+          >
             
             {/* Modal Header */}
-            <div className="p-5 border-b border-slate-100 flex items-center justify-between bg-linear-to-r from-emerald-800 to-teal-800 text-white">
+            <div className="p-5 bg-gradient-to-r from-emerald-950 via-slate-900 to-slate-950 text-white flex items-center justify-between border-b border-emerald-900/40">
               <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-2xl bg-white/10 flex items-center justify-center border border-white/20 shadow-inner">
-                  <Smartphone className="w-5 h-5 text-emerald-300" />
+                <div className="w-10 h-10 rounded-2xl bg-emerald-800/60 border border-emerald-500/40 flex items-center justify-center text-emerald-300 shadow-inner">
+                  <Smartphone className="w-5 h-5" />
                 </div>
                 <div>
-                  <h3 className="text-base font-black tracking-tight">
-                    {language === 'ur'
-                      ? 'موبائل میں ایپ انسٹال کرنے کا طریقہ'
-                      : language === 'hi'
-                        ? 'मोबाइल में ऐप कैसे इंस्टॉल करें'
-                        : 'How to Install as Mobile App'}
+                  <h3 className="text-base font-black tracking-tight text-white flex items-center gap-1.5">
+                    <span>
+                      {language === 'ur'
+                        ? 'موبائل ایپ انسٹالیشن (Android / iOS)'
+                        : language === 'hi'
+                          ? 'मोबाइल ऐप इंस्टॉलेशन (Android / iOS)'
+                          : 'Install Mobile App'}
+                    </span>
+                    <Sparkles className="w-3.5 h-3.5 text-amber-300" />
                   </h3>
-                  <p className="text-[11px] text-emerald-100 font-medium">
+                  <p className="text-[11px] text-emerald-300/80 font-medium">
                     {language === 'ur'
-                      ? 'اینڈرائیڈ (APK) اور آئی فون کیلئے مکمل رہنمائی'
+                      ? 'بغیر پلے اسٹور کے فوری ہوم اسکرین انسٹال'
                       : language === 'hi'
-                        ? 'एंड्रॉयड (APK) एवं आईफ़ोन हेतु संपूर्ण गाइड'
-                        : 'Instant installation on Android and iOS'}
+                        ? 'बिना प्ले स्टोर के सीधे होम स्क्रीन पर इंस्टॉल करें'
+                        : 'Instant Home Screen Install'}
                   </p>
                 </div>
               </div>
+
               <button
                 onClick={() => setIsOpen(false)}
-                className="p-1.5 text-emerald-200 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
+                className="p-1.5 text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition cursor-pointer"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Modal Content */}
-            <div className="p-5 space-y-4 text-xs text-slate-700">
+            {/* Modal Body */}
+            <div className="p-6 space-y-4 text-xs">
               
-              {/* Android Instructions */}
-              <div className="p-4 rounded-2xl bg-emerald-50/70 border border-emerald-200 space-y-2">
-                <div className="flex items-center gap-2 text-emerald-950 font-black text-sm">
+              {/* Success Notification */}
+              {installSuccess && (
+                <div className="p-3 bg-emerald-100 border border-emerald-300 text-emerald-900 rounded-2xl font-bold flex items-center gap-2">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                  <span>
+                    {language === 'ur'
+                      ? 'ایپ کامیابی کے ساتھ آپ کے موبائل میں محفوظ ہو گئی ہے!'
+                      : language === 'hi'
+                        ? 'ऐप सफलतापूर्वक आपके मोबाइल में सुरक्षित हो गई है!'
+                        : 'App successfully installed on your device!'}
+                  </span>
+                </div>
+              )}
+
+              {/* Primary 1-Click Install Button if supported */}
+              {isInstallable && (
+                <button
+                  onClick={handlePrimaryInstallClick}
+                  disabled={isInstalling}
+                  className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 active:scale-98 text-white text-sm font-black flex items-center justify-center gap-2 shadow-lg shadow-emerald-700/30 transition-all cursor-pointer"
+                >
+                  <ArrowDownToLine className="w-4 h-4 text-emerald-200 animate-bounce" />
+                  <span>
+                    {isInstalling
+                      ? (language === 'ur' ? 'انسٹال ہو رہا ہے...' : language === 'hi' ? 'इंस्टॉल हो रहा है...' : 'Installing...')
+                      : (language === 'ur' ? '1-کلک سے موبائل میں انسٹال کریں' : language === 'hi' ? '1-क्लिक से मोबाइल में इंस्टॉल करें' : 'Install Directly to Home Screen')}
+                  </span>
+                </button>
+              )}
+
+              {/* Android Chrome Instructions */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 text-slate-800">
+                <div className="flex items-center gap-2 font-black text-xs text-slate-900">
                   <span className="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
                   <span>
-                    {language === 'ur' ? 'اینڈرائیڈ فون (Google Chrome)' : language === 'hi' ? 'एंड्रॉयड फ़ोन (Google Chrome)' : 'Android Phone (Chrome)'}
+                    {language === 'ur'
+                      ? 'اینڈرائیڈ موبائل پر انسٹال کرنے کا طریقہ (Google Chrome):'
+                      : language === 'hi'
+                        ? 'एंड्रॉइड मोबाइल पर इंस्टॉल करने का तरीका (Chrome):'
+                        : 'How to install on Android (Chrome / Edge / Samsung):'}
                   </span>
                 </div>
-                <ol className="list-decimal list-inside space-y-1.5 text-slate-700 ps-1 font-medium leading-relaxed">
-                  <li>
-                    {language === 'ur'
-                      ? 'براؤزر کے اوپر دائیں کونے میں 3 نقطوں (⋮) پر کلک کریں۔'
-                      : language === 'hi'
-                        ? 'ब्राउज़र में ऊपर 3 बिंदुओं (⋮) पर क्लिक करें।'
-                        : 'Tap the 3 dots (⋮) in the top-right corner of Chrome.'}
-                  </li>
-                  <li>
-                    {language === 'ur'
-                      ? 'فہرست میں سے "Install app" یا "Add to Home screen" پر کلک کریں۔'
-                      : language === 'hi'
-                        ? 'सूची में से "Install app" या "Add to Home screen" पर टैप करें।'
-                        : 'Select "Install app" or "Add to Home screen".'}
-                  </li>
-                  <li>
-                    {language === 'ur'
-                      ? 'یہ ایپ آپ کے موبائل کی ہوم اسکرین پر اصلی APK ایپ کی طرح محفوظ ہو جائے گی اور بغیر براؤزر بار کے کھلے گی۔'
-                      : language === 'hi'
-                        ? 'यह ऐप आपके मोबाइल स्क्रीन पर असली APK ऐप की तरह सेव होकर बिना ब्राउज़र बार के खुलेगी।'
-                        : 'The app installs directly on your home screen with its own icon and splash screen.'}
-                  </li>
-                </ol>
+                <div className="space-y-2 ps-1 text-[11px] leading-relaxed font-medium">
+                  <div className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center shrink-0 text-[10px]">1</span>
+                    <span>
+                      {language === 'ur' ? (
+                        <>اپنے براؤزر کے اوپر دائیں کونے میں موجود <strong>تین نقطوں (⋮)</strong> پر کلک کریں۔</>
+                      ) : language === 'hi' ? (
+                        <>ब्राउज़र के ऊपर दाईं ओर स्थित <strong>तीन बिंदुओं (⋮)</strong> पर टैप करें।</>
+                      ) : (
+                        <>Tap the <strong>three dots (⋮)</strong> menu in the top-right corner of Chrome.</>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center shrink-0 text-[10px]">2</span>
+                    <span>
+                      {language === 'ur' ? (
+                        <>مینو میں سے <strong>"Install app"</strong> یا <strong>"Add to Home screen"</strong> منتخب کریں۔</>
+                      ) : language === 'hi' ? (
+                        <>मेनू में से <strong>"Install app"</strong> या <strong>"Add to Home screen"</strong> चुनें।</>
+                      ) : (
+                        <>Select <strong>"Install app"</strong> or <strong>"Add to Home screen"</strong>.</>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-full bg-emerald-100 text-emerald-800 font-bold flex items-center justify-center shrink-0 text-[10px]">3</span>
+                    <span>
+                      {language === 'ur' ? (
+                        <><strong>"Install"</strong> پر کلک کریں۔ ایپ آپ کے موبائل کی ہوم اسکرین پر ہمیشہ کے لیے محفوظ ہو جائے گی!</>
+                      ) : language === 'hi' ? (
+                        <><strong>"Install"</strong> पर टैप करें। ऐप आपकी होम स्क्रीन पर आइकन के साथ इंस्टॉल हो जाएगी।</>
+                      ) : (
+                        <>Tap <strong>"Install"</strong>. The app will be placed directly onto your home screen.</>
+                      )}
+                    </span>
+                  </div>
+                </div>
               </div>
 
-              {/* iOS Safari Instructions */}
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                <div className="flex items-center gap-2 text-slate-900 font-black text-sm">
-                  <span className="w-2.5 h-2.5 rounded-full bg-slate-600"></span>
+              {/* iPhone / iOS Instructions */}
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5 text-slate-800">
+                <div className="flex items-center gap-2 font-black text-xs text-slate-900">
+                  <span className="w-2.5 h-2.5 rounded-full bg-indigo-600"></span>
                   <span>
-                    {language === 'ur' ? 'آئی فون (Apple Safari)' : language === 'hi' ? 'आईफ़ोन (Apple Safari)' : 'iPhone (Safari)'}
+                    {language === 'ur'
+                      ? 'آئی فون (iPhone / iPad) پر انسٹال کرنے کا طریقہ (Safari):'
+                      : language === 'hi'
+                        ? 'आईफोन (iPhone / iPad) पर इंस्टॉल करने का तरीका (Safari):'
+                        : 'How to install on iPhone / iPad (Safari):'}
                   </span>
                 </div>
-                <ol className="list-decimal list-inside space-y-1.5 text-slate-700 ps-1 font-medium leading-relaxed">
-                  <li>
-                    {language === 'ur'
-                      ? 'نیچے موجود "شیئر" (Share) کے نشان پر کلک کریں۔'
-                      : language === 'hi'
-                        ? 'नीचे दिए गए "Share" बटन पर टैप करें।'
-                        : 'Tap the Share icon at the bottom.'}
-                  </li>
-                  <li>
-                    {language === 'ur'
-                      ? 'تھوڑا نیچے سکرول کر کے "Add to Home Screen" منتخب کریں۔'
-                      : language === 'hi'
-                        ? 'नीचे स्क्रॉल करके "Add to Home Screen" चुनें।'
-                        : 'Scroll down and tap "Add to Home Screen".'}
-                  </li>
-                </ol>
+                <div className="space-y-2 ps-1 text-[11px] leading-relaxed font-medium">
+                  <div className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-800 font-bold flex items-center justify-center shrink-0 text-[10px]">1</span>
+                    <span>
+                      {language === 'ur' ? (
+                        <>نیچے موجود <strong>Share (شیئر)</strong> بٹن پر کلک کریں۔</>
+                      ) : language === 'hi' ? (
+                        <>सफ़ारी में नीचे मौजूद <strong>Share (शेयर)</strong> आइकन पर टैप करें।</>
+                      ) : (
+                        <>Tap the <strong>Share</strong> button at the bottom of Safari.</>
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex items-start gap-2">
+                    <span className="w-5 h-5 rounded-full bg-indigo-100 text-indigo-800 font-bold flex items-center justify-center shrink-0 text-[10px]">2</span>
+                    <span>
+                      {language === 'ur' ? (
+                        <>نیچے اسکرول کر کے <strong>"Add to Home Screen"</strong> پر کلک کریں۔</>
+                      ) : language === 'hi' ? (
+                        <>नीचे स्क्रॉल करके <strong>"Add to Home Screen"</strong> चुनें।</>
+                      ) : (
+                        <>Scroll down and tap <strong>"Add to Home Screen"</strong>.</>
+                      )}
+                    </span>
+                  </div>
+                </div>
               </div>
 
-              {/* Offline & Auto-sync badge */}
-              <div className="flex items-center gap-2 text-[11px] text-emerald-800 bg-emerald-100/60 p-2.5 rounded-xl border border-emerald-300/60 font-semibold">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              {/* Offline & Standalone Benefits */}
+              <div className="flex items-center gap-2 text-[11px] text-emerald-900 bg-emerald-100/70 p-3 rounded-2xl border border-emerald-300/60 font-bold">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span>
                   {language === 'ur'
-                    ? 'انسٹالیشن کے بعد ایپ انٹرنیٹ کے بغیر بھی تیزی سے کھلے گی اور تمام ریکارڈز کلاؤڈ پر محفوظ رہیں گے۔'
+                    ? 'انسٹال ہونے کے بعد یہ ایپ بنا انٹرنیٹ (آف لائن) بھی چلے گی اور براؤزر ایڈریس بار ہٹ جائے گی۔'
                     : language === 'hi'
-                      ? 'इंस्टॉल करने के बाद ऐप बिना इंटरनेट भी तेज़ी से खुलेगी और सभी रिकॉर्ड्स क्लाउड पर सुरक्षित रहेंगे।'
-                      : 'Works offline with instant loading and seamless real-time cloud data sync.'}
+                      ? 'इंस्टॉल होने के बाद यह ऐप बिना इंटरनेट (ऑफ़लाइन) भी कार्य करेगी और ब्राउज़र बार हट जाएगी।'
+                      : 'Runs standalone like a native app and works offline with automatic cloud sync.'}
                 </span>
+              </div>
+
+              {/* Native Android APK Full-Screen Lockscreen Call Project */}
+              <div className="p-4 rounded-2xl bg-slate-900 text-white border border-slate-800 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <span className="font-black text-xs text-white">
+                      {language === 'ur'
+                        ? 'Android APK (بند فون پر WhatsApp جیسی فل اسکرین رنگ)'
+                        : language === 'hi'
+                          ? 'Android APK (स्क्रीन ऑफ़ पर WhatsApp जैसी कॉल रिंग)'
+                          : 'Android APK (Lockscreen Ring Like WhatsApp)'}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-[11px] text-slate-300 leading-relaxed">
+                  {language === 'ur'
+                    ? 'اگر فون جیب میں ہو اور اسکرین بند ہو تب بھی براہِ راست فل اسکرین کال رنگ بجانے کے لیے Android Studio APK پروجیکٹ ڈاؤن لوڈ کریں (google-services.json شامل کر کے APK بنائیں)۔'
+                    : language === 'hi'
+                      ? 'जेब में स्क्रीन ऑफ़ रहने पर भी WhatsApp की तरह सीधी कॉल रिंग बजाने के लिए Android Studio APK प्रोजेक्ट डाउनलोड करें (google-services.json जोड़कर APK बनाएं)।'
+                      : 'Download the pre-configured Android Studio Kotlin project to build an APK with native Firebase lockscreen call takeover & looping ringtone even when screen is off.'}
+                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                  <a
+                    href="/api/android-apk-project.zip"
+                    download="masjid-call-android-apk-project.zip"
+                    className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {language === 'ur'
+                        ? 'Android APK پروجیکٹ (.zip)'
+                        : language === 'hi'
+                          ? 'Android APK प्रोजेक्ट (.zip)'
+                          : 'Download APK Project (.zip)'}
+                    </span>
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={handleDirectFileDownload}
+                    className="min-h-[40px] px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-[11px] flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    <ExternalLink className="w-3 h-3 text-emerald-400 shrink-0" />
+                    <span>
+                      {language === 'ur'
+                        ? 'آف لائن ویب لنک'
+                        : language === 'hi'
+                          ? 'ऑफ़लाइन वेब फ़ाइल'
+                          : 'Offline Web Link'}
+                    </span>
+                  </button>
+                </div>
               </div>
 
             </div>
@@ -164,15 +365,15 @@ export const PWAInstallModal: React.FC = () => {
             <div className="p-4 border-t border-slate-100 bg-slate-50 flex items-center justify-end">
               <button
                 onClick={() => setIsOpen(false)}
-                className="px-5 py-2 rounded-xl bg-slate-900 text-white font-bold text-xs hover:bg-slate-800 transition cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold text-xs transition cursor-pointer"
               >
-                {language === 'ur' ? 'سمجھ گئے / بند کریں' : language === 'hi' ? 'समझ गए / बंद करें' : 'Got it'}
+                {language === 'ur' ? 'سمجھ گئے / بند کریں' : language === 'hi' ? 'समझ गए / बंद करें' : 'Got it / Close'}
               </button>
             </div>
 
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 };

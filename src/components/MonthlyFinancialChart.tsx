@@ -25,6 +25,7 @@ interface MonthlyFinancialChartProps {
   transactions: Transaction[];
   language: Language;
   formatMoney: (amount: number) => string;
+  folderTitle?: string;
 }
 
 interface MonthlyDataPoint {
@@ -85,7 +86,8 @@ const EN_MONTHS: { [key: string]: string } = {
 export const MonthlyFinancialChart: React.FC<MonthlyFinancialChartProps> = ({
   transactions,
   language,
-  formatMoney
+  formatMoney,
+  folderTitle
 }) => {
   const [rangeMonths, setRangeMonths] = useState<number>(6); // 6, 12, or all
   const [isCollapsed, setIsCollapsed] = useState<boolean>(false);
@@ -226,9 +228,9 @@ export const MonthlyFinancialChart: React.FC<MonthlyFinancialChartProps> = ({
   };
 
   return (
-    <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden transition-all">
+    <div className="bg-white rounded-3xl border border-slate-200/80 shadow-xs overflow-hidden transition-all">
       {/* Header with Title and Controls */}
-      <div className="p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 bg-linear-to-r from-slate-50 via-white to-emerald-50/20">
+      <div className="p-6 sm:p-7 flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 bg-linear-to-r from-slate-50 via-white to-emerald-50/20">
         <div className="flex items-center gap-3">
           <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shadow-xs">
             <BarChart3 className="w-5 h-5" />
@@ -248,10 +250,10 @@ export const MonthlyFinancialChart: React.FC<MonthlyFinancialChartProps> = ({
             </div>
             <p className="text-xs text-slate-500 font-medium">
               {language === 'ur' 
-                ? 'جامع مسجد فنڈ کا ماہانہ موازنہ اور مالیاتی جائزہ' 
+                ? `${folderTitle ? folderTitle + ' کا ' : ''}ماہانہ موازنہ اور مالیاتی جائزہ`
                 : language === 'hi' 
-                  ? 'जामा मस्जिद फ़ंड का महीनेवार आय-व्यय तुलनात्मक विवरण' 
-                  : 'Comparative financial trends & monthly balance overview'}
+                  ? `${folderTitle ? folderTitle + ' का ' : ''}महीनेवार आय-व्यय तुलनात्मक विवरण`
+                  : `${folderTitle ? folderTitle + ' — ' : ''}Comparative financial trends & monthly balance overview`}
             </p>
           </div>
         </div>
@@ -307,7 +309,7 @@ export const MonthlyFinancialChart: React.FC<MonthlyFinancialChartProps> = ({
         <div className="p-4 sm:p-5 space-y-4">
           
           {/* Quick Metrics Strip */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-5">
             <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200/80 flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <div className="w-2.5 h-2.5 rounded-full bg-emerald-600"></div>

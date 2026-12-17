@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { useMosque } from '../context/MosqueContext';
 import { Transaction, FundBucket, PaymentMode } from '../types';
+import { openShareUrl } from '../lib/shareHelper';
 import { 
   ArrowDownLeft, 
   Search, 
@@ -87,7 +88,7 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
       currency
     );
 
-    window.open(`https://wa.me/?text=${shareText}`, '_blank');
+    void openShareUrl(`https://wa.me/?text=${shareText}`, decodeURIComponent(shareText));
   };
 
   return (
@@ -222,7 +223,13 @@ export const IncomeView: React.FC<IncomeViewProps> = ({
                       {t(`bucket_${tx.fundBucket}` as any)}
                     </td>
                     <td className="py-3.5 px-4 font-mono font-black text-emerald-700 text-sm">
-                      +{formatMoney(tx.amount)}
+                      {tx.donationKind === 'goods' ? (
+                        <span className="inline-block font-nastaleeq text-xs font-bold text-emerald-950 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-300">
+                          📦 {tx.itemName || 'سامان کا عطیہ'}
+                        </span>
+                      ) : (
+                        `+${formatMoney(tx.amount)}`
+                      )}
                     </td>
                     <td className="py-3.5 px-4 text-end">
                       <div className="flex items-center justify-end gap-1">

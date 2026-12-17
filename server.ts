@@ -1,0 +1,5056 @@
+import 'dotenv/config';
+import express from 'express';
+import type { Request, Response } from 'express';
+import http from 'http';
+import fs from 'fs/promises';
+import os from 'os';
+import path from 'path';
+import crypto from 'crypto';
+import zlib from 'zlib';
+import { fileURLToPath } from 'url';
+import { WebSocketServer, WebSocket } from 'ws';
+import * as webpush from 'web-push';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { buildAndroidApkProjectZip } from './android-project-builder.ts';
+import {
+  PLAYSTORE_APP_VERSION,
+  PLAYSTORE_DEVELOPER_NAME,
+  PLAYSTORE_SUPPORT_EMAIL,
+  buildPlayStoreAndroidAabProjectZip,
+  buildPlayStoreAssetLinksJson,
+  getConfiguredPlayStorePackageName,
+  getConfiguredSha256Fingerprints,
+  renderAccountDeletionHtml,
+  renderPrivacyPolicyHtml,
+  renderTermsOfServiceHtml,
+} from './playstore-compliance.ts';
+import {
+  DAILY_HADITH_BANK,
+  getCycleDayIndex,
+  type HadithLanguage,
+  type HadithPrayerKey,
+} from './src/lib/dailyHadiths.ts';
+import { buildPureUrduPrayerFazilatScript } from './src/lib/prayerVirtues.ts';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+type PrayerKey = HadithPrayerKey;
+type LangKey = HadithLanguage;
+
+const VALID_PRAYERS = new Set<PrayerKey>(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']);
+const VALID_LANGS = new Set<LangKey>(['ur', 'hi', 'en']);
+
+const HUMAN_MALE_VOICE_NAME = 'Fenrir';
+
+const TTS_VOICE_STYLES: Record<'ur' | 'hi', Record<string, string>> = {
+  ur: {
+    devotional:
+      'Speak like a real, warm, compassionate South Asian man in his late 30s speaking natural conversational Urdu in person. Calm, heartfelt human tone with gentle warmth, natural breathing pauses, clear Urdu and Arabic pronunciation, and respectful pause after Sallallahu Alaihi Wasallam. Completely natural human voice, never robotic or stiff.',
+    hadith:
+      'Speak like a real, warm, articulate South Asian man narrating a sacred Hadith in pure natural Urdu as if talking kindly to family and Masjid listeners in person. Rich, soothing human voice with natural emotion, gentle breathing pauses between sentences, crisp pronunciation, and respectful pause after Sallallahu Alaihi Wasallam. Never robotic.',
+    news:
+      'Speak like a real, natural, warm South Asian male Urdu news presenter sharing today’s headlines clearly and conversationally. Crisp, lively human intonation, smooth natural pacing, and authentic Urdu pronunciation—never robotic or monotone.',
+    post:
+      'Speak like a real, friendly South Asian man reading a community update aloud in clear, natural conversational Urdu with genuine human warmth and smooth phrasing.',
+    dictionary:
+      'Speak like a real, patient South Asian male teacher pronouncing Urdu, Arabic, and Persian words and meanings calmly and clearly in a warm human voice.',
+    book:
+      'Speak like a real, gentle South Asian male storyteller and scholar reading an Islamic book passage aloud in smooth, warm, natural Urdu with soft pauses and heartfelt human cadence.',
+    taqreer:
+      'Deliver this speech like an authentic, passionate South Asian Islamic Khateeb addressing a Masjid gathering from the Mimbar in commanding, deeply heartfelt Urdu. Use dynamic stage energy: solemn, reverent Arabic pronunciation for Khutbah and Qur’anic verses; soulful, rhythmic fervor on Urdu couplets (Ash’ar); dramatic breathing pauses before strong reminders; rising emotional intensity during the climax; and humble, tearful sincerity in the closing Dua. Never flat, monotone, or robotic.',
+  },
+  hi: {
+    devotional:
+      'Speak like a real, warm, compassionate Indian man in his late 30s speaking fluent, natural Hindi in person. Calm, heartfelt human voice with gentle warmth, natural breathing pauses, and clear Hindi-Urdu pronunciation. Completely human, never robotic or stiff.',
+    hadith:
+      'Speak like a real, warm, articulate Indian man narrating a Hadith in clear, natural everyday Hindi as if speaking kindly to listeners in person. Soothing human tone, unhurried pace, gentle emotion, and natural pauses between sentences. Never robotic.',
+    news:
+      'Speak like a real, natural, warm Indian male Hindi news presenter reading headlines clearly and conversationally. Lively human intonation, crisp standard Hindi pronunciation, and natural rhythm—never robotic or monotone.',
+    post:
+      'Speak like a real, friendly Indian man reading a community announcement aloud in warm, clear conversational Hindi with natural human rhythm.',
+    dictionary:
+      'Speak like a real, patient Indian male teacher pronouncing words and their Hindi-Urdu meanings calmly and clearly in a warm, natural human voice.',
+    book:
+      'Speak like a real, gentle Indian male narrator reading a book passage aloud in smooth, warm, natural Hindi with relaxed human pacing and natural pauses.',
+    taqreer:
+      'Deliver this speech like an authentic, passionate Indian Islamic Khateeb addressing a Jalsa gathering from the Mimbar in commanding, deeply heartfelt Hindi. Use dynamic stage energy: reverent Arabic pronunciation for Khutbah and Qur’anic verses; soulful, rhythmic fervor on poetic couplets (Ash’ar); impactful breathing pauses before key moral reminders; rising emotional intensity on the climax; and humble sincerity in the closing Dua. Never flat, monotone, or robotic.',
+  },
+};
+
+function detectVoiceLang(text: string, requestedLang?: unknown): 'ur' | 'hi' {
+  const reqStr = typeof requestedLang === 'string' ? requestedLang.trim().toLowerCase() : '';
+  const devanagariCount = (text.match(/[\u0900-\u097F]/g) || []).length;
+  const urduArabicCount = (text.match(/[\u0600-\u06FF]/g) || []).length;
+  if (devanagariCount > urduArabicCount && devanagariCount >= 3) {
+    return 'hi';
+  }
+  if (urduArabicCount > devanagariCount && urduArabicCount >= 3) {
+    return 'ur';
+  }
+  if (reqStr === 'hi') return 'hi';
+  return 'ur';
+}
+
+function getHumanMaleVoiceStyle(styleKey: string, lang: 'ur' | 'hi'): string {
+  const langMap = TTS_VOICE_STYLES[lang] || TTS_VOICE_STYLES.ur;
+  return langMap[styleKey] || langMap.book;
+}
+
+const MAX_RAM_AUDIO_ENTRIES = 160;
+const audioCache = new Map<string, Buffer>();
+const inflightGenerations = new Map<string, Promise<Buffer>>();
+
+function putRamAudioCache(key: string, wav: Buffer): void {
+  if (audioCache.has(key)) {
+    audioCache.delete(key);
+  } else if (audioCache.size >= MAX_RAM_AUDIO_ENTRIES) {
+    const oldestKey = audioCache.keys().next().value;
+    if (oldestKey) audioCache.delete(oldestKey);
+  }
+  audioCache.set(key, wav);
+}
+
+let geminiClient: GoogleGenAI | null = null;
+let geminiInteractionsClient: GoogleGenAI | null = null;
+
+function getGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  if (!geminiClient) {
+    geminiClient = new GoogleGenAI({
+      apiKey,
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return geminiClient;
+}
+
+function getInteractionsGeminiClient(): GoogleGenAI | null {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    return null;
+  }
+  if (!geminiInteractionsClient) {
+    geminiInteractionsClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+  }
+  return geminiInteractionsClient;
+}
+
+const DISK_CACHE_DIR_PRIMARY = path.resolve(process.cwd(), '.data', 'human-voice-cache-v5');
+const DISK_CACHE_DIR_FALLBACK = path.resolve(os.tmpdir(), 'human-voice-cache-v5');
+
+// Per-model cooldown tracker so a transient limit on one model never locks out the fallback model
+const modelCooldownUntil = new Map<string, number>();
+
+function isQuotaOrRateError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || '');
+  return (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('Quota exceeded') ||
+    msg.includes('RATE_LIMIT')
+  );
+}
+
+function sanitizeCacheKey(rawKey: string): string {
+  const clean = rawKey.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 96);
+  return clean.length >= 4 ? clean : `voice_${crypto.createHash('sha256').update(rawKey).digest('hex').slice(0, 24)}`;
+}
+
+function resolveSafeCachePath(baseDir: string, safeKey: string): string | null {
+  const resolvedBase = path.resolve(baseDir);
+  const candidate = path.resolve(resolvedBase, `${safeKey}.wav`);
+  if (!candidate.startsWith(resolvedBase + path.sep)) {
+    return null;
+  }
+  return candidate;
+}
+
+async function readDiskCache(cacheKey: string): Promise<Buffer | null> {
+  const safeKey = sanitizeCacheKey(cacheKey);
+  for (const dir of [DISK_CACHE_DIR_PRIMARY, DISK_CACHE_DIR_FALLBACK]) {
+    const filePath = resolveSafeCachePath(dir, safeKey);
+    if (!filePath) continue;
+    try {
+      const data = await fs.readFile(filePath);
+      if (data.length > 44) return data;
+    } catch {
+      // cache miss
+    }
+  }
+  return null;
+}
+
+async function writeDiskCache(cacheKey: string, wavBuffer: Buffer): Promise<void> {
+  const safeKey = sanitizeCacheKey(cacheKey);
+  for (const dir of [DISK_CACHE_DIR_PRIMARY, DISK_CACHE_DIR_FALLBACK]) {
+    const filePath = resolveSafeCachePath(dir, safeKey);
+    if (!filePath) continue;
+    try {
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(filePath, wavBuffer);
+      return;
+    } catch {
+      // try fallback directory
+    }
+  }
+}
+
+async function generateHumanVoiceWav(
+  cacheKey: string,
+  spokenText: string,
+  voiceStyle: string
+): Promise<Buffer> {
+  const safeKey = sanitizeCacheKey(cacheKey);
+  const cached = audioCache.get(safeKey);
+  if (cached) return cached;
+
+  const existingPromise = inflightGenerations.get(safeKey);
+  if (existingPromise) return existingPromise;
+
+  const task = (async () => {
+    const diskCached = await readDiskCache(safeKey);
+    if (diskCached) {
+      putRamAudioCache(safeKey, diskCached);
+      return diskCached;
+    }
+
+    const ai = getGeminiClient();
+    if (!ai) {
+      throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+    }
+
+    const extractWav = (response: Awaited<ReturnType<typeof ai.models.generateContent>>): Buffer | null => {
+      const parts = response.candidates?.[0]?.content?.parts || [];
+      const audioPart = parts.find((part) => part.inlineData?.data);
+      const base64Audio = audioPart?.inlineData?.data;
+      return base64Audio ? Buffer.from(base64Audio, 'base64') : null;
+    };
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}_TIMEOUT_${ms}MS`)), ms)
+        ),
+      ]);
+
+    const modelOrder: Array<{ model: string; timeoutMs: number }> = [
+      // Primary: High-efficiency, low-latency, high-throughput Gemini 3.8 Flash-Lite TTS
+      { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 22000 },
+      // Secondary fallback: Flagship Gemini 3.8 Flash TTS
+      { model: 'gemini-3.8-flash-tts', timeoutMs: 24000 },
+    ];
+
+    let wavBuffer: Buffer | null = null;
+    let lastError: unknown = null;
+    let allModelsCoolingDown = true;
+
+    for (const candidate of modelOrder) {
+      const cooldownEnd = modelCooldownUntil.get(candidate.model) || 0;
+      if (Date.now() < cooldownEnd) {
+        continue;
+      }
+      allModelsCoolingDown = false;
+
+      try {
+        const res = await withTimeout(
+          ai.models.generateContent({
+            model: candidate.model,
+            contents: [
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: spokenText,
+                    speechMetadata: {
+                      style: voiceStyle,
+                    },
+                  },
+                ],
+              },
+            ],
+            config: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: { voiceName: HUMAN_MALE_VOICE_NAME },
+                },
+              },
+            },
+          }),
+          candidate.timeoutMs,
+          candidate.model.toUpperCase()
+        );
+
+        const extracted = extractWav(res);
+        if (extracted && extracted.length > 44) {
+          wavBuffer = extracted;
+          break;
+        }
+      } catch (err) {
+        lastError = err;
+        if (isQuotaOrRateError(err)) {
+          const msg = err instanceof Error ? err.message : String(err || '');
+          const isDaily = msg.includes('PerDay') || msg.includes('RPD');
+          // Per-model cooldown ONLY — immediately falls through to try the secondary model!
+          modelCooldownUntil.set(
+            candidate.model,
+            Date.now() + (isDaily ? 5 * 60 * 1000 : 45 * 1000)
+          );
+          continue;
+        }
+        // Small backoff before trying secondary model on transient errors
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+
+    if (!wavBuffer || wavBuffer.length <= 44) {
+      if (allModelsCoolingDown) {
+        throw new Error('QUOTA_COOLDOWN');
+      }
+      throw lastError instanceof Error ? lastError : new Error('EMPTY_AUDIO_RESPONSE');
+    }
+
+    putRamAudioCache(safeKey, wavBuffer);
+    void writeDiskCache(safeKey, wavBuffer);
+    return wavBuffer;
+  })();
+
+  inflightGenerations.set(safeKey, task);
+  try {
+    return await task;
+  } finally {
+    inflightGenerations.delete(safeKey);
+  }
+}
+
+async function resolveVoiceRequest(
+  prayerKeyRaw: unknown,
+  hadithIdRaw: unknown,
+  dayRaw: unknown,
+  langRaw?: unknown
+): Promise<Buffer | null> {
+  const requestedLang: 'ur' | 'hi' =
+    typeof langRaw === 'string' && langRaw.trim().toLowerCase() === 'hi' ? 'hi' : 'ur';
+
+  const hadithId = typeof hadithIdRaw === 'string' ? hadithIdRaw.trim() : '';
+  if (hadithId) {
+    const entry = DAILY_HADITH_BANK.find((item) => item.id === hadithId);
+    if (!entry) return null;
+
+    if (requestedLang === 'hi') {
+      const rawHindi = entry.hi.spoken.replace(/^नमाज़ का वक़्त क़रीब आ रहा है।\s*/u, '').trim();
+      const cleanHindi = rawHindi
+        .replace(/ﷺ/g, ' सल्लल्लाहु अलैहि वसल्लम, ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const spokenWithRef = entry.hi.reference
+        ? `${cleanHindi}। हवाला: ${entry.hi.reference}।`
+        : cleanHindi;
+      return generateHumanVoiceWav(
+        `hadith_v5_${entry.id}_hi`,
+        spokenWithRef,
+        getHumanMaleVoiceStyle('hadith', 'hi')
+      );
+    }
+
+    const rawUrdu = entry.ur.spoken.replace(/^نماز کا وقت قریب آ رہا ہے۔\s*/u, '').trim();
+    const naturalUrduScript = rawUrdu
+      .replace(/ﷺ/g, ' صلی اللہ علیہ وسلم، ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const spokenWithRef = entry.ur.reference
+      ? `${naturalUrduScript} ۔ حوالہ: ${entry.ur.reference}۔`
+      : naturalUrduScript;
+    return generateHumanVoiceWav(
+      `hadith_v5_${entry.id}_ur`,
+      spokenWithRef,
+      getHumanMaleVoiceStyle('hadith', 'ur')
+    );
+  }
+
+  const prayerKey = String(prayerKeyRaw || '').toLowerCase() as PrayerKey;
+  if (!VALID_PRAYERS.has(prayerKey)) return null;
+
+  const dayIndex =
+    dayRaw !== undefined && dayRaw !== null && dayRaw !== '' && Number.isFinite(Number(dayRaw))
+      ? Number(dayRaw)
+      : getCycleDayIndex(new Date());
+
+  const { hadithId: resolvedHadithId, text } = buildPureUrduPrayerFazilatScript(prayerKey, dayIndex);
+  const naturalFazilat = text.replace(/ﷺ/g, ' صلی اللہ علیہ وسلم، ').replace(/\s+/g, ' ').trim();
+  return generateHumanVoiceWav(
+    `fazilat_v5_${prayerKey}_${resolvedHadithId}_ur`,
+    naturalFazilat,
+    getHumanMaleVoiceStyle('devotional', 'ur')
+  );
+}
+
+async function startServer() {
+  const app = express();
+  app.set('x-powered-by', false);
+  app.use((_req, res, next) => {
+    res.setHeader('Permissions-Policy', 'camera=(self), microphone=(self), autoplay=(self)');
+    next();
+  });
+
+  // Lightweight native zlib gzip compression for JSON APIs (reduces 100-user bandwidth by ~70%)
+  app.use((req, res, next) => {
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (!acceptEncoding.includes('gzip') || !req.path.startsWith('/api/')) {
+      next();
+      return;
+    }
+    const origJson = res.json.bind(res);
+    res.json = ((body: unknown) => {
+      try {
+        const raw = Buffer.from(JSON.stringify(body), 'utf8');
+        if (raw.length < 1024) {
+          return origJson(body);
+        }
+        const compressed = zlib.gzipSync(raw, { level: 6 });
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(compressed.length));
+        return res.end(compressed);
+      } catch {
+        return origJson(body);
+      }
+    }) as typeof res.json;
+    next();
+  });
+
+  // Scoped 4MB JSON parser strictly for multimodal photo Q&A on /api/ai/stream
+  app.use('/api/ai/stream', express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '64kb' }));
+
+  app.get('/api/health', (_req: Request, res: Response) => {
+    res.json({ ok: true, ttsConfigured: Boolean(getGeminiClient()) });
+  });
+
+  // ── Member Read-Only PIN Verification, Metadata & Sadar/Khazanchi Rotation (Salted scrypt + Rate Limiter) ──
+  const PIN_DATA_DIR = path.join(process.cwd(), '.data');
+  const PIN_STORE_FILE_PRIMARY = path.join(PIN_DATA_DIR, 'masjid-member-pins-v1.json');
+  const PIN_STORE_FILE_FALLBACK = path.join(os.tmpdir(), 'masjid-member-pins-v1.json');
+  const ENV_DEFAULT_PIN = String(process.env.MEMBER_PIN_DEFAULT || '').trim();
+  const DEFAULT_MEMBER_PIN = /^\d{4}(\d{2})?$/.test(ENV_DEFAULT_PIN) ? ENV_DEFAULT_PIN : '0786';
+  const BOOTSTRAP_SADAR_EMAIL_SERVER = 'r15anwarul80@gmail.com';
+  const PIN_SALT_PREFIX = 'masjid_member_ro_v1_';
+  const AUTHORIZED_PIN_OFFICER_ROLES = new Set([
+    'sadar',
+    'admin',
+    'masjid_khazanchi',
+    'muawin_khazanchi',
+    'madrasa_khazanchi',
+  ]);
+
+  interface PinRecord {
+    salt: string;
+    hash: string;
+    version: number;
+    length: 4 | 6;
+    isDefault: boolean;
+    updatedAt: string;
+    updatedByRole?: string;
+    updatedByLabel?: string;
+  }
+
+  let memberPinStore: Record<string, PinRecord> = {};
+  const pinAttemptsByIp = new Map<string, { count: number; resetAt: number }>();
+
+  function hashPinWithSalt(pin: string, salt: string): string {
+    return crypto.scryptSync(`${PIN_SALT_PREFIX}${pin}`, salt, 32).toString('hex');
+  }
+
+  function createPinRecord(
+    pin: string,
+    options?: {
+      version?: number;
+      isDefault?: boolean;
+      updatedByRole?: string;
+      updatedByLabel?: string;
+    }
+  ): PinRecord {
+    const salt = crypto.randomBytes(16).toString('hex');
+    return {
+      salt,
+      hash: hashPinWithSalt(pin, salt),
+      version: Math.max(1, Math.floor(options?.version ?? 1)),
+      length: pin.length === 6 ? 6 : 4,
+      isDefault: Boolean(options?.isDefault),
+      updatedAt: new Date().toISOString(),
+      updatedByRole: options?.updatedByRole,
+      updatedByLabel: options?.updatedByLabel,
+    };
+  }
+
+  function normalizePinRecord(raw: any): PinRecord | null {
+    if (!raw || typeof raw !== 'object' || typeof raw.salt !== 'string' || typeof raw.hash !== 'string') {
+      return null;
+    }
+    return {
+      salt: raw.salt,
+      hash: raw.hash,
+      version: typeof raw.version === 'number' && raw.version >= 1 ? Math.floor(raw.version) : 1,
+      length: raw.length === 6 ? 6 : 4,
+      isDefault: typeof raw.isDefault === 'boolean' ? raw.isDefault : false,
+      updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : new Date().toISOString(),
+      updatedByRole: typeof raw.updatedByRole === 'string' ? raw.updatedByRole : undefined,
+      updatedByLabel: typeof raw.updatedByLabel === 'string' ? raw.updatedByLabel : undefined,
+    };
+  }
+
+  function toPublicPinMeta(tenantId: string, rec: PinRecord) {
+    return {
+      tenantId,
+      version: rec.version,
+      length: rec.length,
+      isDefault: rec.isDefault,
+      updatedAt: rec.updatedAt,
+      updatedByRole: rec.updatedByRole,
+      updatedByLabel: rec.updatedByLabel,
+    };
+  }
+
+  function verifyPinRecord(pin: string, rec: PinRecord): boolean {
+    try {
+      const candidate = Buffer.from(hashPinWithSalt(pin, rec.salt), 'hex');
+      const expected = Buffer.from(rec.hash, 'hex');
+      if (candidate.length !== expected.length) return false;
+      return crypto.timingSafeEqual(candidate, expected);
+    } catch {
+      return false;
+    }
+  }
+
+  async function saveMemberPinStore(): Promise<void> {
+    const payload = JSON.stringify(memberPinStore, null, 2);
+    try {
+      await fs.mkdir(PIN_DATA_DIR, { recursive: true });
+      await fs.writeFile(PIN_STORE_FILE_PRIMARY, payload, 'utf8');
+      return;
+    } catch {
+      // Fallback to os.tmpdir if project directory is read-only
+    }
+    try {
+      await fs.writeFile(PIN_STORE_FILE_FALLBACK, payload, 'utf8');
+    } catch {
+      // non-fatal
+    }
+  }
+
+  async function loadMemberPinStore(): Promise<void> {
+    const candidates = [PIN_STORE_FILE_PRIMARY, PIN_STORE_FILE_FALLBACK];
+    memberPinStore = {};
+    for (const filePath of candidates) {
+      try {
+        const raw = await fs.readFile(filePath, 'utf8');
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          for (const [key, val] of Object.entries(parsed)) {
+            const norm = normalizePinRecord(val);
+            if (norm) memberPinStore[key] = norm;
+          }
+          break;
+        }
+      } catch {
+        // try next file
+      }
+    }
+    if (!memberPinStore.default_daharpur) {
+      memberPinStore.default_daharpur = createPinRecord(DEFAULT_MEMBER_PIN, {
+        version: 1,
+        isDefault: true,
+        updatedByRole: 'system',
+        updatedByLabel: 'Default Setup',
+      });
+      await saveMemberPinStore();
+    }
+  }
+
+  function broadcastMemberPinRotated(
+    tenantId: string,
+    record: PinRecord,
+    action: 'update' | 'reset'
+  ): void {
+    const serialized = JSON.stringify({
+      type: 'member_pin:rotated',
+      tenantId,
+      pinVersion: record.version,
+      length: record.length,
+      isDefault: record.isDefault,
+      action,
+      rotatedAt: record.updatedAt,
+      updatedByRole: record.updatedByRole || 'admin',
+      updatedByLabel: record.updatedByLabel || 'Committee Officer',
+      ts: Date.now(),
+    });
+    for (const client of syncClients) {
+      if (client.readyState !== WebSocket.OPEN) continue;
+      const clientTenant = syncClientTenants.get(client);
+      if (clientTenant && clientTenant !== tenantId) continue;
+      try {
+        client.send(serialized);
+      } catch {
+        // ignore closed sockets
+      }
+    }
+  }
+
+  await loadMemberPinStore();
+
+  function getOrInitTenantPinRecord(tenantId: string): { record: PinRecord; created: boolean } {
+    const existing = memberPinStore[tenantId];
+    if (existing) return { record: existing, created: false };
+    const createdRec = createPinRecord(DEFAULT_MEMBER_PIN, {
+      version: 1,
+      isDefault: true,
+      updatedByRole: 'system',
+      updatedByLabel: 'Default Setup',
+    });
+    memberPinStore[tenantId] = createdRec;
+    return { record: createdRec, created: true };
+  }
+
+  // ── Server-Side Admin Master Verification (scrypt + constant-time comparison) ──
+  const ADMIN_SESSION_SECRET =
+    (process.env.ADMIN_SESSION_SECRET || '').trim() || crypto.randomBytes(32).toString('hex');
+  const DEFAULT_ADMIN_ID = 'admin';
+  const DEFAULT_ADMIN_SALT = 'masjid_adm_s1_9f4b2e8a7c1d';
+  const DEFAULT_ADMIN_SCRYPT_HEX =
+    '86e58667a7eb9ce4c2bf1fa4f40ded5aa7d74ad5177a714c950f2cf5e74025f0';
+  const adminAttemptsByIp = new Map<string, { count: number; resetAt: number }>();
+
+  function constantTimeTextEqual(a: string, b: string): boolean {
+    const aBuf = Buffer.from(a, 'utf8');
+    const bBuf = Buffer.from(b, 'utf8');
+    if (aBuf.length !== bBuf.length) {
+      crypto.timingSafeEqual(aBuf, aBuf);
+      return false;
+    }
+    return crypto.timingSafeEqual(aBuf, bBuf);
+  }
+
+  function verifyServerAdminCredentials(rawId: string, rawPass: string): boolean {
+    const cleanId = String(rawId || '').trim().toLowerCase();
+    const cleanPass = String(rawPass || '').trim();
+    if (!cleanId || !cleanPass) return false;
+
+    const envId = (process.env.ADMIN_USER_ID || '').trim().toLowerCase();
+    const envPass = (process.env.ADMIN_PASSWORD || '').trim();
+
+    if (envPass) {
+      const expectedId = envId || DEFAULT_ADMIN_ID;
+      return constantTimeTextEqual(cleanId, expectedId) && constantTimeTextEqual(cleanPass, envPass);
+    }
+
+    const expectedId = envId || DEFAULT_ADMIN_ID;
+    if (!constantTimeTextEqual(cleanId, expectedId)) {
+      return false;
+    }
+
+    const derived = crypto.scryptSync(cleanPass, DEFAULT_ADMIN_SALT, 32);
+    const expected = Buffer.from(DEFAULT_ADMIN_SCRYPT_HEX, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  }
+
+  function signAdminSessionToken(actorId: string): { token: string; expiresAt: string } {
+    const expMs = Date.now() + 12 * 60 * 60 * 1000;
+    const payload = Buffer.from(
+      JSON.stringify({ sub: actorId, tier: 'admin', exp: expMs }),
+      'utf8'
+    ).toString('base64url');
+    const sig = crypto
+      .createHmac('sha256', ADMIN_SESSION_SECRET)
+      .update(payload)
+      .digest('base64url');
+    return { token: `${payload}.${sig}`, expiresAt: new Date(expMs).toISOString() };
+  }
+
+  app.post('/api/auth/admin-verify', (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      const now = Date.now();
+      const rateEntry = adminAttemptsByIp.get(clientIp);
+      if (rateEntry && rateEntry.resetAt > now && rateEntry.count >= 12) {
+        const retrySec = Math.max(1, Math.ceil((rateEntry.resetAt - now) / 1000));
+        res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: retrySec,
+          error: 'Too many login attempts. Please wait a few minutes and try again.',
+        });
+        return;
+      }
+
+      const id = String(req.body?.id || '').trim();
+      const pass = String(req.body?.pass || '').trim();
+      if (!id || !pass) {
+        res.status(400).json({ ok: false, error: 'ID and Password are required.' });
+        return;
+      }
+
+      if (!verifyServerAdminCredentials(id, pass)) {
+        const nextCount = rateEntry && rateEntry.resetAt > now ? rateEntry.count + 1 : 1;
+        adminAttemptsByIp.set(clientIp, {
+          count: nextCount,
+          resetAt: rateEntry && rateEntry.resetAt > now ? rateEntry.resetAt : now + 10 * 60 * 1000,
+        });
+        res.status(401).json({ ok: false, code: 'INVALID_CREDENTIALS' });
+        return;
+      }
+
+      adminAttemptsByIp.delete(clientIp);
+      const actorId = (process.env.ADMIN_USER_ID || DEFAULT_ADMIN_ID).trim() || DEFAULT_ADMIN_ID;
+      const { token, expiresAt } = signAdminSessionToken(actorId);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        tier: 'admin',
+        actorId,
+        token,
+        expiresAt,
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Verification failed.' });
+    }
+  });
+
+  // Non-sensitive PIN metadata endpoint (never exposes PIN digits or hash)
+  app.get('/api/auth/member-pin/status', async (req: Request, res: Response) => {
+    try {
+      const tenantId = String(req.query?.tenantId || 'default_daharpur')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 80) || 'default_daharpur';
+      const { record, created } = getOrInitTenantPinRecord(tenantId);
+      if (created) await saveMemberPinStore();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        ...toPublicPinMeta(tenantId, record),
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Could not read Member PIN status.' });
+    }
+  });
+
+  app.post('/api/auth/member-pin', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      const now = Date.now();
+      const rateEntry = pinAttemptsByIp.get(clientIp);
+      if (rateEntry && rateEntry.resetAt > now && rateEntry.count >= 10) {
+        const retrySec = Math.max(1, Math.ceil((rateEntry.resetAt - now) / 1000));
+        res.status(429).json({
+          ok: false,
+          code: 'RATE_LIMITED',
+          retryAfterSeconds: retrySec,
+          error: 'Too many PIN attempts. Please wait a few minutes and try again.',
+        });
+        return;
+      }
+
+      const tenantId = String(req.body?.tenantId || 'default_daharpur')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 80) || 'default_daharpur';
+      const pin = String(req.body?.pin || '').trim();
+
+      if (!/^\d{4}(\d{2})?$/.test(pin)) {
+        res.status(400).json({
+          ok: false,
+          code: 'INVALID_FORMAT',
+          error: 'PIN must be 4 or 6 numeric digits.',
+        });
+        return;
+      }
+
+      const { record, created } = getOrInitTenantPinRecord(tenantId);
+      if (created) {
+        await saveMemberPinStore();
+      }
+
+      const valid = verifyPinRecord(pin, record);
+      if (!valid) {
+        const nextCount = rateEntry && rateEntry.resetAt > now ? rateEntry.count + 1 : 1;
+        pinAttemptsByIp.set(clientIp, {
+          count: nextCount,
+          resetAt: rateEntry && rateEntry.resetAt > now ? rateEntry.resetAt : now + 10 * 60 * 1000,
+        });
+        res.status(401).json({
+          ok: false,
+          code: 'INVALID_PIN',
+          error: 'Incorrect Member PIN.',
+        });
+        return;
+      }
+
+      pinAttemptsByIp.delete(clientIp);
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        tenantId,
+        role: 'member_readonly',
+        pinVersion: record.version,
+        verifiedAt: new Date().toISOString(),
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'PIN verification failed.' });
+    }
+  });
+
+  app.post('/api/auth/member-pin/update', async (req: Request, res: Response) => {
+    try {
+      const tenantId = String(req.body?.tenantId || 'default_daharpur')
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 80) || 'default_daharpur';
+      const action: 'update' | 'reset' = req.body?.action === 'reset' ? 'reset' : 'update';
+      const newPin = action === 'reset' ? DEFAULT_MEMBER_PIN : String(req.body?.newPin || '').trim();
+      const idToken = String(req.body?.idToken || '').trim();
+
+      if (!/^\d{4}(\d{2})?$/.test(newPin)) {
+        res.status(400).json({ ok: false, error: 'New PIN must be 4 or 6 numeric digits.' });
+        return;
+      }
+      if (!idToken) {
+        res.status(401).json({ ok: false, error: 'Admin Firebase authentication required to update Member PIN.' });
+        return;
+      }
+
+      const cfg = await getFirebaseRestConfig();
+      if (!cfg?.apiKey) {
+        res.status(503).json({ ok: false, error: 'Firebase configuration unavailable.' });
+        return;
+      }
+
+      const verifyRes = await fetch(
+        `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(cfg.apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        }
+      );
+      if (!verifyRes.ok) {
+        res.status(401).json({ ok: false, error: 'Invalid or expired admin session token.' });
+        return;
+      }
+      const verifyData = (await verifyRes.json()) as {
+        users?: Array<{ localId?: string; email?: string; displayName?: string }>;
+      };
+      const authUser = verifyData?.users?.[0];
+      const uid = authUser?.localId || '';
+      const emailLower = (authUser?.email || '').trim().toLowerCase();
+      const actorDisplay = String(authUser?.displayName || authUser?.email || 'Committee Officer').trim().slice(0, 80);
+
+      if (!uid) {
+        res.status(401).json({ ok: false, error: 'Unverified admin user.' });
+        return;
+      }
+
+      // Confirm caller is Sadar OR Khazanchi for this tenant:
+      // 1) Bootstrap Sadar email (default tenant)
+      // 2) Registered officer role in /tenants/{tenantId}/members/{uid}
+      // 3) Configured officer email in tenant settings credentials
+      let officerRole: string | null =
+        tenantId === 'default_daharpur' && emailLower === BOOTSTRAP_SADAR_EMAIL_SERVER
+          ? 'sadar'
+          : null;
+
+      if (!officerRole) {
+        try {
+          const memberUrl = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/tenants/${encodeURIComponent(tenantId)}/members/${encodeURIComponent(uid)}`;
+          const memberRes = await fetch(memberUrl, {
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          if (memberRes.ok) {
+            const mDoc = (await memberRes.json()) as {
+              fields?: { role?: { stringValue?: string }; status?: { stringValue?: string } };
+            };
+            const foundRole = mDoc?.fields?.role?.stringValue || '';
+            const foundStatus = mDoc?.fields?.status?.stringValue || 'active';
+            if (foundStatus !== 'suspended' && AUTHORIZED_PIN_OFFICER_ROLES.has(foundRole)) {
+              officerRole = foundRole;
+            }
+          }
+        } catch {
+          // continue to settings email check
+        }
+      }
+
+      if (!officerRole && emailLower) {
+        try {
+          const settingsUrl =
+            tenantId === 'default_daharpur'
+              ? `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/mosque_settings/general`
+              : `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/tenants/${encodeURIComponent(tenantId)}/settings/general`;
+          const settingsRes = await fetch(settingsUrl, {
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          if (settingsRes.ok) {
+            const sDoc = (await settingsRes.json()) as {
+              fields?: {
+                credentials?: {
+                  mapValue?: {
+                    fields?: Record<string, { mapValue?: { fields?: { email?: { stringValue?: string } } } }>;
+                  };
+                };
+              };
+            };
+            const creds = sDoc?.fields?.credentials?.mapValue?.fields;
+            const roleMap: Array<[string, string]> = [
+              ['sadar', 'sadar'],
+              ['admin', 'admin'],
+              ['masjid', 'masjid_khazanchi'],
+              ['muawin', 'muawin_khazanchi'],
+              ['madrasa', 'madrasa_khazanchi'],
+            ];
+            for (const [key, mappedRole] of roleMap) {
+              const configuredEmail = creds?.[key]?.mapValue?.fields?.email?.stringValue?.trim().toLowerCase();
+              if (configuredEmail && configuredEmail === emailLower) {
+                officerRole = mappedRole;
+                break;
+              }
+            }
+          }
+        } catch {
+          // fall through
+        }
+      }
+
+      if (!officerRole) {
+        res.status(403).json({
+          ok: false,
+          error: 'Only authorized Sadar or Khazanchi officers can update or reset the Read-Only Member PIN.',
+        });
+        return;
+      }
+
+      const prevRecord = memberPinStore[tenantId];
+      const nextVersion = (prevRecord?.version ?? 1) + 1;
+      const updatedRecord = createPinRecord(newPin, {
+        version: nextVersion,
+        isDefault: action === 'reset',
+        updatedByRole: officerRole,
+        updatedByLabel: actorDisplay,
+      });
+
+      memberPinStore[tenantId] = updatedRecord;
+      await saveMemberPinStore();
+
+      // Immediately notify all connected clients for this tenant so active Member sessions auto sign-out
+      broadcastMemberPinRotated(tenantId, updatedRecord, action);
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        action,
+        ...toPublicPinMeta(tenantId, updatedRecord),
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Could not update Member PIN.' });
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // Server-side Reverse Geocoding Proxy (Google Maps Platform Geocoding API v4
+  // primary to avoid browser CORS restrictions, with Nominatim zoom=18 &
+  // BigDataCloud resilient fallbacks)
+  // Ref: https://developers.google.com/maps/documentation/geocoding/requests-reverse-geocoding?utm_campaign=gmp_mcp_codeassist_v1_aistudio
+  // ---------------------------------------------------------------------------
+  interface ReverseGeocodePayload {
+    ok: boolean;
+    formattedAddress: string;
+    shortLocation: string;
+    streetAddress?: string;
+    neighborhood?: string;
+    locality?: string;
+    district?: string;
+    state?: string;
+    postalCode?: string;
+    country?: string;
+    plusCode?: string;
+    provider: 'google_geocoding' | 'nominatim' | 'bigdatacloud';
+    quotaExceeded?: boolean;
+  }
+
+  const REVERSE_GEOCODE_CACHE_TTL_MS = 15 * 60 * 1000; // 15 min short-lived in-memory cache
+  const REVERSE_GEOCODE_CACHE_MAX = 500;
+  const reverseGeocodeCache = new Map<
+    string,
+    { expiresAt: number; payload: ReverseGeocodePayload }
+  >();
+
+  const fetchJsonWithTimeout = async (
+    url: string,
+    options: RequestInit = {},
+    timeoutMs = 6000
+  ): Promise<{ ok: boolean; status: number; data: any }> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const response = await fetch(url, { ...options, signal: controller.signal });
+      let data: any = null;
+      try {
+        data = await response.json();
+      } catch {
+        data = null;
+      }
+      return { ok: response.ok, status: response.status, data };
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  const extractComponentText = (
+    components: Array<{ longText?: string; shortText?: string; long_name?: string; short_name?: string; types?: string[] }> | undefined,
+    candidateTypes: string[]
+  ): string | undefined => {
+    if (!Array.isArray(components)) return undefined;
+    for (const type of candidateTypes) {
+      const match = components.find((c) => Array.isArray(c.types) && c.types.includes(type));
+      const text = (match?.longText || match?.long_name || match?.shortText || match?.short_name || '').trim();
+      if (text) return text;
+    }
+    return undefined;
+  };
+
+  const buildShortLocation = (parts: {
+    neighborhood?: string;
+    locality?: string;
+    district?: string;
+    state?: string;
+    country?: string;
+    formattedAddress?: string;
+  }): string => {
+    const primary = parts.locality || parts.neighborhood || parts.district || parts.state || parts.country || '';
+    const secondary =
+      parts.district && parts.district.toLowerCase() !== primary.toLowerCase()
+        ? parts.district
+        : parts.state && parts.state.toLowerCase() !== primary.toLowerCase()
+          ? parts.state
+          : '';
+    if (primary && secondary) return `${primary}, ${secondary}`;
+    if (primary) return primary;
+    if (parts.formattedAddress) {
+      const firstTwo = parts.formattedAddress
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .slice(0, 2);
+      if (firstTwo.length > 0) return firstTwo.join(', ');
+    }
+    return '';
+  };
+
+  app.get('/api/reverse-geocode', async (req: Request, res: Response) => {
+    try {
+      const lat = Number(req.query?.lat);
+      const lng = Number(req.query?.lng ?? req.query?.lon);
+      if (
+        !Number.isFinite(lat) ||
+        !Number.isFinite(lng) ||
+        lat < -90 ||
+        lat > 90 ||
+        lng < -180 ||
+        lng > 180
+      ) {
+        res.status(400).json({ ok: false, error: 'Invalid latitude or longitude coordinates.' });
+        return;
+      }
+
+      const rawLang = String(req.query?.lang || 'en').trim().toLowerCase();
+      const lang: 'ur' | 'hi' | 'en' =
+        rawLang === 'ur' || rawLang === 'hi' ? rawLang : 'en';
+
+      // Cache at 4 decimal places (~11m street-level precision)
+      const cacheKey = `${lat.toFixed(4)},${lng.toFixed(4)},${lang}`;
+      const cached = reverseGeocodeCache.get(cacheKey);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        res.json(cached.payload);
+        return;
+      }
+
+      const mapsApiKey = String(
+        process.env.GOOGLE_MAPS_API_KEY ||
+          process.env.VITE_GOOGLE_MAPS_API_KEY ||
+          process.env.GOOGLE_MAPS_PLATFORM_API_KEY ||
+          process.env.MAPS_API_KEY ||
+          ''
+      ).trim();
+
+      let quotaExceeded = false;
+      let resolvedPayload: ReverseGeocodePayload | null = null;
+
+      // 1. Primary: Google Maps Platform Geocoding API v4 (REST)
+      if (mapsApiKey) {
+        try {
+          const v4Url = new URL('https://geocode.googleapis.com/v4/geocode/location');
+          v4Url.searchParams.set('location.latitude', String(lat));
+          v4Url.searchParams.set('location.longitude', String(lng));
+          v4Url.searchParams.set('languageCode', lang);
+
+          const v4Res = await fetchJsonWithTimeout(
+            v4Url.toString(),
+            {
+              method: 'GET',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Goog-Api-Key': mapsApiKey,
+                'X-Goog-FieldMask':
+                  'results.placeId,results.formattedAddress,results.addressComponents,results.types,results.granularity,plusCode',
+                'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+              },
+            },
+            6500
+          );
+
+          if (
+            v4Res.status === 429 ||
+            v4Res.data?.error?.status === 'RESOURCE_EXHAUSTED'
+          ) {
+            quotaExceeded = true;
+          } else if (v4Res.ok && Array.isArray(v4Res.data?.results) && v4Res.data.results.length > 0) {
+            // Prefer street_address / premise / route / sublocality over coarse plus_code-only results
+            const resultsList: any[] = v4Res.data.results;
+            const preferred =
+              resultsList.find(
+                (r) =>
+                  typeof r?.formattedAddress === 'string' &&
+                  Array.isArray(r?.types) &&
+                  (r.types.includes('street_address') ||
+                    r.types.includes('premise') ||
+                    r.types.includes('subpremise') ||
+                    r.types.includes('route') ||
+                    r.types.includes('sublocality') ||
+                    r.types.includes('neighborhood'))
+              ) || resultsList[0];
+
+            const comps = preferred?.addressComponents;
+            const streetNumber = extractComponentText(comps, ['street_number']);
+            const route = extractComponentText(comps, ['route']);
+            const premise = extractComponentText(comps, ['premise', 'subpremise', 'point_of_interest']);
+            const neighborhood = extractComponentText(comps, [
+              'neighborhood',
+              'sublocality_level_2',
+              'sublocality_level_1',
+              'sublocality',
+            ]);
+            const locality = extractComponentText(comps, [
+              'locality',
+              'administrative_area_level_3',
+              'postal_town',
+              'sublocality_level_1',
+            ]);
+            const district = extractComponentText(comps, ['administrative_area_level_2']);
+            const state = extractComponentText(comps, ['administrative_area_level_1']);
+            const postalCode = extractComponentText(comps, ['postal_code']);
+            const country = extractComponentText(comps, ['country']);
+
+            const streetAddress = [premise, [streetNumber, route].filter(Boolean).join(' ')]
+              .filter(Boolean)
+              .join(', ')
+              .trim() || neighborhood;
+
+            const formattedAddress = String(preferred?.formattedAddress || '').trim();
+            if (formattedAddress) {
+              resolvedPayload = {
+                ok: true,
+                formattedAddress,
+                shortLocation: buildShortLocation({
+                  neighborhood,
+                  locality,
+                  district,
+                  state,
+                  country,
+                  formattedAddress,
+                }),
+                streetAddress,
+                neighborhood,
+                locality,
+                district,
+                state,
+                postalCode,
+                country,
+                plusCode:
+                  preferred?.plusCode?.compoundCode ||
+                  v4Res.data?.plusCode?.compoundCode ||
+                  undefined,
+                provider: 'google_geocoding',
+                quotaExceeded: false,
+              };
+            }
+          } else if (!v4Res.ok && (v4Res.status === 403 || v4Res.status === 404)) {
+            // Secondary Google Maps Platform Geocoding REST endpoint fallback
+            const v3Url = new URL('https://maps.googleapis.com/maps/api/geocode/json');
+            v3Url.searchParams.set('latlng', `${lat},${lng}`);
+            v3Url.searchParams.set('language', lang);
+            v3Url.searchParams.set('key', mapsApiKey);
+
+            const v3Res = await fetchJsonWithTimeout(
+              v3Url.toString(),
+              {
+                method: 'GET',
+                headers: {
+                  'X-Goog-Maps-Solution-ID': 'gmp_mcp_codeassist_v1_aistudio',
+                },
+              },
+              6500
+            );
+
+            if (
+              v3Res.status === 429 ||
+              v3Res.data?.status === 'OVER_QUERY_LIMIT' ||
+              v3Res.data?.status === 'OVER_DAILY_LIMIT'
+            ) {
+              quotaExceeded = true;
+            } else if (
+              v3Res.ok &&
+              v3Res.data?.status === 'OK' &&
+              Array.isArray(v3Res.data?.results) &&
+              v3Res.data.results.length > 0
+            ) {
+              const resultsList: any[] = v3Res.data.results;
+              const preferred =
+                resultsList.find(
+                  (r) =>
+                    typeof r?.formatted_address === 'string' &&
+                    Array.isArray(r?.types) &&
+                    !r.types.includes('plus_code')
+                ) || resultsList[0];
+
+              const comps = preferred?.address_components;
+              const streetNumber = extractComponentText(comps, ['street_number']);
+              const route = extractComponentText(comps, ['route']);
+              const premise = extractComponentText(comps, ['premise', 'subpremise']);
+              const neighborhood = extractComponentText(comps, [
+                'neighborhood',
+                'sublocality_level_2',
+                'sublocality_level_1',
+                'sublocality',
+              ]);
+              const locality = extractComponentText(comps, [
+                'locality',
+                'administrative_area_level_3',
+                'postal_town',
+              ]);
+              const district = extractComponentText(comps, ['administrative_area_level_2']);
+              const state = extractComponentText(comps, ['administrative_area_level_1']);
+              const postalCode = extractComponentText(comps, ['postal_code']);
+              const country = extractComponentText(comps, ['country']);
+
+              const streetAddress = [premise, [streetNumber, route].filter(Boolean).join(' ')]
+                .filter(Boolean)
+                .join(', ')
+                .trim() || neighborhood;
+              const formattedAddress = String(preferred?.formatted_address || '').trim();
+
+              if (formattedAddress) {
+                resolvedPayload = {
+                  ok: true,
+                  formattedAddress,
+                  shortLocation: buildShortLocation({
+                    neighborhood,
+                    locality,
+                    district,
+                    state,
+                    country,
+                    formattedAddress,
+                  }),
+                  streetAddress,
+                  neighborhood,
+                  locality,
+                  district,
+                  state,
+                  postalCode,
+                  country,
+                  plusCode: v3Res.data?.plus_code?.compound_code || undefined,
+                  provider: 'google_geocoding',
+                  quotaExceeded: false,
+                };
+              }
+            }
+          }
+        } catch {
+          // Proceed gracefully to fallback geocoders
+        }
+      }
+
+      // 2. Fallback 1: OpenStreetMap Nominatim (zoom=18 building/street precision)
+      if (!resolvedPayload) {
+        try {
+          const acceptLang = lang === 'ur' ? 'ur,en' : lang === 'hi' ? 'hi,en' : 'en';
+          const nomUrl = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(String(lat))}&lon=${encodeURIComponent(String(lng))}&zoom=18&addressdetails=1&accept-language=${encodeURIComponent(acceptLang)}`;
+          const nomRes = await fetchJsonWithTimeout(
+            nomUrl,
+            {
+              method: 'GET',
+              headers: {
+                'User-Agent': 'HisabOKitab-MasjidTimetable/1.0 (reverse-geocode-proxy)',
+                Accept: 'application/json',
+              },
+            },
+            6500
+          );
+
+          const addr = nomRes.data?.address;
+          if (nomRes.ok && addr && typeof addr === 'object') {
+            const houseNo = String(addr.house_number || '').trim();
+            const building = String(addr.building || addr.amenity || addr.shop || '').trim();
+            const road = String(addr.road || addr.pedestrian || addr.footway || addr.path || '').trim();
+            const neighborhood = String(
+              addr.neighbourhood || addr.quarter || addr.suburb || addr.residential || addr.hamlet || ''
+            ).trim() || undefined;
+            const locality = String(
+              addr.village || addr.town || addr.city || addr.municipality || addr.suburb || ''
+            ).trim() || undefined;
+            const district = String(
+              addr.state_district || addr.county || addr.city_district || ''
+            ).trim() || undefined;
+            const state = String(addr.state || '').trim() || undefined;
+            const postalCode = String(addr.postcode || '').trim() || undefined;
+            const country = String(addr.country || '').trim() || undefined;
+
+            const streetAddress = [building, [houseNo, road].filter(Boolean).join(' ')]
+              .filter(Boolean)
+              .join(', ')
+              .trim() || neighborhood;
+
+            const uniqueOrderedParts: string[] = [];
+            for (const part of [
+              streetAddress,
+              neighborhood && neighborhood !== streetAddress ? neighborhood : undefined,
+              locality,
+              district,
+              state,
+              postalCode,
+              country,
+            ]) {
+              if (
+                part &&
+                !uniqueOrderedParts.some((p) => p.toLowerCase() === part.toLowerCase())
+              ) {
+                uniqueOrderedParts.push(part);
+              }
+            }
+
+            const formattedAddress =
+              uniqueOrderedParts.join(', ') ||
+              String(nomRes.data?.display_name || '').trim();
+
+            if (formattedAddress) {
+              resolvedPayload = {
+                ok: true,
+                formattedAddress,
+                shortLocation: buildShortLocation({
+                  neighborhood,
+                  locality,
+                  district,
+                  state,
+                  country,
+                  formattedAddress,
+                }),
+                streetAddress,
+                neighborhood,
+                locality,
+                district,
+                state,
+                postalCode,
+                country,
+                provider: 'nominatim',
+                quotaExceeded,
+              };
+            }
+          }
+        } catch {
+          // Proceed to BigDataCloud fallback
+        }
+      }
+
+      // 3. Fallback 2: BigDataCloud Reverse Geocode
+      if (!resolvedPayload) {
+        try {
+          const bdcUrl = `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(String(lat))}&longitude=${encodeURIComponent(String(lng))}&localityLanguage=${encodeURIComponent(lang)}`;
+          const bdcRes = await fetchJsonWithTimeout(bdcUrl, { method: 'GET' }, 5500);
+          if (bdcRes.ok && bdcRes.data) {
+            const locality = String(bdcRes.data?.locality || bdcRes.data?.city || '').trim() || undefined;
+            const city = String(bdcRes.data?.city || '').trim() || undefined;
+            const state = String(bdcRes.data?.principalSubdivision || '').trim() || undefined;
+            const postalCode = String(bdcRes.data?.postcode || '').trim() || undefined;
+            const country = String(bdcRes.data?.countryName || '').trim() || undefined;
+
+            const parts = [locality, city && city !== locality ? city : undefined, state, postalCode, country].filter(Boolean) as string[];
+            const formattedAddress = parts.join(', ');
+            if (formattedAddress) {
+              resolvedPayload = {
+                ok: true,
+                formattedAddress,
+                shortLocation: buildShortLocation({
+                  locality: locality || city,
+                  district: city && city !== locality ? city : undefined,
+                  state,
+                  country,
+                  formattedAddress,
+                }),
+                locality: locality || city,
+                district: city && city !== locality ? city : undefined,
+                state,
+                postalCode,
+                country,
+                provider: 'bigdatacloud',
+                quotaExceeded,
+              };
+            }
+          }
+        } catch {
+          // All reverse geocoders failed
+        }
+      }
+
+      if (!resolvedPayload) {
+        res.status(quotaExceeded ? 429 : 502).json({
+          ok: false,
+          quotaExceeded,
+          error: quotaExceeded
+            ? 'Google Maps Platform reverse geocoding quota reached.'
+            : 'Unable to resolve physical address for these coordinates.',
+        });
+        return;
+      }
+
+      // Cache successful response (skip caching quotaExceeded fallbacks long-term)
+      if (!resolvedPayload.quotaExceeded) {
+        if (reverseGeocodeCache.size >= REVERSE_GEOCODE_CACHE_MAX) {
+          const oldest = reverseGeocodeCache.keys().next().value;
+          if (oldest) reverseGeocodeCache.delete(oldest);
+        }
+        reverseGeocodeCache.set(cacheKey, {
+          expiresAt: Date.now() + REVERSE_GEOCODE_CACHE_TTL_MS,
+          payload: resolvedPayload,
+        });
+      }
+
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      res.json(resolvedPayload);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Reverse geocoding request failed.' });
+    }
+  });
+
+  app.get('/api/meeting/health', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      activeRooms: meetingRooms.size,
+      syncSubscribers: syncClients.size,
+      alertSubscribers: alertClients.size,
+      onlinePresenceCount: getActivePresenceSummary().onlineCount,
+      pushSubscribers: pushStore.subscriptions.length,
+      nativeTokens: pushStore.nativeTokens.length,
+      activeRingCount: activeCallRingTimers.size,
+    });
+  });
+
+  app.get('/api/meeting/ice-config', async (_req: Request, res: Response) => {
+    try {
+      const iceServers = await resolveMeetingIceServers();
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        iceServers,
+      });
+    } catch {
+      res.json({
+        ok: true,
+        iceServers: DEFAULT_MEETING_ICE_SERVERS,
+      });
+    }
+  });
+
+  const resolvePublicAppOrigin = (req: Request): string => {
+    const envUrl = String(process.env.APP_URL || '').trim();
+    const proto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https').split(',')[0].trim();
+    const host = String(req.headers['x-forwarded-host'] || req.get('host') || 'localhost:3000').split(',')[0].trim();
+    return envUrl && /^https?:\/\//.test(envUrl) && !envUrl.includes('MY_APP_URL')
+      ? envUrl.replace(/\/+$/, '')
+      : `${proto === 'http' && !host.includes('localhost') && !host.startsWith('127.') ? 'https' : proto}://${host}`;
+  };
+
+  // ── Google Play Store Public Compliance Routes (No Auth, Instant HTTP 200 for Play Console Crawlers) ──
+  app.get('/.well-known/assetlinks.json', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.status(200).send(JSON.stringify(buildPlayStoreAssetLinksJson(), null, 2));
+  });
+
+  app.get('/privacy-policy', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.status(200).send(renderPrivacyPolicyHtml(resolvePublicAppOrigin(req)));
+  });
+
+  app.get('/terms', (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.status(200).send(renderTermsOfServiceHtml(resolvePublicAppOrigin(req)));
+  });
+
+  app.get(['/delete-account', '/account-deletion'], (req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.status(200).send(renderAccountDeletionHtml(resolvePublicAppOrigin(req)));
+  });
+
+  app.get('/api/playstore/readiness', (req: Request, res: Response) => {
+    const origin = resolvePublicAppOrigin(req);
+    const sha256List = getConfiguredSha256Fingerprints();
+    res.json({
+      ok: true,
+      developerName: PLAYSTORE_DEVELOPER_NAME,
+      supportEmail: PLAYSTORE_SUPPORT_EMAIL,
+      appVersion: PLAYSTORE_APP_VERSION,
+      packageName: getConfiguredPlayStorePackageName(),
+      targetSdk: 35,
+      sha256Configured: sha256List.length > 0,
+      sha256Count: sha256List.length,
+      urls: {
+        appUrl: origin,
+        privacyPolicy: `${origin}/privacy-policy`,
+        termsOfService: `${origin}/terms`,
+        accountDeletion: `${origin}/delete-account`,
+        assetLinks: `${origin}/.well-known/assetlinks.json`,
+        manifest: `${origin}/manifest.webmanifest`,
+        androidAabDownload: `${origin}/api/playstore/android-aab-project.zip`,
+      },
+    });
+  });
+
+  app.get('/api/playstore/android-aab-project.zip', (req: Request, res: Response) => {
+    try {
+      const resolvedUrl = resolvePublicAppOrigin(req);
+      const zipBuffer = buildPlayStoreAndroidAabProjectZip(resolvedUrl);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader(
+        'Content-Disposition',
+        'attachment; filename="muawineen-playstore-android-aab-project.zip"'
+      );
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Length', String(zipBuffer.length));
+      res.send(zipBuffer);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to package Play Store Android AAB project' });
+    }
+  });
+
+  app.get('/api/android-apk-project.zip', (req: Request, res: Response) => {
+    try {
+      const resolvedUrl = resolvePublicAppOrigin(req);
+      const zipBuffer = buildAndroidApkProjectZip(resolvedUrl);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('Content-Disposition', 'attachment; filename="masjid-call-android-apk-project.zip"');
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Content-Length', String(zipBuffer.length));
+      res.send(zipBuffer);
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to package Android APK project' });
+    }
+  });
+
+  // Web Push VAPID public key & subscription management for installed PWAs
+  await ensurePushConfigured();
+  startNamazBackgroundScheduler();
+
+  app.get('/api/push/vapid-public-key', (_req: Request, res: Response) => {
+    res.json({
+      ok: true,
+      publicKey: pushStore.vapidKeys.publicKey,
+    });
+  });
+
+  app.get('/api/push/status', async (req: Request, res: Response) => {
+    try {
+      const subscriptionId = String(req.query?.subscriptionId || '').trim().slice(0, 128);
+      const deviceId = String(req.query?.deviceId || '').trim().slice(0, 100);
+
+      if (subscriptionId && !pushStore.subscriptions.some((s) => (s.id || hashEndpointToId(s.endpoint)) === subscriptionId)) {
+        await hydrateSubscriptionsFromFirestore();
+      }
+      if (deviceId && !pushStore.namazSchedules.some((s) => s.deviceId === deviceId)) {
+        await hydrateNamazSchedulesFromFirestore();
+      }
+
+      const matchedSub = subscriptionId
+        ? pushStore.subscriptions.find((s) => (s.id || hashEndpointToId(s.endpoint)) === subscriptionId)
+        : undefined;
+      const matchedSched = deviceId
+        ? pushStore.namazSchedules.find((s) => s.deviceId === deviceId)
+        : undefined;
+
+      const now = Date.now();
+      const upcomingItems = (matchedSched?.items || [])
+        .filter((it) => typeof it.triggerAtMs === 'number' && it.triggerAtMs > now - 2 * 60 * 1000)
+        .sort((a, b) => a.triggerAtMs - b.triggerAtMs);
+
+      res.json({
+        ok: true,
+        vapidReady: Boolean(pushStore.vapidKeys.publicKey && pushStore.vapidKeys.privateKey),
+        subscribedOnServer: Boolean(matchedSub),
+        scheduleSynced: Boolean(matchedSched && matchedSched.enabled && !matchedSched.userSilent),
+        scheduledCount: upcomingItems.length,
+        nextTriggerAtMs: upcomingItems[0]?.triggerAtMs ?? null,
+        scheduleUpdatedAt: matchedSched?.updatedAt ?? null,
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to inspect push status' });
+    }
+  });
+
+  app.post('/api/namaz/schedule', async (req: Request, res: Response) => {
+    try {
+      const deviceId = String(req.body?.deviceId || '').trim();
+      if (!/^[a-zA-Z0-9_-]{6,100}$/.test(deviceId)) {
+        res.status(400).json({ ok: false, error: 'Invalid deviceId' });
+        return;
+      }
+
+      const enabled = Boolean(req.body?.enabled);
+      const userSilent = Boolean(req.body?.userSilent);
+      const rawLang = String(req.body?.language || 'ur').toLowerCase();
+      const language: 'ur' | 'hi' | 'en' =
+        rawLang === 'hi' || rawLang === 'en' ? rawLang : 'ur';
+      const locationName = String(req.body?.locationName || 'Daharpur').trim().slice(0, 120);
+      const subscriptionIdRaw = String(req.body?.subscriptionId || '').trim().slice(0, 128);
+      const fcmTokenRaw = String(req.body?.fcmToken || '').trim().slice(0, 512);
+
+      let subscriptionId = subscriptionIdRaw;
+      let embeddedSub: StoredPushSubscription | undefined;
+      let embeddedSubChanged = false;
+      const rawSub = req.body?.subscription;
+      if (rawSub && typeof rawSub === 'object') {
+        const ep = String(rawSub.endpoint || '').trim();
+        const p256dh = String(rawSub.keys?.p256dh || '').trim();
+        const auth = String(rawSub.keys?.auth || '').trim();
+        if (ep.startsWith('https://') && ep.length <= 2048 && p256dh && auth) {
+          subscriptionId = hashEndpointToId(ep);
+          embeddedSub = {
+            id: subscriptionId,
+            endpoint: ep,
+            keys: { p256dh, auth },
+            vapidPublicKey: pushStore.vapidKeys.publicKey,
+            updatedAt: Date.now(),
+          };
+          const existingSubIdx = pushStore.subscriptions.findIndex((s) => s.endpoint === ep);
+          if (existingSubIdx >= 0) {
+            const prevSub = pushStore.subscriptions[existingSubIdx];
+            embeddedSubChanged =
+              prevSub.keys?.p256dh !== p256dh ||
+              prevSub.keys?.auth !== auth ||
+              prevSub.vapidPublicKey !== pushStore.vapidKeys.publicKey;
+            pushStore.subscriptions[existingSubIdx] = {
+              ...prevSub,
+              ...embeddedSub,
+            };
+          } else {
+            embeddedSubChanged = true;
+            pushStore.subscriptions.push(embeddedSub);
+          }
+        }
+      }
+
+      const validKeys = new Set(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']);
+      // Support rolling 7-day schedules (35 prayers + safety margin) so closed-app Namaz alerts fire all week
+      const rawItems = Array.isArray(req.body?.items) ? req.body.items.slice(0, 40) : [];
+      const cleanItems: StoredNamazScheduleItem[] = [];
+      for (const item of rawItems) {
+        if (!item || typeof item !== 'object') continue;
+        const prayerKey = String(item.prayerKey || item.key || '').trim().toLowerCase();
+        const dateKey = String(item.dateKey || '').trim().slice(0, 20);
+        const triggerAtMs = Number(item.triggerAtMs);
+        const prayerAtMs = Number(item.prayerAtMs);
+        if (
+          !validKeys.has(prayerKey) ||
+          !/^\d{4}-\d{2}-\d{2}$/.test(dateKey) ||
+          !Number.isFinite(triggerAtMs) ||
+          !Number.isFinite(prayerAtMs)
+        ) {
+          continue;
+        }
+        cleanItems.push({
+          prayerKey: prayerKey as StoredNamazScheduleItem['prayerKey'],
+          dateKey,
+          dayIndex: Number.isFinite(Number(item.dayIndex)) ? Number(item.dayIndex) : 0,
+          hadithId: String(item.hadithId || '').trim().slice(0, 80),
+          prayerTimeStr: String(item.prayerTimeStr || '').trim().slice(0, 30),
+          triggerAtMs,
+          prayerAtMs,
+          title: String(item.title || '').trim().slice(0, 180),
+          body: String(item.body || '').trim().slice(0, 400),
+        });
+      }
+
+      const record: StoredNamazSchedule = {
+        deviceId,
+        subscriptionId: subscriptionId || undefined,
+        fcmToken: fcmTokenRaw.length >= 20 ? fcmTokenRaw : undefined,
+        enabled,
+        userSilent,
+        language,
+        locationName,
+        items: cleanItems,
+        updatedAt: Date.now(),
+      };
+
+      const existingIdx = pushStore.namazSchedules.findIndex((s) => s.deviceId === deviceId);
+      let scheduleChanged = true;
+      if (existingIdx >= 0) {
+        const prev = pushStore.namazSchedules[existingIdx];
+        const nextRecord: StoredNamazSchedule = {
+          ...record,
+          subscriptionId: record.subscriptionId || prev.subscriptionId,
+          fcmToken: record.fcmToken || prev.fcmToken,
+        };
+        scheduleChanged =
+          prev.enabled !== nextRecord.enabled ||
+          prev.userSilent !== nextRecord.userSilent ||
+          prev.language !== nextRecord.language ||
+          prev.locationName !== nextRecord.locationName ||
+          (prev.subscriptionId || '') !== (nextRecord.subscriptionId || '') ||
+          (prev.fcmToken || '') !== (nextRecord.fcmToken || '') ||
+          JSON.stringify(prev.items) !== JSON.stringify(nextRecord.items);
+        pushStore.namazSchedules[existingIdx] = nextRecord;
+      } else {
+        pushStore.namazSchedules.push(record);
+        if (pushStore.namazSchedules.length > 5000) {
+          pushStore.namazSchedules = pushStore.namazSchedules.slice(-5000);
+        }
+      }
+
+      const finalRecord =
+        pushStore.namazSchedules.find((s) => s.deviceId === deviceId) || record;
+
+      if (scheduleChanged || embeddedSubChanged) {
+        await savePushStore();
+      }
+
+      res.json({
+        ok: true,
+        deviceId,
+        scheduledCount: finalRecord.items.length,
+        hasWebPush: Boolean(finalRecord.subscriptionId),
+        hasNativeFcm: Boolean(finalRecord.fcmToken),
+        updatedAt: finalRecord.updatedAt,
+      });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to sync Namaz schedule' });
+    }
+  });
+
+  app.post('/api/namaz/test-push', async (req: Request, res: Response) => {
+    try {
+      await Promise.all([
+        hydrateSubscriptionsFromFirestore(),
+        hydrateNativeTokensFromFirestore(),
+      ]);
+      const validKeys = new Set(['fajr', 'dhuhr', 'asr', 'maghrib', 'isha']);
+      const rawKey = String(req.body?.prayerKey || 'fajr').trim().toLowerCase();
+      const prayerKey = validKeys.has(rawKey) ? rawKey : 'fajr';
+      const dayIndex = Number.isFinite(Number(req.body?.dayIndex)) ? Number(req.body?.dayIndex) : 0;
+      const hadithId = String(req.body?.hadithId || '').trim().slice(0, 80);
+      const prayerTimeStr = String(req.body?.prayerTimeStr || '').trim().slice(0, 30);
+      const locationName = String(req.body?.locationName || 'Daharpur').trim().slice(0, 120);
+      const rawDelay = Number(req.body?.delaySeconds || 0);
+      const delaySeconds = Number.isFinite(rawDelay) ? Math.max(0, Math.min(30, Math.round(rawDelay))) : 0;
+
+      const title = String(
+        req.body?.title || 'نماز الرٹ ٹیسٹ · عین نماز کے وقت نوٹیفکیشن'
+      )
+        .trim()
+        .slice(0, 180);
+      const body = String(
+        req.body?.body ||
+          'ایپ بند ہونے پر بھی عین نماز کے وقت اسی طرح نوٹیفکیشن اور اردو فضیلت کی آواز آئے گی۔'
+      )
+        .trim()
+        .slice(0, 400);
+      const dateKey = new Date().toISOString().slice(0, 10);
+      const voiceUrl = `/api/namaz-voice?prayerKey=${encodeURIComponent(prayerKey)}&language=ur&day=${dayIndex}&v=5`;
+      const deepLinkUrl = `/?playNamazAlert=${encodeURIComponent(prayerKey)}&day=${dayIndex}`;
+
+      const pushPayload = JSON.stringify({
+        type: 'namaz_alert',
+        isTest: true,
+        prayerKey,
+        dateKey,
+        dayIndex,
+        hadithId,
+        prayerTimeStr,
+        locationName,
+        notificationTitle: title,
+        body,
+        voiceUrl,
+        url: deepLinkUrl,
+      });
+
+      const targetSub = req.body?.subscription;
+      const endpoint = String(targetSub?.endpoint || '').trim();
+      const p256dh = String(targetSub?.keys?.p256dh || '').trim();
+      const auth = String(targetSub?.keys?.auth || '').trim();
+      const subscriptionId = String(req.body?.subscriptionId || '').trim();
+      const fcmToken = String(req.body?.fcmToken || '').trim();
+
+      let resolvedSub: { endpoint: string; keys: { p256dh: string; auth: string } } | null = null;
+      if (endpoint && endpoint.startsWith('https://') && p256dh && auth) {
+        resolvedSub = { endpoint, keys: { p256dh, auth } };
+      } else if (subscriptionId) {
+        const matched = pushStore.subscriptions.find(
+          (s) => (s.id || hashEndpointToId(s.endpoint)) === subscriptionId
+        );
+        if (matched) {
+          resolvedSub = { endpoint: matched.endpoint, keys: matched.keys };
+        }
+      }
+
+      if (!resolvedSub && fcmToken.length < 20) {
+        res.status(400).json({
+          ok: false,
+          error: 'push_not_subscribed',
+        });
+        return;
+      }
+
+      const dispatchTestNow = async (): Promise<{ webPushSent: number; nativeSent: number }> => {
+        let webPushSent = 0;
+        let nativeSent = 0;
+
+        if (resolvedSub) {
+          try {
+            await webpush.sendNotification(resolvedSub, pushPayload, {
+              TTL: 120,
+              urgency: 'high',
+            });
+            webPushSent = 1;
+          } catch (pushErr: any) {
+            const status = Number(pushErr?.statusCode || 0);
+            if (status === 404 || status === 410) {
+              const expiredId = hashEndpointToId(resolvedSub.endpoint);
+              pushStore.subscriptions = pushStore.subscriptions.filter(
+                (s) => s.endpoint !== resolvedSub!.endpoint
+              );
+              await Promise.all([savePushStore(), deleteFirestorePushSubscription(expiredId)]);
+              const expErr = new Error('subscription_expired') as Error & { statusCode?: number };
+              expErr.statusCode = status;
+              throw expErr;
+            }
+            throw pushErr;
+          }
+        }
+
+        if (fcmToken.length >= 20) {
+          const sent = await sendFcmDataToSpecificToken(fcmToken, {
+            type: 'namaz_alert',
+            isTest: 'true',
+            prayerKey,
+            dateKey,
+            dayIndex: String(dayIndex),
+            hadithId,
+            prayerTimeStr,
+            locationName,
+            title,
+            body,
+            voiceUrl,
+          });
+          if (sent) nativeSent = 1;
+        }
+
+        return { webPushSent, nativeSent };
+      };
+
+      // Delayed Closed-App Verification Mode: respond immediately, fire real Web Push after delaySeconds
+      if (delaySeconds > 0) {
+        const fireAtMs = Date.now() + delaySeconds * 1000;
+        setTimeout(() => {
+          void dispatchTestNow().catch((err) => {
+            console.warn('Delayed Namaz test push failed:', err?.message || err);
+          });
+        }, delaySeconds * 1000);
+
+        res.status(202).json({
+          ok: true,
+          scheduled: true,
+          delaySeconds,
+          fireAtMs,
+        });
+        return;
+      }
+
+      const result = await dispatchTestNow();
+      res.json({
+        ok: result.webPushSent > 0 || result.nativeSent > 0,
+        webPushSent: result.webPushSent,
+        nativeSent: result.nativeSent,
+        error:
+          result.webPushSent === 0 && result.nativeSent === 0
+            ? 'push_not_subscribed'
+            : undefined,
+      });
+    } catch (err: any) {
+      const code = err?.message === 'subscription_expired' ? 'subscription_expired' : err?.message || 'namaz_push_failed';
+      const status = code === 'subscription_expired' ? 410 : 500;
+      res.status(status).json({
+        ok: false,
+        error: code,
+      });
+    }
+  });
+
+  app.post('/api/push/subscribe', async (req: Request, res: Response) => {
+    try {
+      const sub = req.body?.subscription;
+      const endpoint = String(sub?.endpoint || '').trim();
+      const p256dh = String(sub?.keys?.p256dh || '').trim();
+      const auth = String(sub?.keys?.auth || '').trim();
+      const rawPlatform = String(req.body?.platform || '').toLowerCase();
+      const platform: 'android' | 'ios' | 'desktop' =
+        rawPlatform === 'android' || rawPlatform === 'ios' ? rawPlatform : 'desktop';
+      if (!endpoint || !p256dh || !auth || !endpoint.startsWith('https://') || endpoint.length > 2048) {
+        res.status(400).json({ ok: false, error: 'Invalid push subscription' });
+        return;
+      }
+
+      const subId = hashEndpointToId(endpoint);
+      const record: StoredPushSubscription = {
+        id: subId,
+        endpoint,
+        keys: { p256dh, auth },
+        vapidPublicKey: pushStore.vapidKeys.publicKey,
+        platform,
+        updatedAt: Date.now(),
+      };
+      const existingIdx = pushStore.subscriptions.findIndex((s) => s.endpoint === endpoint);
+      let subChanged = true;
+      if (existingIdx >= 0) {
+        const prev = pushStore.subscriptions[existingIdx];
+        subChanged =
+          prev.keys?.p256dh !== p256dh ||
+          prev.keys?.auth !== auth ||
+          prev.vapidPublicKey !== pushStore.vapidKeys.publicKey ||
+          prev.platform !== platform;
+        pushStore.subscriptions[existingIdx] = record;
+      } else {
+        pushStore.subscriptions.push(record);
+        if (pushStore.subscriptions.length > 5000) {
+          pushStore.subscriptions = pushStore.subscriptions.slice(-5000);
+        }
+      }
+      if (subChanged) {
+        await savePushStore();
+      }
+      res.json({ ok: true, id: subId, totalSubscribers: pushStore.subscriptions.length });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to store subscription' });
+    }
+  });
+
+  app.post('/api/push/unsubscribe', async (req: Request, res: Response) => {
+    try {
+      const endpoint = String(req.body?.endpoint || '').trim();
+      if (endpoint) {
+        const subId = hashEndpointToId(endpoint);
+        pushStore.subscriptions = pushStore.subscriptions.filter((s) => s.endpoint !== endpoint);
+        await Promise.all([savePushStore(), deleteFirestorePushSubscription(subId)]);
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ ok: false });
+    }
+  });
+
+  app.post('/api/push/test', async (req: Request, res: Response) => {
+    try {
+      await hydrateSubscriptionsFromFirestore();
+      const targetSub = req.body?.subscription;
+      const endpoint = String(targetSub?.endpoint || '').trim();
+      const p256dh = String(targetSub?.keys?.p256dh || '').trim();
+      const auth = String(targetSub?.keys?.auth || '').trim();
+
+      const testPayload = JSON.stringify({
+        type: 'test_push',
+        notificationTitle: '🔔 Closed-App Call Alert Active!',
+        body: 'Mubarak! App band hone par bhi video call notification aur vibration bajega.',
+        url: '/?joinMeeting=1',
+      });
+
+      if (endpoint && p256dh && auth) {
+        await webpush.sendNotification(
+          { endpoint, keys: { p256dh, auth } },
+          testPayload,
+          { TTL: 60, urgency: 'high' }
+        );
+        res.json({ ok: true, pushSent: 1, totalSubscribers: pushStore.subscriptions.length });
+        return;
+      }
+
+      let delivered = 0;
+      await Promise.allSettled(
+        pushStore.subscriptions.map(async (sub) => {
+          await webpush.sendNotification(
+            { endpoint: sub.endpoint, keys: sub.keys },
+            testPayload,
+            { TTL: 60, urgency: 'high' }
+          );
+          delivered += 1;
+        })
+      );
+      res.json({ ok: true, pushSent: delivered, totalSubscribers: pushStore.subscriptions.length });
+    } catch (err: any) {
+      res.status(500).json({
+        ok: false,
+        error: err?.message || 'Push dispatch failed',
+        totalSubscribers: pushStore.subscriptions.length,
+      });
+    }
+  });
+
+  app.post('/api/native/register-token', async (req: Request, res: Response) => {
+    try {
+      const fcmToken = String(req.body?.fcmToken || '').trim();
+      const deviceLabel = String(req.body?.deviceLabel || 'Android APK').trim().slice(0, 100);
+      if (fcmToken.length < 20 || fcmToken.length > 512) {
+        res.status(400).json({ ok: false, error: 'Invalid FCM token' });
+        return;
+      }
+
+      const tokenId = hashNativeTokenToId(fcmToken);
+      const record: StoredNativeToken = {
+        id: tokenId,
+        fcmToken,
+        platform: 'android_apk',
+        deviceLabel: deviceLabel || 'Android APK',
+        updatedAt: Date.now(),
+      };
+
+      const existingIdx = pushStore.nativeTokens.findIndex((t) => t.fcmToken === fcmToken);
+      let tokenChanged = true;
+      if (existingIdx >= 0) {
+        const prev = pushStore.nativeTokens[existingIdx];
+        tokenChanged = prev.deviceLabel !== record.deviceLabel;
+        pushStore.nativeTokens[existingIdx] = record;
+      } else {
+        pushStore.nativeTokens.push(record);
+        if (pushStore.nativeTokens.length > 5000) {
+          pushStore.nativeTokens = pushStore.nativeTokens.slice(-5000);
+        }
+      }
+
+      if (tokenChanged) {
+        await savePushStore();
+      }
+      res.json({ ok: true, id: tokenId, totalNativeTokens: pushStore.nativeTokens.length });
+    } catch {
+      res.status(500).json({ ok: false, error: 'Failed to register native token' });
+    }
+  });
+
+  app.post('/api/native/unregister-token', async (req: Request, res: Response) => {
+    try {
+      const fcmToken = String(req.body?.fcmToken || '').trim();
+      if (fcmToken) {
+        const tokenId = hashNativeTokenToId(fcmToken);
+        pushStore.nativeTokens = pushStore.nativeTokens.filter((t) => t.fcmToken !== fcmToken);
+        await Promise.all([savePushStore(), deleteFirestoreNativeToken(tokenId)]);
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ ok: false });
+    }
+  });
+
+  app.post('/api/announcements/notify', async (req: Request, res: Response) => {
+    try {
+      const announcementId = String(req.body?.id || `ann_${Date.now()}`).trim().slice(0, 128);
+      const titleUrdu = String(req.body?.titleUrdu || '').trim().slice(0, 180);
+      const titleEnglish = String(req.body?.titleEnglish || '').trim().slice(0, 180);
+      const messageUrdu = String(req.body?.messageUrdu || '').trim().slice(0, 360);
+      const messageEnglish = String(req.body?.messageEnglish || '').trim().slice(0, 360);
+      const priority = String(req.body?.priority || 'general').trim().slice(0, 30);
+      const authorName = String(req.body?.authorName || 'Masjid Committee').trim().slice(0, 100);
+
+      const finalTitle = titleUrdu || titleEnglish || 'مسجد کا نیا اعلان';
+      const finalBody = messageUrdu || messageEnglish || `${authorName} کی جانب سے نیا اعلان جاری ہوا ہے۔`;
+      const prefix = priority === 'urgent' ? '🚨 ضروری اعلان: ' : priority === 'important' ? '📢 اہم اعلان: ' : '🕌 مسجد اعلان: ';
+      const notificationTitle = `${prefix}${finalTitle}`.slice(0, 200);
+
+      // Hydrate latest subscriptions from Firestore before broadcasting
+      await hydrateSubscriptionsFromFirestore();
+      await hydrateNativeTokensFromFirestore();
+
+      const [webDelivered, nativeDelivered] = await Promise.all([
+        dispatchWebPushToAll(
+          JSON.stringify({
+            type: 'announcement_alert',
+            announcementId,
+            priority,
+            authorName,
+            notificationTitle,
+            body: finalBody,
+            url: `/?openAnnouncement=${encodeURIComponent(announcementId)}`,
+          }),
+          3600
+        ),
+        sendFcmDataToNativeDevices({
+          type: 'announcement_alert',
+          announcementId,
+          priority,
+          title: notificationTitle,
+          body: finalBody,
+        }),
+      ]);
+
+      res.json({
+        ok: true,
+        announcementId,
+        pushSent: webDelivered,
+        nativeSent: nativeDelivered,
+        totalSubscribers: pushStore.subscriptions.length,
+      });
+    } catch (err: any) {
+      res.status(500).json({ ok: false, error: err?.message || 'Announcement push failed' });
+    }
+  });
+
+  app.post('/api/meeting/stop-ring', async (req: Request, res: Response) => {
+    const meetingId = String(req.body?.meetingId || '').trim().slice(0, 128);
+    if (meetingId) {
+      stopActiveRingForMeeting(meetingId);
+      void dispatchEndCallAlerts(meetingId);
+    } else {
+      for (const activeId of Array.from(activeCallRingTimers.keys())) {
+        stopActiveRingForMeeting(activeId);
+      }
+    }
+    res.json({ ok: true, stopped: true, meetingId: meetingId || null });
+  });
+
+  app.post('/api/meeting/notify-started', async (req: Request, res: Response) => {
+    const meetingId = String(req.body?.meetingId || '').trim().slice(0, 128);
+    const title = String(req.body?.title || 'Masjid Committee Meeting').trim().slice(0, 160);
+    const agenda = String(req.body?.agenda || '').trim().slice(0, 300);
+    const hostName = String(req.body?.hostName || 'Host').trim().slice(0, 100);
+    const hostRole = String(req.body?.hostRole || 'sadar').trim().slice(0, 40);
+    const startedAt = String(req.body?.startedAt || new Date().toISOString());
+
+    if (!meetingId) {
+      res.status(400).json({ ok: false, error: 'meetingId required' });
+      return;
+    }
+
+    const meetingPayload = {
+      id: meetingId,
+      title,
+      agenda,
+      hostName,
+      hostRole,
+      startedAt,
+      status: 'live',
+    };
+
+    // 1. Broadcast immediately over WebSocket to all connected alert listeners
+    broadcastMeetingAlert({
+      type: 'meeting:started',
+      meeting: meetingPayload,
+    });
+
+    // 2. Hydrate durable Web Push subscriptions & Native Android FCM tokens from Firestore
+    await Promise.all([hydrateSubscriptionsFromFirestore(), hydrateNativeTokensFromFirestore()]);
+
+    // 3. Fire immediate Web Push wake + native Android FCM lockscreen takeover, then schedule ring cadence pulses
+    const buildPushPayload = (pulseIndex: number) =>
+      JSON.stringify({
+        type: 'meeting_started',
+        meetingId,
+        title,
+        hostName,
+        hostRole,
+        startedAt,
+        pulseIndex,
+        notificationTitle: `📹 Live Video Call: ${title}`,
+        body:
+          pulseIndex === 0
+            ? `${hostName} ne video call shuru ki hai — 1-tap se judne ke liye kholein.`
+            : `${hostName} call par intezaar kar rahe hain — uthane ke liye tap karein!`,
+        url: '/?joinMeeting=1',
+      });
+
+    const [deliveredCount, nativeDelivered] = await Promise.all([
+      dispatchWebPushToAll(buildPushPayload(0), 30),
+      sendFcmDataToNativeDevices({
+        type: 'meeting_started',
+        meetingId,
+        title,
+        hostName,
+        hostRole,
+        startedAt,
+      }),
+    ]);
+
+    // Cancel any previous ringing schedule for clean replacement, then schedule 6 ring pulses (~27s total)
+    stopActiveRingForMeeting(meetingId);
+    const cadenceDelaysMs = [4500, 9000, 13500, 18000, 22500, 27000];
+    const scheduledTimers = cadenceDelaysMs.map((delayMs, idx) =>
+      setTimeout(() => {
+        if (!activeCallRingTimers.has(meetingId)) return;
+        void dispatchWebPushToAll(buildPushPayload(idx + 1), 20);
+      }, delayMs)
+    );
+    const cleanupTimer = setTimeout(() => {
+      activeCallRingTimers.delete(meetingId);
+    }, 29000);
+    activeCallRingTimers.set(meetingId, [...scheduledTimers, cleanupTimer]);
+
+    res.json({
+      ok: true,
+      wsAlertsSent: alertClients.size,
+      pushSent: deliveredCount,
+      nativeSent: nativeDelivered,
+      totalSubscribers: pushStore.subscriptions.length,
+      totalNativeTokens: pushStore.nativeTokens.length,
+      ringPulsesScheduled: cadenceDelaysMs.length + 1,
+    });
+  });
+
+  const pincodeCache = new Map<
+    string,
+    { expiresAt: number; status: number; payload: Record<string, unknown> }
+  >();
+  const inflightPincodeRequests = new Map<
+    string,
+    Promise<{ status: number; payload: Record<string, unknown> }>
+  >();
+
+  app.get('/api/pincode/:pin', async (req: Request, res: Response) => {
+    const rawPin = String(req.params?.pin || '').trim();
+    if (!/^\d{6}$/.test(rawPin)) {
+      res.status(400).json({ ok: false, error: 'Invalid 6-digit PIN code' });
+      return;
+    }
+
+    const cached = pincodeCache.get(rawPin);
+    if (cached && cached.expiresAt > Date.now()) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.status(cached.status).json(cached.payload);
+      return;
+    }
+
+    let pending = inflightPincodeRequests.get(rawPin);
+    if (!pending) {
+      pending = (async () => {
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), 6000);
+        try {
+          const upstream = await fetch(`https://api.postalpincode.in/pincode/${rawPin}`, {
+            signal: controller.signal,
+            headers: {
+              Accept: 'application/json',
+              'User-Agent': 'aistudio-build',
+            },
+          });
+          if (!upstream.ok) {
+            return { status: 502, payload: { ok: false, error: 'PIN lookup upstream error' } };
+          }
+          const data = (await upstream.json()) as Array<{
+            Status?: string;
+            Message?: string;
+            PostOffice?: Array<{
+              Name?: string;
+              Block?: string;
+              District?: string;
+              State?: string;
+            }>;
+          }>;
+          const first = Array.isArray(data) ? data[0] : null;
+          const offices = Array.isArray(first?.PostOffice) ? first.PostOffice : [];
+          if (!first || first.Status !== 'Success' || offices.length === 0) {
+            return { status: 404, payload: { ok: false, error: 'PIN code not found' } };
+          }
+
+          const normalizedOffices = offices.map((po) => ({
+            name: String(po.Name || '').trim(),
+            block: String(po.Block || '').trim(),
+            district: String(po.District || '').trim(),
+            state: String(po.State || '').trim(),
+          }));
+
+          const result = {
+            status: 200,
+            payload: {
+              ok: true,
+              pincode: rawPin,
+              district: normalizedOffices[0].district,
+              state: normalizedOffices[0].state,
+              postOffices: normalizedOffices,
+            },
+          };
+          if (pincodeCache.size > 500) {
+            const oldestKey = pincodeCache.keys().next().value;
+            if (oldestKey) pincodeCache.delete(oldestKey);
+          }
+          pincodeCache.set(rawPin, {
+            expiresAt: Date.now() + 24 * 60 * 60 * 1000,
+            status: result.status,
+            payload: result.payload,
+          });
+          return result;
+        } catch {
+          return {
+            status: 502,
+            payload: { ok: false, error: 'PIN lookup temporarily unavailable' },
+          };
+        } finally {
+          clearTimeout(timeoutId);
+        }
+      })();
+      inflightPincodeRequests.set(rawPin, pending);
+      pending.finally(() => inflightPincodeRequests.delete(rawPin));
+    }
+
+    const resolved = await pending;
+    if (resolved.status === 200) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+    }
+    res.status(resolved.status).json(resolved.payload);
+  });
+
+  // ── AUTOMATED URDU MEDIA & JOURNALISM LIVE RSS AGGREGATOR ──
+  interface UrduNewsItem {
+    id: string;
+    title: string;
+    summary: string;
+    link: string;
+    source: string;
+    sourceId: string;
+    publishedAt: string;
+    publishedMs: number;
+    imageUrl?: string;
+  }
+
+  const URDU_NEWS_FEEDS: Array<{ id: string; name: string; url: string }> = [
+    { id: 'bbc_urdu', name: 'بی بی سی اردو (BBC Urdu)', url: 'https://feeds.bbci.co.uk/urdu/rss.xml' },
+    { id: 'siasat_urdu', name: 'روزنامہ سیاست (Siasat Urdu)', url: 'https://urdu.siasat.com/feed/' },
+    { id: 'qaumi_awaz', name: 'قومی آواز (Qaumi Awaz)', url: 'https://www.qaumiawaz.com/stories.rss' },
+    { id: 'voa_urdu', name: 'وائس آف امریکہ اردو (VOA Urdu)', url: 'https://www.urduvoa.com/api/z_tqqe_i_v' },
+    { id: 'google_urdu_india', name: 'ہندوستان اردو خبریں (India Urdu Media)', url: 'https://news.google.com/rss?hl=ur&gl=IN&ceid=IN:ur' },
+  ];
+
+  let urduNewsCache: { fetchedAt: string; expiresAt: number; articles: UrduNewsItem[] } | null = null;
+  let inflightUrduNewsPromise: Promise<{ fetchedAt: string; articles: UrduNewsItem[] }> | null = null;
+
+  const decodeXmlEntities = (raw: string): string =>
+    raw
+      .replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;|&apos;/g, "'")
+      .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const extractTag = (block: string, tagName: string): string => {
+    const regex = new RegExp(`<${tagName}[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'i');
+    const match = block.match(regex);
+    return match ? decodeXmlEntities(match[1]) : '';
+  };
+
+  const extractImageUrl = (block: string): string | undefined => {
+    const mediaThumb = block.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)["']/i);
+    if (mediaThumb?.[1] && mediaThumb[1].startsWith('https://')) return mediaThumb[1];
+    const enclosure = block.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image\//i);
+    if (enclosure?.[1] && enclosure[1].startsWith('https://')) return enclosure[1];
+    const imgInDesc = block.match(/<img[^>]+src=["'](https:\/\/[^"']+)["']/i);
+    if (imgInDesc?.[1]) return imgInDesc[1];
+    return undefined;
+  };
+
+  const fetchSingleRssFeed = async (feed: { id: string; name: string; url: string }): Promise<UrduNewsItem[]> => {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 5500);
+    try {
+      const resp = await fetch(feed.url, {
+        signal: controller.signal,
+        headers: {
+          Accept: 'application/rss+xml, application/xml, text/xml, */*',
+          'User-Agent': 'Mozilla/5.0 (compatible; MasjidCommunityNewsBot/1.0)',
+        },
+      });
+      if (!resp.ok) return [];
+      const xml = await resp.text();
+      const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+      const items: UrduNewsItem[] = [];
+
+      for (const block of itemMatches.slice(0, 12)) {
+        const title = extractTag(block, 'title');
+        const link = extractTag(block, 'link');
+        if (!title || !link || !/^https?:\/\//i.test(link)) continue;
+
+        const desc = extractTag(block, 'description');
+        const pubRaw = extractTag(block, 'pubDate') || extractTag(block, 'dc:date');
+        const parsedDate = pubRaw ? Date.parse(pubRaw) : NaN;
+        const publishedMs = Number.isNaN(parsedDate) ? Date.now() : parsedDate;
+        const publishedAt = new Date(publishedMs).toISOString();
+        const imageUrl = extractImageUrl(block);
+        const id = crypto.createHash('sha1').update(`${feed.id}:${link}`).digest('hex').slice(0, 16);
+
+        items.push({
+          id,
+          title: title.slice(0, 260),
+          summary: desc.slice(0, 320),
+          link,
+          source: feed.name,
+          sourceId: feed.id,
+          publishedAt,
+          publishedMs,
+          ...(imageUrl ? { imageUrl } : {}),
+        });
+      }
+      return items;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(tid);
+    }
+  };
+
+  const loadFreshUrduNews = async (): Promise<{ fetchedAt: string; articles: UrduNewsItem[] }> => {
+    if (inflightUrduNewsPromise) return inflightUrduNewsPromise;
+
+    inflightUrduNewsPromise = (async () => {
+      const results = await Promise.all(URDU_NEWS_FEEDS.map((feed) => fetchSingleRssFeed(feed)));
+      const merged: UrduNewsItem[] = [];
+      const seenTitles = new Set<string>();
+
+      for (const batch of results) {
+        for (const item of batch) {
+          const normTitle = item.title.toLowerCase().slice(0, 70);
+          if (seenTitles.has(normTitle)) continue;
+          seenTitles.add(normTitle);
+          merged.push(item);
+        }
+      }
+
+      merged.sort((a, b) => b.publishedMs - a.publishedMs);
+      const topArticles = merged.slice(0, 45);
+      const fetchedAt = new Date().toISOString();
+
+      if (topArticles.length > 0) {
+        urduNewsCache = {
+          fetchedAt,
+          expiresAt: Date.now() + 15 * 60 * 1000,
+          articles: topArticles,
+        };
+      }
+
+      return {
+        fetchedAt,
+        articles: topArticles.length > 0 ? topArticles : urduNewsCache?.articles || [],
+      };
+    })();
+
+    try {
+      return await inflightUrduNewsPromise;
+    } finally {
+      inflightUrduNewsPromise = null;
+    }
+  };
+
+  app.get('/api/urdu-news', async (req: Request, res: Response) => {
+    const forceRefresh = req.query?.refresh === '1';
+    const now = Date.now();
+    const sourceNames = URDU_NEWS_FEEDS.map((f) => f.name);
+
+    if (!forceRefresh && urduNewsCache && urduNewsCache.expiresAt > now && urduNewsCache.articles.length > 0) {
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json({
+        ok: true,
+        cached: true,
+        fetchedAt: urduNewsCache.fetchedAt,
+        sources: sourceNames,
+        sourceList: URDU_NEWS_FEEDS.map((f) => ({ id: f.id, name: f.name })),
+        items: urduNewsCache.articles,
+        articles: urduNewsCache.articles,
+      });
+      return;
+    }
+
+    try {
+      const { fetchedAt, articles } = await loadFreshUrduNews();
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.json({
+        ok: true,
+        cached: false,
+        fetchedAt,
+        sources: sourceNames,
+        sourceList: URDU_NEWS_FEEDS.map((f) => ({ id: f.id, name: f.name })),
+        items: articles,
+        articles,
+      });
+    } catch {
+      const fallbackArticles = urduNewsCache?.articles || [];
+      res.status(fallbackArticles.length > 0 ? 200 : 502).json({
+        ok: fallbackArticles.length > 0,
+        cached: fallbackArticles.length > 0,
+        error: fallbackArticles.length > 0 ? undefined : 'Unable to fetch Urdu news feeds right now',
+        fetchedAt: urduNewsCache?.fetchedAt || new Date().toISOString(),
+        sources: sourceNames,
+        sourceList: URDU_NEWS_FEEDS.map((f) => ({ id: f.id, name: f.name })),
+        items: fallbackArticles,
+        articles: fallbackArticles,
+      });
+    }
+  });
+
+  // ── UNIFIED WARM HUMAN MALE VOICE TTS SERVICE (Urdu & Hindi · Gemini 3.8 Flash-Lite Primary + Persistent v5 Cache) ──
+  const VALID_TTS_STYLES = new Set([
+    'news',
+    'post',
+    'dictionary',
+    'book',
+    'devotional',
+    'hadith',
+    'taqreer',
+  ]);
+
+  const urduTtsRateMap = new Map<string, { count: number; resetAt: number }>();
+
+  function checkUrduTtsRateLimit(ip: string): boolean {
+    const now = Date.now();
+    const rec = urduTtsRateMap.get(ip);
+    if (!rec || now > rec.resetAt) {
+      urduTtsRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (rec.count >= 60) return false;
+    rec.count += 1;
+    return true;
+  }
+
+  app.post('/api/urdu-tts', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkUrduTtsRateLimit(clientIp)) {
+        res.status(429).json({ error: 'RATE_LIMITED', fallback: true });
+        return;
+      }
+
+      const rawStyle = typeof req.body?.style === 'string' ? req.body.style.trim().toLowerCase() : 'book';
+      const styleKey = VALID_TTS_STYLES.has(rawStyle) ? rawStyle : 'book';
+      const maxChars = styleKey === 'taqreer' ? 1500 : 1200;
+
+      const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+      const cleanText = rawText
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .replace(/ﷺ/g, ' صلی اللہ علیہ وسلم، ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, maxChars);
+
+      if (!cleanText || cleanText.length < 2) {
+        res.status(400).json({ error: 'Text is required for TTS' });
+        return;
+      }
+
+      const resolvedLang = detectVoiceLang(cleanText, req.body?.language);
+      const voiceStyle = getHumanMaleVoiceStyle(styleKey, resolvedLang);
+
+      const hash = crypto
+        .createHash('sha256')
+        .update(`v5:${resolvedLang}:${styleKey}:${cleanText}`)
+        .digest('hex')
+        .slice(0, 28);
+      const cacheKey = `human_v5_${resolvedLang}_${styleKey}_${hash}`;
+
+      const wavBuffer = await generateHumanVoiceWav(cacheKey, cleanText, voiceStyle);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'TTS generation failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg, fallback: true });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN', fallback: true });
+        return;
+      }
+      res.status(502).json({ error: errMsg, fallback: true });
+    }
+  });
+
+  app.post('/api/namaz-voice', async (req: Request, res: Response) => {
+    try {
+      const wavBuffer = await resolveVoiceRequest(
+        req.body?.prayerKey,
+        req.body?.hadithId,
+        req.body?.day,
+        req.body?.language
+      );
+      if (!wavBuffer) {
+        res.status(400).json({ error: 'Invalid prayerKey or hadithId' });
+        return;
+      }
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'TTS generation failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg, fallback: true });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN', fallback: true });
+        return;
+      }
+      res.status(502).json({ error: errMsg, fallback: true });
+    }
+  });
+
+  // Also support GET for direct URL / CacheStorage caching cleanly
+  app.get('/api/namaz-voice', async (req: Request, res: Response) => {
+    try {
+      const wavBuffer = await resolveVoiceRequest(
+        req.query?.prayerKey,
+        req.query?.hadithId,
+        req.query?.day,
+        req.query?.language
+      );
+      if (!wavBuffer) {
+        res.status(400).json({ error: 'Invalid prayerKey or hadithId' });
+        return;
+      }
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'TTS generation failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg, fallback: true });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN', fallback: true });
+        return;
+      }
+      res.status(502).json({ error: errMsg, fallback: true });
+    }
+  });
+
+  // ── Global All-Languages Translation & Feerozul Lughat Deep Lookup (Server-Side Gemini API) ──
+  const aiLangRateMap = new Map<string, { count: number; resetAt: number }>();
+
+  function checkAiLangRateLimit(ip: string): boolean {
+    const now = Date.now();
+    const rec = aiLangRateMap.get(ip);
+    if (!rec || now > rec.resetAt) {
+      aiLangRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (rec.count >= 30) return false;
+    rec.count += 1;
+    return true;
+  }
+
+  app.post('/api/translate', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkAiLangRateLimit(clientIp)) {
+        res.status(429).json({ ok: false, error: 'Too many translation requests. Please wait a minute.' });
+        return;
+      }
+
+      const text = String(req.body?.text || '').trim();
+      const sourceLanguage = String(req.body?.sourceLanguage || req.body?.sourceLang || 'auto').trim().slice(0, 60);
+      const targetLanguage = String(req.body?.targetLanguage || req.body?.targetLang || '').trim().slice(0, 60);
+
+      if (!text || text.length > 3000) {
+        res.status(400).json({ ok: false, error: 'Text must be between 1 and 3000 characters.' });
+        return;
+      }
+      if (!targetLanguage || targetLanguage.length < 2) {
+        res.status(400).json({ ok: false, error: 'Please choose a valid target language.' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({ ok: false, error: 'Translation service is not configured on the server.' });
+        return;
+      }
+
+      const prompt =
+        sourceLanguage && sourceLanguage.toLowerCase() !== 'auto'
+          ? `Translate the following text from ${sourceLanguage} into ${targetLanguage}.\n\nText:\n${text}`
+          : `Detect the source language and translate the following text into ${targetLanguage}.\n\nText:\n${text}`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction:
+            'You are a scholarly, accurate multilingual translator supporting Urdu, Arabic, Hindi, English, and all global languages. Preserve respectful religious and cultural terminology accurately. Return strict JSON matching the schema.',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              translatedText: {
+                type: Type.STRING,
+                description: 'The complete, natural translation in the requested target language.',
+              },
+              detectedSourceLanguage: {
+                type: Type.STRING,
+                description: 'Detected source language name in English (e.g., Urdu, Arabic, English, French).',
+              },
+              transliteration: {
+                type: Type.STRING,
+                description: 'Concise Latin-script pronunciation guide if target uses non-Latin script, otherwise empty string.',
+              },
+              notes: {
+                type: Type.STRING,
+                description: 'Optional brief linguistic or nuance note (under 25 words), or empty string.',
+              },
+            },
+            required: ['translatedText', 'detectedSourceLanguage', 'transliteration', 'notes'],
+          },
+        },
+      });
+
+      const raw = (response.text || '')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(raw) as {
+        translatedText?: string;
+        detectedSourceLanguage?: string;
+        transliteration?: string;
+        notes?: string;
+      };
+
+      if (!parsed.translatedText) {
+        res.status(502).json({ ok: false, error: 'Empty translation returned. Please try again.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        translatedText: parsed.translatedText,
+        detectedSourceLanguage: parsed.detectedSourceLanguage || sourceLanguage,
+        transliteration: parsed.transliteration || '',
+        notes: parsed.notes || '',
+      });
+    } catch (error) {
+      if (isQuotaOrRateError(error)) {
+        res.status(429).json({ ok: false, error: 'Translation quota temporarily reached. Please try again shortly.' });
+        return;
+      }
+      const msg = error instanceof Error ? error.message : 'Translation failed.';
+      res.status(502).json({ ok: false, error: msg });
+    }
+  });
+
+  app.post('/api/lughat/lookup', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkAiLangRateLimit(clientIp)) {
+        res.status(429).json({ ok: false, error: 'Too many dictionary lookups. Please wait a minute.' });
+        return;
+      }
+
+      const queryWord = String(req.body?.query || req.body?.word || '').trim();
+      if (!queryWord || queryWord.length > 80) {
+        res.status(400).json({ ok: false, error: 'Enter a word or short phrase (1–80 characters).' });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({ ok: false, error: 'Deep Lughat lookup is not configured on the server.' });
+        return;
+      }
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `Provide a classical Feerozul Lughat–style dictionary entry for the word or term: "${queryWord}". If the input is in English, Hindi, Arabic, Persian, or Roman Urdu, identify the canonical Urdu headword with proper diacritics (اعراب) and provide authoritative Urdu, Hindi, and English meanings plus a natural usage example in all three languages.`,
+        config: {
+          systemInstruction:
+            'You are an expert Urdu lexicographer in the tradition of Feerozul Lughat (فیروز اللغات). Provide precise classical and modern Urdu meanings, grammatical gender/part of speech, etymology/origin (Arabic/Persian/Urdu/Turkish/Sanskrit), Hindi Devanagari equivalent, English definition, and natural sentence examples. Output strict JSON only.',
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              wordUrdu: { type: Type.STRING, description: 'Canonical Urdu word in Nastaleeq script with diacritics.' },
+              roman: { type: Type.STRING, description: 'Roman Urdu transliteration.' },
+              hindiWord: { type: Type.STRING, description: 'Word written in Hindi Devanagari script.' },
+              partOfSpeechUr: { type: Type.STRING, description: 'Part of speech in Urdu (e.g. اسم (مذکر), صفت).' },
+              partOfSpeechHi: { type: Type.STRING, description: 'Part of speech in Hindi.' },
+              partOfSpeechEn: { type: Type.STRING, description: 'Part of speech in English.' },
+              originUr: { type: Type.STRING, description: 'Etymology/origin in Urdu (e.g. عربی، فارسی، اردو).' },
+              originHi: { type: Type.STRING, description: 'Etymology/origin in Hindi.' },
+              originEn: { type: Type.STRING, description: 'Etymology/origin in English.' },
+              meaningUr: { type: Type.STRING, description: 'Authoritative Feerozul Lughat style definition in Urdu.' },
+              meaningHi: { type: Type.STRING, description: 'Clear definition in Hindi.' },
+              meaningEn: { type: Type.STRING, description: 'Clear definition in English.' },
+              exampleUr: { type: Type.STRING, description: 'Natural Urdu usage sentence.' },
+              exampleHi: { type: Type.STRING, description: 'Natural Hindi usage sentence.' },
+              exampleEn: { type: Type.STRING, description: 'Natural English usage sentence.' },
+            },
+            required: [
+              'wordUrdu', 'roman', 'hindiWord',
+              'partOfSpeechUr', 'partOfSpeechHi', 'partOfSpeechEn',
+              'originUr', 'originHi', 'originEn',
+              'meaningUr', 'meaningHi', 'meaningEn',
+              'exampleUr', 'exampleHi', 'exampleEn',
+            ],
+          },
+        },
+      });
+
+      const raw = (response.text || '')
+        .trim()
+        .replace(/^```(?:json)?\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+      const parsed = JSON.parse(raw) as Record<string, string>;
+      if (!parsed.wordUrdu || !parsed.meaningUr) {
+        res.status(502).json({ ok: false, error: 'Could not resolve dictionary entry.' });
+        return;
+      }
+
+      res.json({ ok: true, entry: parsed });
+    } catch (error) {
+      if (isQuotaOrRateError(error)) {
+        res.status(429).json({ ok: false, error: 'Dictionary lookup quota temporarily reached.' });
+        return;
+      }
+      const msg = error instanceof Error ? error.message : 'Dictionary lookup failed.';
+      res.status(502).json({ ok: false, error: msg });
+    }
+  });
+
+  // ── All-in-One Instant AI Assistant (Server-Sent Events Live Streaming) ──
+  const aiStreamRateLimiter = new Map<string, { count: number; resetAt: number }>();
+  function checkAiStreamRateLimit(ip: string): boolean {
+    const now = Date.now();
+    const rec = aiStreamRateLimiter.get(ip);
+    if (!rec || rec.resetAt <= now) {
+      aiStreamRateLimiter.set(ip, { count: 1, resetAt: now + 60 * 1000 });
+      return true;
+    }
+    if (rec.count >= 35) return false;
+    rec.count += 1;
+    return true;
+  }
+
+  type AiAssistantMode = 'all' | 'islamic' | 'taqreer' | 'ctet' | 'translate_names';
+  const VALID_AI_MODES = new Set<AiAssistantMode>([
+    'all',
+    'islamic',
+    'taqreer',
+    'ctet',
+    'translate_names',
+  ]);
+  const ALLOWED_IMAGE_MIMES = new Set<'image/jpeg' | 'image/png' | 'image/webp'>([
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+  ]);
+
+  function buildInstantAiSystemInstruction(
+    mode: AiAssistantMode,
+    appLang: 'ur' | 'hi' | 'en',
+    speed: 'instant' | 'detailed'
+  ): string {
+    const defaultLangName =
+      appLang === 'ur' ? 'Urdu (اردو)' : appLang === 'hi' ? 'Hindi (हिन्दी)' : 'English';
+    const languageRule = `STRICT SCRIPT MATCH: If the user writes in Hindi Devanagari (देवनागरी), reply strictly in Hindi Devanagari script (never switch to Urdu script). If the user writes in Urdu script (اردو), reply strictly in Urdu script. If the user writes in Roman Hindi/Urdu (Hinglish), reply in natural Roman Hindi/Urdu. If the user writes in English, reply in English. If the user only sends a photo without specifying a language, reply in ${defaultLangName}.`;
+    const styleRule =
+      speed === 'instant'
+        ? 'Be crisp, fast, clear, and well-structured with short paragraphs or clean bullet points so the user gets an immediate, directly useful answer without fluff.'
+        : 'Give a thorough, structured, high-clarity response with well-organized headings, key points, and examples while remaining easy to read on a mobile screen.';
+
+    const modeFocus: Record<AiAssistantMode, string> = {
+      all: 'You are the All-in-One Smart Assistant for Muawineen Unified Hub. Help effortlessly with Islamic Q&A, Duas, Taqreer/Speech drafting, CTET exam preparation & pedagogy doubts, Urdu/Hindi/English translation & word meanings, Islamic baby names, and everyday helpful questions. If a photo is attached, read all text/questions in the image accurately and answer step by step.',
+      islamic:
+        'You are a respectful, well-read Islamic Knowledge & Dua Assistant. Give clear, authentic answers about Namaz, Roza, Zakat, Masnoon Duas (with Arabic text, pronunciation, and translation), Seerah, and everyday Islamic etiquette. Never fabricate Hadith numbers or references; for sensitive personal jurisprudential (fatwa/nikah/talaq/inheritance) matters, gently advise confirming with a qualified local Mufti or Alim.',
+      taqreer:
+        'You are an eloquent Urdu & Hindi Islamic Orator and Taqreer Writer. Draft impactful, stage-ready speeches with: 1) Short Hamd-o-Sana opening, 2) Relevant Qur’anic Ayat or authentic Hadith meaning, 3) Clear persuasive main points, 4) One tasteful Urdu couplet (Sher), and 5) Brief heartfelt Dua ending.',
+      ctet:
+        'You are an expert CTET (Paper 1 & Paper 2) Teacher & Pedagogy Tutor covering Child Development & Pedagogy (CDP), Hindi, Urdu, English, Mathematics, EVS, Science, and Social Science. When solving an MCQ or photo of a question paper: state the correct option first, explain WHY it is right using NCERT/NCF/NEP-2020 or psychologist concepts (Piaget, Vygotsky, Kohlberg, Gardner, etc.), and briefly note why distractors are wrong.',
+      translate_names:
+        'You are an expert Urdu/Hindi/English/Arabic Translator, Feerozul-Lughat style Lexicographer, and Islamic Baby Name Advisor. For translations, give natural accurate output plus pronunciation if helpful. For baby names, provide authentic Arabic/Urdu/Persian spelling, clear meaning, gender, and cultural origin.',
+    };
+
+    return `${modeFocus[mode]}\n\n${languageRule}\n${styleRule}`;
+  }
+
+  app.post('/api/ai/stream', async (req: Request, res: Response) => {
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+      .split(',')[0]
+      .trim();
+
+    if (!checkAiStreamRateLimit(clientIp)) {
+      res.status(429).json({
+        ok: false,
+        error: 'Too many AI requests in a minute. Please wait a few seconds and try again.',
+      });
+      return;
+    }
+
+    const ai = getInteractionsGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        ok: false,
+        error: 'AI Assistant is currently not configured on the server.',
+      });
+      return;
+    }
+
+    const rawPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    const modeRaw = typeof req.body?.mode === 'string' ? req.body.mode.trim() : 'all';
+    const mode: AiAssistantMode = VALID_AI_MODES.has(modeRaw as AiAssistantMode)
+      ? (modeRaw as AiAssistantMode)
+      : 'all';
+    const speed: 'instant' | 'detailed' = req.body?.speed === 'detailed' ? 'detailed' : 'instant';
+    const langRaw = typeof req.body?.lang === 'string' ? req.body.lang.trim().toLowerCase() : 'hi';
+    const appLang: 'ur' | 'hi' | 'en' =
+      langRaw === 'ur' || langRaw === 'en' ? langRaw : 'hi';
+
+    let validatedImage: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string } | null =
+      null;
+    if (req.body?.image && typeof req.body.image === 'object') {
+      const mime = String(req.body.image.mimeType || '').trim().toLowerCase();
+      const rawData = String(req.body.image.data || '')
+        .replace(/^data:image\/[a-zA-Z+.-]+;base64,/, '')
+        .replace(/\s+/g, '');
+      if (
+        !ALLOWED_IMAGE_MIMES.has(mime as 'image/jpeg' | 'image/png' | 'image/webp') ||
+        !rawData ||
+        rawData.length > 3_600_000 ||
+        !/^[A-Za-z0-9+/=]+$/.test(rawData)
+      ) {
+        res.status(400).json({
+          ok: false,
+          error: 'Invalid photo format or file too large. Please choose a clear JPEG/PNG image.',
+        });
+        return;
+      }
+      validatedImage = {
+        mimeType: mime as 'image/jpeg' | 'image/png' | 'image/webp',
+        data: rawData,
+      };
+    }
+
+    if (!rawPrompt && !validatedImage) {
+      res.status(400).json({ ok: false, error: 'Please type a question, speak, or attach a photo.' });
+      return;
+    }
+
+    if (rawPrompt.length > 3500) {
+      res.status(400).json({ ok: false, error: 'Question is too long (max 3500 characters).' });
+      return;
+    }
+
+    const effectivePrompt =
+      rawPrompt ||
+      (mode === 'ctet'
+        ? 'Read the question shown in this photo and solve it clearly with the correct answer and short explanation.'
+        : mode === 'translate_names'
+          ? 'Read the text shown in this photo and translate/explain it clearly.'
+          : 'Read this photo carefully and answer or explain what is shown clearly.');
+
+    type HistoryItem = { role: 'user' | 'assistant'; text: string };
+    const sanitizedHistory: HistoryItem[] = [];
+    if (Array.isArray(req.body?.history)) {
+      for (const item of req.body.history.slice(-8)) {
+        if (!item || typeof item !== 'object') continue;
+        const role = item.role === 'assistant' ? 'assistant' : item.role === 'user' ? 'user' : null;
+        const text = typeof item.text === 'string' ? item.text.trim().slice(0, 1400) : '';
+        if (role && text) {
+          sanitizedHistory.push({ role, text });
+        }
+      }
+    }
+
+    const inputSteps: Array<
+      | {
+          type: 'user_input';
+          content: Array<
+            | { type: 'text'; text: string }
+            | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
+          >;
+        }
+      | { type: 'model_output'; content: Array<{ type: 'text'; text: string }> }
+    > = [];
+
+    for (const turn of sanitizedHistory) {
+      if (turn.role === 'user') {
+        inputSteps.push({ type: 'user_input', content: [{ type: 'text', text: turn.text }] });
+      } else {
+        inputSteps.push({ type: 'model_output', content: [{ type: 'text', text: turn.text }] });
+      }
+    }
+
+    const currentUserContent: Array<
+      | { type: 'text'; text: string }
+      | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
+    > = [];
+    if (validatedImage) {
+      currentUserContent.push({
+        type: 'image',
+        mime_type: validatedImage.mimeType,
+        data: validatedImage.data,
+      });
+    }
+    currentUserContent.push({ type: 'text', text: effectivePrompt });
+    inputSteps.push({ type: 'user_input', content: currentUserContent });
+
+    const systemInstruction = buildInstantAiSystemInstruction(mode, appLang, speed);
+
+    // Prepare SSE live streaming response headers (zero buffering for instant first token)
+    res.status(200);
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.setHeader('Content-Encoding', 'identity');
+    res.setHeader('X-Accel-Buffering', 'no');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+
+    let clientClosed = false;
+    const abortController = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) {
+        clientClosed = true;
+        abortController.abort();
+      }
+    });
+
+    const sendEvent = (payload: Record<string, unknown>) => {
+      if (clientClosed || res.writableEnded) return;
+      res.write(`data: ${JSON.stringify(payload)}\n\n`);
+    };
+
+    const candidateConfigs: Array<{
+      model: 'gemini-3.5-flash-lite' | 'gemini-4-hydrogen';
+      generation_config?: { thinking_level?: 'low' };
+    }> =
+      speed === 'detailed'
+        ? [
+            { model: 'gemini-4-hydrogen', generation_config: { thinking_level: 'low' } },
+            { model: 'gemini-3.5-flash-lite' },
+          ]
+        : [
+            { model: 'gemini-3.5-flash-lite' },
+            { model: 'gemini-4-hydrogen', generation_config: { thinking_level: 'low' } },
+          ];
+
+    let emittedAnyToken = false;
+    let lastError: unknown = null;
+
+    for (const candidate of candidateConfigs) {
+      if (clientClosed) break;
+      try {
+        sendEvent({ type: 'start', model: candidate.model });
+        const stream = await ai.interactions.create(
+          {
+            model: candidate.model,
+            input: inputSteps,
+            system_instruction: systemInstruction,
+            ...(candidate.generation_config
+              ? { generation_config: candidate.generation_config }
+              : {}),
+            stream: true,
+            store: false,
+          },
+          { signal: abortController.signal }
+        );
+
+        for await (const event of stream) {
+          if (clientClosed) break;
+          if (
+            event.event_type === 'step.delta' &&
+            event.delta &&
+            event.delta.type === 'text' &&
+            typeof event.delta.text === 'string' &&
+            event.delta.text.length > 0
+          ) {
+            emittedAnyToken = true;
+            sendEvent({ type: 'delta', text: event.delta.text });
+          } else if (event.event_type === 'error') {
+            const errMsg = event.error?.message || 'AI stream returned an error.';
+            throw new Error(errMsg);
+          }
+        }
+
+        if (!clientClosed) {
+          sendEvent({ type: 'done' });
+        }
+        lastError = null;
+        break;
+      } catch (err) {
+        if (clientClosed || abortController.signal.aborted) {
+          break;
+        }
+        lastError = err;
+        // Only fall back to secondary model if we haven't started emitting text yet
+        if (emittedAnyToken) {
+          break;
+        }
+      }
+    }
+
+    if (!clientClosed && lastError) {
+      const msg = isQuotaOrRateError(lastError)
+        ? 'AI quota temporarily busy. Please try again in a few seconds.'
+        : lastError instanceof Error
+          ? lastError.message
+          : 'Could not generate AI response right now.';
+      sendEvent({ type: 'error', error: msg });
+    }
+
+    if (!res.writableEnded) {
+      res.end();
+    }
+  });
+
+  const isProd = process.env.NODE_ENV === 'production';
+  const distDir = path.resolve(__dirname, 'dist');
+  const fallbackServerVersion = {
+    buildId: `srv-${Date.now()}`,
+    updatedAt: new Date().toISOString(),
+  };
+
+  let prodVersionPayload = JSON.stringify(fallbackServerVersion);
+  if (isProd) {
+    try {
+      const rawVersion = await fs.readFile(path.join(distDir, 'version.json'), 'utf-8');
+      const parsed = JSON.parse(rawVersion) as { buildId?: string; updatedAt?: string };
+      if (parsed?.buildId) {
+        prodVersionPayload = JSON.stringify({
+          buildId: parsed.buildId,
+          updatedAt: parsed.updatedAt || fallbackServerVersion.updatedAt,
+        });
+      }
+    } catch {
+      // Keep fallbackServerVersion when dist/version.json is unavailable
+    }
+  }
+
+  const applyNoStoreHeaders = (res: Response) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Surrogate-Control', 'no-store');
+  };
+
+  if (isProd) {
+    const sendVersionJson = (_req: Request, res: Response) => {
+      res.status(200);
+      res.setHeader('Content-Type', 'application/json; charset=utf-8');
+      applyNoStoreHeaders(res);
+      res.send(prodVersionPayload);
+    };
+
+    app.get('/version.json', sendVersionJson);
+    app.get('/api/version', sendVersionJson);
+  }
+
+  if (!isProd) {
+    // HMR is disabled in AI Studio: serve a clean zero-WebSocket @vite/client shim
+    // so CSS style injection works without triggering WebSocket connection errors.
+    app.get('/@vite/client', (_req: Request, res: Response) => {
+      res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-store');
+      res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+  } else {
+    style.textContent = content;
+  }
+  sheetsMap.set(id, style);
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  const hot = {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+  return hot;
+}
+export function injectQuery(url) {
+  return url;
+}
+export class ErrorOverlay {
+  constructor() {}
+}
+`);
+    });
+
+    const { createServer: createViteServer } = await import('vite');
+    const vite = await createViteServer({
+      server: {
+        middlewareMode: true,
+        hmr: false,
+        ws: false,
+        watch: null,
+      },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    // Pre-cached in-memory gzip delivery for hashed JS/CSS assets so 100 simultaneous opens hit RAM with 0ms disk/zlib overhead
+    const gzipStaticCache = new Map<string, { contentType: string; gz: Buffer }>();
+    const GZIP_CACHE_MAX_FILES = 60;
+    const COMPRESSIBLE_EXT_MIME: Record<string, string> = {
+      '.js': 'application/javascript; charset=utf-8',
+      '.mjs': 'application/javascript; charset=utf-8',
+      '.css': 'text/css; charset=utf-8',
+      '.svg': 'image/svg+xml; charset=utf-8',
+      '.json': 'application/json; charset=utf-8',
+    };
+
+    app.use(async (req, res, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
+      const acceptEncoding = String(req.headers['accept-encoding'] || '');
+      if (!acceptEncoding.includes('gzip')) {
+        next();
+        return;
+      }
+      const reqPath = req.path || '';
+      if (!reqPath.startsWith('/assets/')) {
+        next();
+        return;
+      }
+      const ext = path.extname(reqPath).toLowerCase();
+      const contentType = COMPRESSIBLE_EXT_MIME[ext];
+      if (!contentType) {
+        next();
+        return;
+      }
+      const resolvedFile = path.resolve(distDir, '.' + reqPath);
+      if (!resolvedFile.startsWith(distDir + path.sep)) {
+        next();
+        return;
+      }
+
+      try {
+        let entry = gzipStaticCache.get(resolvedFile);
+        if (!entry) {
+          const raw = await fs.readFile(resolvedFile);
+          if (raw.length < 1024) {
+            next();
+            return;
+          }
+          const gz = zlib.gzipSync(raw, { level: 6 });
+          entry = { contentType, gz };
+          if (gzipStaticCache.size >= GZIP_CACHE_MAX_FILES) {
+            const oldest = gzipStaticCache.keys().next().value;
+            if (oldest) gzipStaticCache.delete(oldest);
+          }
+          gzipStaticCache.set(resolvedFile, entry);
+        }
+        res.setHeader('Content-Type', entry.contentType);
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+        res.setHeader('Content-Length', String(entry.gz.length));
+        if (req.method === 'HEAD') {
+          res.status(200).end();
+        } else {
+          res.status(200).end(entry.gz);
+        }
+      } catch {
+        next();
+      }
+    });
+
+    app.use(
+      express.static(distDir, {
+        etag: true,
+        lastModified: true,
+        setHeaders: (res, filePath) => {
+          const normalized = filePath.replace(/\\/g, '/');
+          const fileName = path.basename(normalized);
+          if (
+            fileName === 'index.html' ||
+            fileName === 'version.json' ||
+            fileName === 'sw.js' ||
+            fileName === 'registerSW.js' ||
+            fileName === 'manifest.webmanifest' ||
+            /^workbox-.*\.js$/.test(fileName)
+          ) {
+            applyNoStoreHeaders(res);
+          } else if (
+            normalized.includes('/assets/') ||
+            normalized.includes('/fonts/') ||
+            normalized.includes('/audio/')
+          ) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+          } else {
+            res.setHeader('Cache-Control', 'public, max-age=86400');
+          }
+        },
+      })
+    );
+    app.get('*', (_req: Request, res: Response) => {
+      applyNoStoreHeaders(res);
+      res.sendFile(path.join(distDir, 'index.html'));
+    });
+  }
+
+  const server = http.createServer(app);
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+
+  const wss = new WebSocketServer({
+    server,
+    path: '/ws/meeting',
+    perMessageDeflate: false,
+    maxPayload: 256 * 1024,
+  });
+
+  const LEADER_ROLES = new Set([
+    'sadar',
+    'masjid_khazanchi',
+    'muawin_khazanchi',
+    'madrasa_khazanchi',
+  ]);
+
+  const PEER_RECONNECT_GRACE_MS = 6000;
+  const ROOM_DELTA_BUFFER_LIMIT = 100;
+  const SYNC_DELTA_BUFFER_LIMIT = 100;
+
+  const sendWsJson = (socket: WebSocket | null | undefined, payload: Record<string, unknown>) => {
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify(payload));
+    }
+  };
+
+  const recordAndBroadcastRoomEvent = (
+    room: MeetingRoomState,
+    eventPayload: Record<string, unknown>,
+    excludePeerId?: string
+  ) => {
+    room.seq += 1;
+    const stamped = { ...eventPayload, seq: room.seq };
+    room.recentEvents.push({ seq: room.seq, event: stamped });
+    if (room.recentEvents.length > ROOM_DELTA_BUFFER_LIMIT) {
+      room.recentEvents.shift();
+    }
+    const serialized = JSON.stringify(stamped);
+    for (const [pid, entry] of room.participants.entries()) {
+      if (excludePeerId && pid === excludePeerId) continue;
+      if (entry.ws && entry.ws.readyState === WebSocket.OPEN) {
+        entry.ws.send(serialized);
+      }
+    }
+    return stamped;
+  };
+
+  const removePeerFromRoomImmediate = (
+    meetingId: string,
+    peerId: string,
+    targetWs?: WebSocket
+  ) => {
+    const room = meetingRooms.get(meetingId);
+    if (!room) return;
+    const existing = room.participants.get(peerId);
+    if (!existing) return;
+    if (targetWs && existing.ws && existing.ws !== targetWs) return;
+    if (existing.graceTimer) {
+      clearTimeout(existing.graceTimer);
+      existing.graceTimer = null;
+    }
+    room.participants.delete(peerId);
+    recordAndBroadcastRoomEvent(room, { type: 'peer:left', meetingId, peerId });
+    if (room.participants.size === 0) {
+      meetingRooms.delete(meetingId);
+    }
+  };
+
+  const schedulePeerDisconnectGrace = (
+    meetingId: string,
+    peerId: string,
+    targetWs: WebSocket
+  ) => {
+    const room = meetingRooms.get(meetingId);
+    if (!room) return;
+    const existing = room.participants.get(peerId);
+    if (!existing || existing.ws !== targetWs) return;
+
+    if (existing.graceTimer) {
+      clearTimeout(existing.graceTimer);
+    }
+    existing.ws = null;
+    existing.peer = {
+      ...existing.peer,
+      connectionState: 'reconnecting',
+      lastPingAt: Date.now(),
+    };
+    recordAndBroadcastRoomEvent(room, {
+      type: 'peer:updated',
+      meetingId,
+      peer: existing.peer,
+    });
+
+    existing.graceTimer = setTimeout(() => {
+      const currentRoom = meetingRooms.get(meetingId);
+      if (!currentRoom) return;
+      const latest = currentRoom.participants.get(peerId);
+      if (!latest || latest.ws !== null) return;
+      currentRoom.participants.delete(peerId);
+      recordAndBroadcastRoomEvent(currentRoom, {
+        type: 'peer:left',
+        meetingId,
+        peerId,
+      });
+      if (currentRoom.participants.size === 0) {
+        meetingRooms.delete(meetingId);
+      }
+    }, PEER_RECONNECT_GRACE_MS);
+  };
+
+  const TENANT_SCOPED_ENTITIES = new Set([
+    'transactions',
+    'deleted_transactions',
+    'muawineen',
+    'settings',
+  ]);
+
+  const broadcastSyncEntity = (
+    payload: {
+      opId: string;
+      entity: string;
+      action: string;
+      id?: string;
+      tenantId?: string;
+      data?: unknown;
+      ts?: number;
+    },
+    excludeWs?: WebSocket
+  ) => {
+    if (!payload.opId || seenGlobalOpIds.has(payload.opId)) return;
+    seenGlobalOpIds.add(payload.opId);
+    if (seenGlobalOpIds.size > 500) {
+      const first = seenGlobalOpIds.values().next().value;
+      if (first) seenGlobalOpIds.delete(first);
+    }
+    const isTenantScoped = TENANT_SCOPED_ENTITIES.has(payload.entity);
+    const eventTenantId =
+      typeof payload.tenantId === 'string' && payload.tenantId.trim()
+        ? payload.tenantId.trim().slice(0, 128)
+        : undefined;
+    if (isTenantScoped && !eventTenantId) {
+      return;
+    }
+
+    globalSyncSeq += 1;
+    const stamped = {
+      type: 'sync:entity',
+      seq: globalSyncSeq,
+      opId: payload.opId,
+      entity: payload.entity,
+      action: payload.action,
+      id: payload.id,
+      tenantId: eventTenantId,
+      data: payload.data,
+      ts: payload.ts || Date.now(),
+    };
+    recentGlobalSyncEvents.push({ seq: globalSyncSeq, event: stamped });
+    if (recentGlobalSyncEvents.length > SYNC_DELTA_BUFFER_LIMIT) {
+      recentGlobalSyncEvents.shift();
+    }
+    const serialized = JSON.stringify(stamped);
+    for (const client of syncClients) {
+      if (excludeWs && client === excludeWs) continue;
+      if (client.readyState !== WebSocket.OPEN) continue;
+      if (isTenantScoped) {
+        const clientTenant = syncClientTenants.get(client);
+        if (!clientTenant || clientTenant !== eventTenantId) continue;
+      }
+      client.send(serialized);
+    }
+  };
+
+  let presenceBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+  const schedulePresenceBroadcast = () => {
+    // Only broadcast presence analytics when at least one Sadar/Admin Live Users monitor is subscribed
+    if (presenceSubscribers.size === 0) return;
+    if (presenceBroadcastTimer) return;
+    presenceBroadcastTimer = setTimeout(() => {
+      presenceBroadcastTimer = null;
+      if (presenceSubscribers.size === 0) return;
+      const summary = getActivePresenceSummary();
+      const serialized = JSON.stringify({
+        type: 'presence:summary',
+        ...summary,
+        ts: Date.now(),
+      });
+      for (const client of presenceSubscribers) {
+        if (client.readyState === WebSocket.OPEN) {
+          client.send(serialized);
+        }
+      }
+    }, 3000);
+  };
+
+  // Single shared server-wide heartbeat sweep (avoids creating 100+ per-socket setInterval timers)
+  const wsAliveMap = new WeakMap<WebSocket, boolean>();
+  const globalWsHeartbeatSweep = setInterval(() => {
+    for (const client of wss.clients) {
+      if (wsAliveMap.get(client) === false) {
+        try {
+          client.terminate();
+        } catch {}
+        continue;
+      }
+      wsAliveMap.set(client, false);
+      if (client.readyState === WebSocket.OPEN) {
+        try {
+          client.ping();
+        } catch {}
+      }
+    }
+  }, 35_000);
+  globalWsHeartbeatSweep.unref?.();
+
+  wss.on('connection', (ws: WebSocket) => {
+    let currentMeetingId = '';
+    let currentPeerId = '';
+    let currentDeviceId = '';
+    wsAliveMap.set(ws, true);
+
+    ws.on('pong', () => {
+      wsAliveMap.set(ws, true);
+    });
+
+    ws.on('message', (raw) => {
+      let msg: any;
+      try {
+        msg = JSON.parse(String(raw || ''));
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg.type !== 'string') return;
+
+      if (msg.type === 'ping') {
+        wsAliveMap.set(ws, true);
+        sendWsJson(ws, {
+          type: 'pong',
+          clientTs: typeof msg.clientTs === 'number' ? msg.clientTs : undefined,
+          serverTs: Date.now(),
+        });
+        return;
+      }
+
+      if (msg.type === 'subscribe:alerts') {
+        alertClients.add(ws);
+        if (latestLiveMeeting) {
+          sendWsJson(ws, { type: 'meeting:started', meeting: latestLiveMeeting, sync: true });
+        }
+        return;
+      }
+
+      if (msg.type === 'subscribe:presence') {
+        presenceSubscribers.add(ws);
+        sendWsJson(ws, {
+          type: 'presence:summary',
+          ...getActivePresenceSummary(),
+          ts: Date.now(),
+        });
+        return;
+      }
+
+      if (msg.type === 'unsubscribe:presence') {
+        presenceSubscribers.delete(ws);
+        return;
+      }
+
+      if (msg.type === 'subscribe:sync') {
+        syncClients.add(ws);
+        const subscribedTenant =
+          typeof msg.tenantId === 'string' && msg.tenantId.trim()
+            ? msg.tenantId.trim().slice(0, 128)
+            : null;
+        syncClientTenants.set(ws, subscribedTenant);
+        const lastSyncSeq = Number(msg.lastSeq || 0);
+        if (lastSyncSeq > 0 && recentGlobalSyncEvents.length > 0) {
+          const oldestAvailable = recentGlobalSyncEvents[0].seq;
+          if (lastSyncSeq >= oldestAvailable - 1 && lastSyncSeq < globalSyncSeq) {
+            const missed = recentGlobalSyncEvents
+              .filter((item) => {
+                if (item.seq <= lastSyncSeq) return false;
+                const ent = String(item.event.entity || '');
+                if (TENANT_SCOPED_ENTITIES.has(ent)) {
+                  return Boolean(subscribedTenant && item.event.tenantId === subscribedTenant);
+                }
+                return true;
+              })
+              .map((item) => item.event);
+            if (missed.length > 0) {
+              sendWsJson(ws, { type: 'sync:catchup', seq: globalSyncSeq, events: missed });
+            }
+          }
+        }
+        sendWsJson(ws, {
+          type: 'sync:ready',
+          seq: globalSyncSeq,
+        });
+        return;
+      }
+
+      if (msg.type === 'sync:set-tenant') {
+        const nextTenant =
+          typeof msg.tenantId === 'string' && msg.tenantId.trim()
+            ? msg.tenantId.trim().slice(0, 128)
+            : null;
+        syncClientTenants.set(ws, nextTenant);
+        return;
+      }
+
+      if (msg.type === 'presence:heartbeat') {
+        const deviceId = String(msg.deviceId || '').trim().slice(0, 128);
+        if (!deviceId) return;
+        currentDeviceId = deviceId;
+        livePresenceMap.set(deviceId, {
+          deviceId,
+          locationName: String(msg.locationName || 'ڈہرپور (Daharpur)').trim().slice(0, 150),
+          locationSource: msg.locationSource === 'gps' ? 'gps' : 'default',
+          language: String(msg.language || 'ur').slice(0, 10),
+          deviceType: msg.deviceType === 'mobile' ? 'mobile' : 'desktop',
+          lastSeenAt: Date.now(),
+        });
+        schedulePresenceBroadcast();
+        return;
+      }
+
+      if (msg.type === 'sync:entity') {
+        const opId = String(msg.opId || '').trim().slice(0, 128);
+        const entity = String(msg.entity || '').trim().slice(0, 64);
+        const action = String(msg.action || '').trim().slice(0, 32);
+        const tenantId =
+          typeof msg.tenantId === 'string' && msg.tenantId.trim()
+            ? msg.tenantId.trim().slice(0, 128)
+            : syncClientTenants.get(ws) || undefined;
+        if (!opId || !entity || !action) return;
+        broadcastSyncEntity(
+          {
+            opId,
+            entity,
+            action,
+            id: typeof msg.id === 'string' ? msg.id.slice(0, 128) : undefined,
+            tenantId,
+            data: msg.data,
+            ts: typeof msg.ts === 'number' ? msg.ts : Date.now(),
+          },
+          ws
+        );
+        return;
+      }
+
+      if (msg.type === 'meeting:started' && msg.meeting) {
+        latestLiveMeeting = msg.meeting;
+        broadcastMeetingAlert({ type: 'meeting:started', meeting: msg.meeting }, ws);
+        return;
+      }
+
+      if (msg.type === 'join') {
+        const meetingId = String(msg.meetingId || '').trim().slice(0, 128);
+        const peerInput = msg.peer || {};
+        const peerId = String(peerInput.peerId || '').trim().slice(0, 128);
+        const clientLastSeq = Number(msg.lastSeq || 0);
+        if (!meetingId || !peerId) return;
+
+        if (currentMeetingId && currentPeerId && (currentMeetingId !== meetingId || currentPeerId !== peerId)) {
+          removePeerFromRoomImmediate(currentMeetingId, currentPeerId, ws);
+        }
+
+        let room = meetingRooms.get(meetingId);
+        if (!room) {
+          room = {
+            meetingId,
+            seq: 0,
+            muteAllActive: false,
+            seenMessageIds: new Set<string>(),
+            recentEvents: [],
+            participants: new Map(),
+          };
+          meetingRooms.set(meetingId, room);
+        }
+
+        const prevEntry = room.participants.get(peerId);
+        const wasGraceReconnect = Boolean(prevEntry && prevEntry.ws === null);
+        if (prevEntry?.graceTimer) {
+          clearTimeout(prevEntry.graceTimer);
+          prevEntry.graceTimer = null;
+        }
+        if (prevEntry && prevEntry.ws && prevEntry.ws !== ws) {
+          try {
+            prevEntry.ws.close(4001, 'Replaced by newer connection');
+          } catch {}
+        }
+
+        const role = String(peerInput.role || 'member');
+        const isLeader = LEADER_ROLES.has(role);
+        const forcedMute = room.muteAllActive && !isLeader;
+
+        const peerObj = {
+          peerId,
+          name: String(peerInput.name || 'Member').trim().slice(0, 100) || 'Member',
+          role,
+          micEnabled: forcedMute ? false : Boolean(peerInput.micEnabled),
+          camEnabled: Boolean(peerInput.camEnabled),
+          handRaised: Boolean(peerInput.handRaised),
+          hostMuted: forcedMute,
+          connectionState: 'connected',
+          joinedAt: String(prevEntry?.peer?.joinedAt || peerInput.joinedAt || new Date().toISOString()),
+          lastPingAt: Date.now(),
+        };
+
+        currentMeetingId = meetingId;
+        currentPeerId = peerId;
+        const bufferedSignals = Array.isArray(prevEntry?.pendingRtcSignals)
+          ? prevEntry.pendingRtcSignals.splice(0, prevEntry.pendingRtcSignals.length)
+          : [];
+        room.participants.set(peerId, {
+          ws,
+          peer: peerObj,
+          status: 'connected',
+          graceTimer: null,
+          pendingRtcSignals: [],
+        });
+
+        // Support delta catch-up if client reconnected quickly inside recent event window
+        const oldestSeq = room.recentEvents.length > 0 ? room.recentEvents[0].seq : 0;
+        const canDeltaCatchUp =
+          wasGraceReconnect &&
+          clientLastSeq > 0 &&
+          oldestSeq > 0 &&
+          clientLastSeq >= oldestSeq - 1 &&
+          clientLastSeq <= room.seq;
+
+        if (canDeltaCatchUp) {
+          const missedEvents = room.recentEvents
+            .filter((item) => item.seq > clientLastSeq)
+            .map((item) => item.event);
+          sendWsJson(ws, {
+            type: 'room:delta',
+            meetingId,
+            seq: room.seq,
+            muteAllActive: room.muteAllActive,
+            events: missedEvents,
+            participants: Array.from(room.participants.values()).map((e) => e.peer),
+          });
+        } else {
+          const peersSnapshot = Array.from(room.participants.values()).map((e) => e.peer);
+          sendWsJson(ws, {
+            type: 'room:state',
+            meetingId,
+            seq: room.seq,
+            muteAllActive: room.muteAllActive,
+            participants: peersSnapshot,
+          });
+        }
+
+        if (bufferedSignals.length > 0) {
+          for (const sigFrame of bufferedSignals) {
+            sendWsJson(ws, sigFrame);
+          }
+        }
+
+        recordAndBroadcastRoomEvent(
+          room,
+          {
+            type: wasGraceReconnect ? 'peer:updated' : 'peer:joined',
+            meetingId,
+            peer: peerObj,
+          },
+          peerId
+        );
+        return;
+      }
+
+      if (!currentMeetingId || !currentPeerId) return;
+      const room = meetingRooms.get(currentMeetingId);
+      if (!room) return;
+      const senderEntry = room.participants.get(currentPeerId);
+      if (!senderEntry) return;
+
+      if (msg.type === 'peer:media') {
+        const nextMic = Boolean(msg.micEnabled);
+        senderEntry.peer = {
+          ...senderEntry.peer,
+          micEnabled: nextMic,
+          camEnabled: Boolean(msg.camEnabled),
+          handRaised: Boolean(msg.handRaised),
+          hostMuted: nextMic ? false : senderEntry.peer.hostMuted,
+          lastPingAt: Date.now(),
+        };
+        recordAndBroadcastRoomEvent(room, {
+          type: 'peer:updated',
+          meetingId: currentMeetingId,
+          peer: senderEntry.peer,
+        });
+        return;
+      }
+
+      if (msg.type === 'rtc:offer' || msg.type === 'rtc:answer' || msg.type === 'rtc:ice') {
+        const toPeerId = String(msg.toPeerId || '');
+        if (!toPeerId) return;
+        const target = room.participants.get(toPeerId);
+        if (!target) return;
+        const signalFrame = {
+          type: msg.type,
+          meetingId: currentMeetingId,
+          fromPeerId: currentPeerId,
+          toPeerId,
+          payload: msg.payload,
+        };
+        if (target.ws && target.ws.readyState === WebSocket.OPEN) {
+          sendWsJson(target.ws, signalFrame);
+        } else {
+          target.pendingRtcSignals.push(signalFrame);
+          if (target.pendingRtcSignals.length > 64) {
+            target.pendingRtcSignals.shift();
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'chat:message') {
+        const chatMsg = msg.message || {};
+        const msgId = String(chatMsg.id || '').trim().slice(0, 128);
+        const text = String(chatMsg.text || '').trim().slice(0, 1000);
+        if (!msgId || !text) return;
+        if (room.seenMessageIds.has(msgId)) return;
+        room.seenMessageIds.add(msgId);
+        if (room.seenMessageIds.size > 500) {
+          const first = room.seenMessageIds.values().next().value;
+          if (first) room.seenMessageIds.delete(first);
+        }
+        recordAndBroadcastRoomEvent(room, {
+          type: 'chat:message',
+          meetingId: currentMeetingId,
+          message: {
+            id: msgId,
+            senderPeerId: currentPeerId,
+            senderName: senderEntry.peer.name,
+            senderRole: senderEntry.peer.role,
+            text,
+            createdAt: String(chatMsg.createdAt || new Date().toISOString()),
+          },
+        });
+        return;
+      }
+
+      if (msg.type === 'host:mute-peer') {
+        if (!LEADER_ROLES.has(senderEntry.peer.role)) return;
+        const targetPeerId = String(msg.targetPeerId || '');
+        const target = room.participants.get(targetPeerId);
+        if (!target) return;
+        target.peer = {
+          ...target.peer,
+          micEnabled: false,
+          hostMuted: true,
+        };
+        sendWsJson(target.ws, {
+          type: 'host:force-mute',
+          meetingId: currentMeetingId,
+          byName: senderEntry.peer.name,
+        });
+        recordAndBroadcastRoomEvent(room, {
+          type: 'peer:updated',
+          meetingId: currentMeetingId,
+          peer: target.peer,
+        });
+        return;
+      }
+
+      if (msg.type === 'host:mute-all') {
+        if (!LEADER_ROLES.has(senderEntry.peer.role)) return;
+        room.muteAllActive = true;
+        recordAndBroadcastRoomEvent(room, {
+          type: 'room:mute-all-changed',
+          meetingId: currentMeetingId,
+          muteAllActive: true,
+          byName: senderEntry.peer.name,
+        });
+        for (const [pid, entry] of room.participants.entries()) {
+          if (pid === currentPeerId || LEADER_ROLES.has(entry.peer.role)) continue;
+          entry.peer = {
+            ...entry.peer,
+            micEnabled: false,
+            hostMuted: true,
+          };
+          sendWsJson(entry.ws, {
+            type: 'host:force-mute',
+            meetingId: currentMeetingId,
+            byName: senderEntry.peer.name,
+            muteAll: true,
+          });
+          recordAndBroadcastRoomEvent(room, {
+            type: 'peer:updated',
+            meetingId: currentMeetingId,
+            peer: entry.peer,
+          });
+        }
+        return;
+      }
+
+      if (msg.type === 'host:unmute-all') {
+        if (!LEADER_ROLES.has(senderEntry.peer.role)) return;
+        room.muteAllActive = false;
+        for (const entry of room.participants.values()) {
+          if (entry.peer.hostMuted) {
+            entry.peer = {
+              ...entry.peer,
+              hostMuted: false,
+            };
+            recordAndBroadcastRoomEvent(room, {
+              type: 'peer:updated',
+              meetingId: currentMeetingId,
+              peer: entry.peer,
+            });
+          }
+        }
+        recordAndBroadcastRoomEvent(room, {
+          type: 'room:mute-all-changed',
+          meetingId: currentMeetingId,
+          muteAllActive: false,
+          byName: senderEntry.peer.name,
+        });
+        return;
+      }
+
+      if (msg.type === 'host:end-meeting') {
+        if (!LEADER_ROLES.has(senderEntry.peer.role)) return;
+        latestLiveMeeting = null;
+        stopActiveRingForMeeting(currentMeetingId);
+        void dispatchEndCallAlerts(currentMeetingId);
+        recordAndBroadcastRoomEvent(room, {
+          type: 'meeting:ended',
+          meetingId: currentMeetingId,
+          byName: senderEntry.peer.name,
+        });
+        broadcastMeetingAlert({ type: 'meeting:ended', meetingId: currentMeetingId });
+        for (const entry of room.participants.values()) {
+          if (entry.graceTimer) clearTimeout(entry.graceTimer);
+        }
+        meetingRooms.delete(currentMeetingId);
+        return;
+      }
+
+      if (msg.type === 'leave') {
+        removePeerFromRoomImmediate(currentMeetingId, currentPeerId, ws);
+        currentMeetingId = '';
+        currentPeerId = '';
+      }
+    });
+
+    ws.on('close', () => {
+      alertClients.delete(ws);
+      syncClients.delete(ws);
+      presenceSubscribers.delete(ws);
+      syncClientTenants.delete(ws);
+      if (currentDeviceId) {
+        const pEntry = livePresenceMap.get(currentDeviceId);
+        if (pEntry) {
+          livePresenceMap.set(currentDeviceId, { ...pEntry, lastSeenAt: Date.now() - 4 * 60 * 1000 });
+          schedulePresenceBroadcast();
+        }
+      }
+      if (currentMeetingId && currentPeerId) {
+        schedulePeerDisconnectGrace(currentMeetingId, currentPeerId, ws);
+      }
+    });
+  });
+
+  const PORT = Number(process.env.PORT) || 3000;
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+const alertClients = new Set<WebSocket>();
+const syncClients = new Set<WebSocket>();
+const presenceSubscribers = new Set<WebSocket>();
+const syncClientTenants = new Map<WebSocket, string | null>();
+let latestLiveMeeting: Record<string, unknown> | null = null;
+let globalSyncSeq = 0;
+const seenGlobalOpIds = new Set<string>();
+const recentGlobalSyncEvents: Array<{ seq: number; event: Record<string, unknown> }> = [];
+
+interface LivePresenceEntry {
+  deviceId: string;
+  locationName: string;
+  locationSource: 'gps' | 'default';
+  language: string;
+  deviceType: 'mobile' | 'desktop';
+  lastSeenAt: number;
+}
+const livePresenceMap = new Map<string, LivePresenceEntry>();
+
+function getActivePresenceSummary() {
+  const now = Date.now();
+  const ONLINE_WINDOW_MS = 5 * 60 * 1000;
+  const DAY_WINDOW_MS = 24 * 60 * 60 * 1000;
+  let onlineCount = 0;
+  let todayCount = 0;
+  const activeRecords: LivePresenceEntry[] = [];
+
+  for (const [id, entry] of livePresenceMap.entries()) {
+    const age = now - entry.lastSeenAt;
+    if (age > DAY_WINDOW_MS) {
+      livePresenceMap.delete(id);
+      continue;
+    }
+    if (age <= ONLINE_WINDOW_MS) onlineCount += 1;
+    todayCount += 1;
+    activeRecords.push(entry);
+  }
+
+  return {
+    onlineCount,
+    todayCount,
+    records: activeRecords.slice(0, 200),
+  };
+}
+
+function broadcastMeetingAlert(payload: Record<string, unknown>, excludeWs?: WebSocket) {
+  if (payload.type === 'meeting:started' && payload.meeting) {
+    latestLiveMeeting = payload.meeting as Record<string, unknown>;
+  } else if (payload.type === 'meeting:ended') {
+    latestLiveMeeting = null;
+  }
+  const serialized = JSON.stringify(payload);
+  for (const client of alertClients) {
+    if (excludeWs && client === excludeWs) continue;
+    if (client.readyState === WebSocket.OPEN) {
+      client.send(serialized);
+    }
+  }
+}
+
+interface StoredPushSubscription {
+  id?: string;
+  endpoint: string;
+  keys: {
+    p256dh: string;
+    auth: string;
+  };
+  vapidPublicKey?: string;
+  platform?: 'android' | 'ios' | 'desktop';
+  updatedAt: number;
+}
+
+interface StoredNativeToken {
+  id: string;
+  fcmToken: string;
+  platform: 'android_apk';
+  deviceLabel?: string;
+  updatedAt: number;
+}
+
+interface StoredNamazScheduleItem {
+  prayerKey: 'fajr' | 'dhuhr' | 'asr' | 'maghrib' | 'isha';
+  dateKey: string;
+  dayIndex: number;
+  hadithId: string;
+  prayerTimeStr: string;
+  triggerAtMs: number;
+  prayerAtMs: number;
+  title: string;
+  body: string;
+}
+
+interface StoredNamazSchedule {
+  deviceId: string;
+  subscriptionId?: string;
+  fcmToken?: string;
+  enabled: boolean;
+  userSilent: boolean;
+  language: 'ur' | 'hi' | 'en';
+  locationName: string;
+  items: StoredNamazScheduleItem[];
+  updatedAt: number;
+}
+
+interface PushStoreData {
+  vapidKeys: {
+    publicKey: string;
+    privateKey: string;
+  };
+  subscriptions: StoredPushSubscription[];
+  nativeTokens: StoredNativeToken[];
+  namazSchedules: StoredNamazSchedule[];
+}
+
+const PUSH_STORE_DIR = path.join(os.homedir(), '.masjid-push');
+const PUSH_STORE_PATH = path.join(PUSH_STORE_DIR, 'push-store-v2.json');
+const TMP_PUSH_STORE_PATH = path.join(os.tmpdir(), 'masjid-push-store-v1.json');
+
+let pushStore: PushStoreData = {
+  vapidKeys: {
+    publicKey: '',
+    privateKey: '',
+  },
+  subscriptions: [],
+  nativeTokens: [],
+  namazSchedules: [],
+};
+
+const activeCallRingTimers = new Map<string, ReturnType<typeof setTimeout>[]>();
+
+function stopActiveRingForMeeting(meetingId: string): void {
+  const timers = activeCallRingTimers.get(meetingId);
+  if (timers) {
+    for (const t of timers) {
+      clearTimeout(t);
+    }
+    activeCallRingTimers.delete(meetingId);
+  }
+}
+
+async function dispatchWebPushToAll(serializedPayload: string, ttlSeconds = 30): Promise<number> {
+  const expiredEndpoints = new Set<string>();
+  let deliveredCount = 0;
+
+  await Promise.allSettled(
+    pushStore.subscriptions.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: sub.keys,
+          },
+          serializedPayload,
+          { TTL: ttlSeconds, urgency: 'high' }
+        );
+        deliveredCount += 1;
+      } catch (err: any) {
+        const status = Number(err?.statusCode || 0);
+        if (status === 404 || status === 410) {
+          expiredEndpoints.add(sub.endpoint);
+        }
+      }
+    })
+  );
+
+  if (expiredEndpoints.size > 0) {
+    const removedIds = Array.from(expiredEndpoints).map((ep) => hashEndpointToId(ep));
+    pushStore.subscriptions = pushStore.subscriptions.filter(
+      (s) => !expiredEndpoints.has(s.endpoint)
+    );
+    await Promise.all([
+      savePushStore(),
+      ...removedIds.map((id) => deleteFirestorePushSubscription(id)),
+    ]);
+  }
+
+  return deliveredCount;
+}
+
+async function dispatchEndCallAlerts(meetingId: string): Promise<void> {
+  const endPush = JSON.stringify({ type: 'meeting_ended', meetingId });
+  await Promise.allSettled([
+    dispatchWebPushToAll(endPush, 20),
+    sendFcmDataToNativeDevices({ type: 'meeting_ended', meetingId }),
+  ]);
+}
+
+let cachedFcmAccessToken: { token: string; expiresAt: number; projectId: string } | null = null;
+
+async function getFcmOAuthToken(): Promise<{ token: string; projectId: string } | null> {
+  const rawJson = String(process.env.FCM_SERVICE_ACCOUNT_JSON || '').trim();
+  if (!rawJson) return null;
+
+  if (cachedFcmAccessToken && Date.now() < cachedFcmAccessToken.expiresAt - 60_000) {
+    return { token: cachedFcmAccessToken.token, projectId: cachedFcmAccessToken.projectId };
+  }
+
+  try {
+    const sa = JSON.parse(rawJson) as {
+      project_id?: string;
+      client_email?: string;
+      private_key?: string;
+      token_uri?: string;
+    };
+    if (!sa?.project_id || !sa?.client_email || !sa?.private_key) return null;
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
+    const claim = Buffer.from(
+      JSON.stringify({
+        iss: sa.client_email,
+        scope: 'https://www.googleapis.com/auth/firebase.messaging',
+        aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
+        iat: nowSec,
+        exp: nowSec + 3600,
+      })
+    ).toString('base64url');
+
+    const signInput = `${header}.${claim}`;
+    const signer = crypto.createSign('RSA-SHA256');
+    signer.update(signInput);
+    signer.end();
+    const signature = signer.sign(sa.private_key, 'base64url');
+    const assertion = `${signInput}.${signature}`;
+
+    const tokenRes = await fetch(sa.token_uri || 'https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion,
+      }),
+    });
+    if (!tokenRes.ok) return null;
+    const tokenData = (await tokenRes.json()) as { access_token?: string; expires_in?: number };
+    if (!tokenData?.access_token) return null;
+
+    cachedFcmAccessToken = {
+      token: tokenData.access_token,
+      expiresAt: Date.now() + Number(tokenData.expires_in || 3600) * 1000,
+      projectId: sa.project_id,
+    };
+    return { token: cachedFcmAccessToken.token, projectId: cachedFcmAccessToken.projectId };
+  } catch {
+    return null;
+  }
+}
+
+async function sendFcmDataToNativeDevices(dataPayload: Record<string, string>): Promise<number> {
+  if (pushStore.nativeTokens.length === 0) return 0;
+  const auth = await getFcmOAuthToken();
+  if (!auth) return 0;
+
+  let delivered = 0;
+  const expiredTokens = new Set<string>();
+  const fcmUrl = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(auth.projectId)}/messages:send`;
+
+  await Promise.allSettled(
+    pushStore.nativeTokens.map(async (entry) => {
+      try {
+        const res = await fetch(fcmUrl, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${auth.token}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            message: {
+              token: entry.fcmToken,
+              data: dataPayload,
+              android: {
+                priority: 'high',
+                ttl: '30s',
+              },
+            },
+          }),
+        });
+        if (res.ok) {
+          delivered += 1;
+        } else if (res.status === 404 || res.status === 410) {
+          expiredTokens.add(entry.fcmToken);
+        }
+      } catch {
+        // non-fatal network failure
+      }
+    })
+  );
+
+  if (expiredTokens.size > 0) {
+    const removedIds = Array.from(expiredTokens).map((t) => hashNativeTokenToId(t));
+    pushStore.nativeTokens = pushStore.nativeTokens.filter((t) => !expiredTokens.has(t.fcmToken));
+    await Promise.all([
+      savePushStore(),
+      ...removedIds.map((id) => deleteFirestoreNativeToken(id)),
+    ]);
+  }
+
+  return delivered;
+}
+
+async function sendFcmDataToSpecificToken(
+  fcmToken: string,
+  dataPayload: Record<string, string>,
+  ttlStr = '180s'
+): Promise<boolean> {
+  if (!fcmToken || fcmToken.length < 20) return false;
+  const auth = await getFcmOAuthToken();
+  if (!auth) return false;
+
+  const fcmUrl = `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(auth.projectId)}/messages:send`;
+  try {
+    const res = await fetch(fcmUrl, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${auth.token}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        message: {
+          token: fcmToken,
+          data: dataPayload,
+          android: {
+            priority: 'high',
+            ttl: ttlStr,
+          },
+        },
+      }),
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+let firebaseRestConfig: { projectId: string; firestoreDatabaseId: string; apiKey: string } | null = null;
+
+async function getFirebaseRestConfig() {
+  if (firebaseRestConfig) return firebaseRestConfig;
+  try {
+    const raw = await fs.readFile(path.resolve(__dirname, 'firebase-applet-config.json'), 'utf-8');
+    const parsed = JSON.parse(raw) as {
+      projectId?: string;
+      firestoreDatabaseId?: string;
+      apiKey?: string;
+    };
+    if (parsed?.projectId && parsed?.firestoreDatabaseId && parsed?.apiKey) {
+      firebaseRestConfig = {
+        projectId: parsed.projectId,
+        firestoreDatabaseId: parsed.firestoreDatabaseId,
+        apiKey: parsed.apiKey,
+      };
+      return firebaseRestConfig;
+    }
+  } catch {
+    // fallback if config missing
+  }
+  return null;
+}
+
+function hashEndpointToId(endpoint: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < endpoint.length; i++) {
+    const c = endpoint.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + ((i + 1) & 255);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const partA = (h1 >>> 0).toString(36);
+  const partB = (h2 >>> 0).toString(36);
+  return `sub_${partA}_${partB}_${endpoint.length}`.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 100);
+}
+
+function hashNativeTokenToId(token: string): string {
+  return hashEndpointToId(`fcm_${token}`).replace(/^sub_/, 'apk_');
+}
+
+let firestoreRestQuotaCooldownUntil = 0;
+
+function isServerFirestoreQuotaPaused(): boolean {
+  return Date.now() < firestoreRestQuotaCooldownUntil;
+}
+
+function handleServerFirestoreRestResponse(res: globalThis.Response): void {
+  if (res.status === 429) {
+    firestoreRestQuotaCooldownUntil = Date.now() + 30 * 60 * 1000;
+  }
+}
+
+async function upsertFirestorePushSubscription(sub: StoredPushSubscription): Promise<void> {
+  if (isServerFirestoreQuotaPaused()) return;
+  const cfg = await getFirebaseRestConfig();
+  if (!cfg) return;
+  const subId = sub.id || hashEndpointToId(sub.endpoint);
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/push_subscriptions/${subId}?key=${encodeURIComponent(cfg.apiKey)}`;
+  try {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          id: { stringValue: subId },
+          endpoint: { stringValue: sub.endpoint.slice(0, 2048) },
+          p256dh: { stringValue: sub.keys.p256dh.slice(0, 300) },
+          auth: { stringValue: sub.keys.auth.slice(0, 200) },
+          vapidPublicKey: { stringValue: (sub.vapidPublicKey || pushStore.vapidKeys.publicKey).slice(0, 300) },
+          platform: { stringValue: sub.platform || 'desktop' },
+          updatedAt: { stringValue: new Date(sub.updatedAt || Date.now()).toISOString() },
+        },
+      }),
+    });
+    handleServerFirestoreRestResponse(res);
+  } catch {
+    // non-fatal background sync
+  }
+}
+
+async function deleteFirestorePushSubscription(subId: string): Promise<void> {
+  if (isServerFirestoreQuotaPaused()) return;
+  const cfg = await getFirebaseRestConfig();
+  if (!cfg || !subId) return;
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/push_subscriptions/${encodeURIComponent(subId)}?key=${encodeURIComponent(cfg.apiKey)}`;
+  try {
+    const res = await fetch(url, { method: 'DELETE' });
+    handleServerFirestoreRestResponse(res);
+  } catch {
+    // non-fatal
+  }
+}
+
+async function upsertFirestoreNativeToken(record: StoredNativeToken): Promise<void> {
+  if (isServerFirestoreQuotaPaused()) return;
+  const cfg = await getFirebaseRestConfig();
+  if (!cfg) return;
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/android_device_tokens/${encodeURIComponent(record.id)}?key=${encodeURIComponent(cfg.apiKey)}`;
+  try {
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        fields: {
+          id: { stringValue: record.id },
+          fcmToken: { stringValue: record.fcmToken.slice(0, 512) },
+          platform: { stringValue: 'android_apk' },
+          deviceLabel: { stringValue: (record.deviceLabel || 'Android APK').slice(0, 100) },
+          updatedAt: { stringValue: new Date(record.updatedAt || Date.now()).toISOString() },
+        },
+      }),
+    });
+    handleServerFirestoreRestResponse(res);
+  } catch {
+    // non-fatal
+  }
+}
+
+async function deleteFirestoreNativeToken(tokenId: string): Promise<void> {
+  const cfg = await getFirebaseRestConfig();
+  if (!cfg || !tokenId) return;
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/android_device_tokens/${encodeURIComponent(tokenId)}?key=${encodeURIComponent(cfg.apiKey)}`;
+  try {
+    await fetch(url, { method: 'DELETE' });
+  } catch {
+    // non-fatal
+  }
+}
+
+async function hydrateSubscriptionsFromFirestore(): Promise<void> {
+  const cfg = await getFirebaseRestConfig();
+  if (!cfg) return;
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/push_subscriptions?pageSize=500&key=${encodeURIComponent(cfg.apiKey)}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      documents?: Array<{
+        fields?: Record<string, { stringValue?: string }>;
+      }>;
+    };
+    const docs = Array.isArray(data?.documents) ? data.documents : [];
+    const byEndpoint = new Map<string, StoredPushSubscription>();
+    for (const s of pushStore.subscriptions) {
+      byEndpoint.set(s.endpoint, s);
+    }
+    let added = 0;
+    for (const docItem of docs) {
+      const f = docItem?.fields;
+      const endpoint = f?.endpoint?.stringValue || '';
+      const p256dh = f?.p256dh?.stringValue || '';
+      const auth = f?.auth?.stringValue || '';
+      const vapidPublicKey = f?.vapidPublicKey?.stringValue || '';
+      const id = f?.id?.stringValue || '';
+      const platformRaw = f?.platform?.stringValue || 'desktop';
+      const updatedIso = f?.updatedAt?.stringValue || '';
+      if (!endpoint || !p256dh || !auth) continue;
+      if (vapidPublicKey && pushStore.vapidKeys.publicKey && vapidPublicKey !== pushStore.vapidKeys.publicKey) {
+        continue;
+      }
+      if (!byEndpoint.has(endpoint)) {
+        byEndpoint.set(endpoint, {
+          id: id || hashEndpointToId(endpoint),
+          endpoint,
+          keys: { p256dh, auth },
+          vapidPublicKey,
+          platform: platformRaw === 'android' || platformRaw === 'ios' ? platformRaw : 'desktop',
+          updatedAt: Date.parse(updatedIso) || Date.now(),
+        });
+        added += 1;
+      }
+    }
+    if (added > 0) {
+      pushStore.subscriptions = Array.from(byEndpoint.values()).slice(-5000);
+      await savePushStore();
+    }
+  } catch {
+    // non-fatal hydration fallback
+  }
+}
+
+async function hydrateNativeTokensFromFirestore(): Promise<void> {
+  const cfg = await getFirebaseRestConfig();
+  if (!cfg) return;
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/android_device_tokens?pageSize=500&key=${encodeURIComponent(cfg.apiKey)}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      documents?: Array<{
+        fields?: Record<string, { stringValue?: string }>;
+      }>;
+    };
+    const docs = Array.isArray(data?.documents) ? data.documents : [];
+    const byToken = new Map<string, StoredNativeToken>();
+    for (const t of pushStore.nativeTokens) {
+      byToken.set(t.fcmToken, t);
+    }
+    let added = 0;
+    for (const docItem of docs) {
+      const f = docItem?.fields;
+      const fcmToken = f?.fcmToken?.stringValue || '';
+      const id = f?.id?.stringValue || '';
+      const deviceLabel = f?.deviceLabel?.stringValue || 'Android APK';
+      const updatedIso = f?.updatedAt?.stringValue || '';
+      if (!fcmToken || fcmToken.length < 20) continue;
+      if (!byToken.has(fcmToken)) {
+        byToken.set(fcmToken, {
+          id: id || hashNativeTokenToId(fcmToken),
+          fcmToken,
+          platform: 'android_apk',
+          deviceLabel,
+          updatedAt: Date.parse(updatedIso) || Date.now(),
+        });
+        added += 1;
+      }
+    }
+    if (added > 0) {
+      pushStore.nativeTokens = Array.from(byToken.values()).slice(-5000);
+      await savePushStore();
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+async function upsertFirestoreNamazSchedule(record: StoredNamazSchedule): Promise<void> {
+  if (isServerFirestoreQuotaPaused()) return;
+  const cfg = await getFirebaseRestConfig();
+  if (!cfg) return;
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/namaz_push_schedules/${encodeURIComponent(record.deviceId)}?key=${encodeURIComponent(cfg.apiKey)}`;
+  try {
+    // Fit safely inside Firestore string limit without ever truncating JSON mid-object
+    let itemsToSave = record.items.slice(0, 40);
+    let serializedItems = JSON.stringify(itemsToSave);
+    while (serializedItems.length > 48000 && itemsToSave.length > 5) {
+      itemsToSave = itemsToSave.slice(0, itemsToSave.length - 5);
+      serializedItems = JSON.stringify(itemsToSave);
+    }
+    const fields: Record<string, Record<string, unknown>> = {
+      deviceId: { stringValue: record.deviceId },
+      enabled: { booleanValue: Boolean(record.enabled) },
+      userSilent: { booleanValue: Boolean(record.userSilent) },
+      language: { stringValue: record.language || 'ur' },
+      locationName: { stringValue: (record.locationName || 'Daharpur').slice(0, 120) },
+      itemsJson: { stringValue: serializedItems },
+      updatedAt: { stringValue: new Date(record.updatedAt || Date.now()).toISOString() },
+    };
+    if (record.subscriptionId) {
+      fields.subscriptionId = { stringValue: record.subscriptionId.slice(0, 128) };
+    }
+    if (record.fcmToken) {
+      fields.fcmToken = { stringValue: record.fcmToken.slice(0, 512) };
+    }
+    const res = await fetch(url, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fields }),
+    });
+    handleServerFirestoreRestResponse(res);
+  } catch {
+    // non-fatal background sync
+  }
+}
+
+async function hydrateNamazSchedulesFromFirestore(): Promise<void> {
+  const cfg = await getFirebaseRestConfig();
+  if (!cfg) return;
+  const url = `https://firestore.googleapis.com/v1/projects/${cfg.projectId}/databases/${cfg.firestoreDatabaseId}/documents/namaz_push_schedules?pageSize=500&key=${encodeURIComponent(cfg.apiKey)}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = (await res.json()) as {
+      documents?: Array<{
+        fields?: Record<string, { stringValue?: string; booleanValue?: boolean }>;
+      }>;
+    };
+    const docs = Array.isArray(data?.documents) ? data.documents : [];
+    const byDevice = new Map<string, StoredNamazSchedule>();
+    for (const s of pushStore.namazSchedules) {
+      byDevice.set(s.deviceId, s);
+    }
+    let changed = false;
+    for (const docItem of docs) {
+      const f = docItem?.fields;
+      const deviceId = f?.deviceId?.stringValue || '';
+      const itemsJson = f?.itemsJson?.stringValue || '';
+      if (!deviceId || !itemsJson) continue;
+      let items: StoredNamazScheduleItem[] = [];
+      try {
+        const parsed = JSON.parse(itemsJson);
+        if (Array.isArray(parsed)) items = parsed;
+      } catch {
+        continue;
+      }
+      const updatedMs = Date.parse(f?.updatedAt?.stringValue || '') || Date.now();
+      const existing = byDevice.get(deviceId);
+      if (!existing || updatedMs > existing.updatedAt) {
+        const langRaw = f?.language?.stringValue || 'ur';
+        byDevice.set(deviceId, {
+          deviceId,
+          subscriptionId: f?.subscriptionId?.stringValue || existing?.subscriptionId,
+          fcmToken: f?.fcmToken?.stringValue || existing?.fcmToken,
+          enabled: typeof f?.enabled?.booleanValue === 'boolean' ? f.enabled.booleanValue : true,
+          userSilent: Boolean(f?.userSilent?.booleanValue),
+          language: langRaw === 'hi' || langRaw === 'en' ? langRaw : 'ur',
+          locationName: f?.locationName?.stringValue || 'Daharpur',
+          items,
+          updatedAt: updatedMs,
+        });
+        changed = true;
+      }
+    }
+    if (changed) {
+      pushStore.namazSchedules = Array.from(byDevice.values()).slice(-5000);
+      await savePushStore();
+    }
+  } catch {
+    // non-fatal
+  }
+}
+
+const sentNamazScheduleKeys = new Map<string, number>();
+let namazSchedulerStarted = false;
+
+async function runNamazBackgroundSchedulerTick(): Promise<void> {
+  const now = Date.now();
+
+  // Prune sent keys older than 3 days
+  const cutoff = now - 3 * 24 * 60 * 60 * 1000;
+  for (const [key, ts] of sentNamazScheduleKeys.entries()) {
+    if (ts < cutoff) sentNamazScheduleKeys.delete(key);
+  }
+
+  if (pushStore.namazSchedules.length === 0) return;
+
+  const subById = new Map<string, StoredPushSubscription>();
+  for (const s of pushStore.subscriptions) {
+    const id = s.id || hashEndpointToId(s.endpoint);
+    subById.set(id, s);
+  }
+
+  const expiredEndpoints = new Set<string>();
+  const dispatchTasks: Promise<void>[] = [];
+
+  for (const sched of pushStore.namazSchedules) {
+    if (!sched.enabled || sched.userSilent || !Array.isArray(sched.items)) continue;
+    for (const item of sched.items) {
+      if (!item || typeof item.triggerAtMs !== 'number' || typeof item.prayerAtMs !== 'number') continue;
+      // Fire at exact prayer start time (+2 min safety grace in case of tick drift)
+      const windowEnd = item.prayerAtMs + 2 * 60 * 1000;
+      if (now < item.triggerAtMs || now > windowEnd) continue;
+
+      const dedupeKey = `${sched.deviceId}_${item.dateKey}_${item.prayerKey}`;
+      if (sentNamazScheduleKeys.has(dedupeKey)) continue;
+      sentNamazScheduleKeys.set(dedupeKey, now);
+
+      const voiceUrl = `/api/namaz-voice?prayerKey=${encodeURIComponent(item.prayerKey)}&language=ur&day=${item.dayIndex || 0}&v=5`;
+      const deepLinkUrl = `/?playNamazAlert=${encodeURIComponent(item.prayerKey)}&day=${item.dayIndex || 0}`;
+
+      // 1. Web Push to installed PWA / closed web app
+      if (sched.subscriptionId) {
+        const sub = subById.get(sched.subscriptionId);
+        if (sub) {
+          const payload = JSON.stringify({
+            type: 'namaz_alert',
+            prayerKey: item.prayerKey,
+            dateKey: item.dateKey,
+            dayIndex: item.dayIndex || 0,
+            hadithId: item.hadithId || '',
+            prayerTimeStr: item.prayerTimeStr || '',
+            locationName: sched.locationName || 'Daharpur',
+            notificationTitle: item.title || `Namaz Time (${item.prayerKey})`,
+            body: item.body || 'نماز کا وقت شروع ہو گیا ہے — اردو فضیلت و حدیث سننے کے لیے دبائیں۔',
+            voiceUrl,
+            url: deepLinkUrl,
+          });
+          dispatchTasks.push(
+            webpush
+              .sendNotification({ endpoint: sub.endpoint, keys: sub.keys }, payload, {
+                TTL: 900,
+                urgency: 'high',
+              })
+              .then(() => undefined)
+              .catch((err: any) => {
+                const status = Number(err?.statusCode || 0);
+                if (status === 404 || status === 410) {
+                  expiredEndpoints.add(sub.endpoint);
+                } else {
+                  // Transient push error: allow automatic retry on the next 15s tick within the 2m grace window
+                  sentNamazScheduleKeys.delete(dedupeKey);
+                }
+              })
+          );
+        }
+      }
+
+      // 2. Native Android APK FCM Data Message
+      if (sched.fcmToken && sched.fcmToken.length >= 20) {
+        dispatchTasks.push(
+          sendFcmDataToSpecificToken(
+            sched.fcmToken,
+            {
+              type: 'namaz_alert',
+              prayerKey: item.prayerKey,
+              dateKey: item.dateKey,
+              dayIndex: String(item.dayIndex || 0),
+              hadithId: item.hadithId || '',
+              prayerTimeStr: item.prayerTimeStr || '',
+              locationName: sched.locationName || 'Daharpur',
+              title: item.title || `Namaz Time (${item.prayerKey})`,
+              body: item.body || 'Prayer time has started — Urdu Fazilat & Hadith.',
+              voiceUrl,
+            },
+            '180s'
+          ).then(() => undefined)
+        );
+      }
+    }
+  }
+
+  if (dispatchTasks.length > 0) {
+    await Promise.allSettled(dispatchTasks);
+  }
+
+  if (expiredEndpoints.size > 0) {
+    const removedIds = Array.from(expiredEndpoints).map((ep) => hashEndpointToId(ep));
+    pushStore.subscriptions = pushStore.subscriptions.filter((s) => !expiredEndpoints.has(s.endpoint));
+    await Promise.all([
+      savePushStore(),
+      ...removedIds.map((id) => deleteFirestorePushSubscription(id)),
+    ]);
+  }
+}
+
+function startNamazBackgroundScheduler(): void {
+  if (namazSchedulerStarted) return;
+  namazSchedulerStarted = true;
+
+  // Initial startup check after Firestore hydration settles
+  setTimeout(() => {
+    void runNamazBackgroundSchedulerTick();
+  }, 5_000);
+
+  // Check every 15 seconds for exact prayer-start dispatches
+  setInterval(() => {
+    void runNamazBackgroundSchedulerTick();
+  }, 15_000);
+
+  // Refresh schedules & subscriptions from Firestore every 60 minutes for multi-instance resilience
+  setInterval(() => {
+    if (isServerFirestoreQuotaPaused()) return;
+    void hydrateSubscriptionsFromFirestore();
+    void hydrateNativeTokensFromFirestore();
+    void hydrateNamazSchedulesFromFirestore();
+  }, 60 * 60 * 1000);
+}
+
+const DATA_PUSH_STORE_PATH = path.join(process.cwd(), '.data', 'masjid-push-store-v2.json');
+
+function deriveDeterministicVapidKeys(projectSalt: string): { publicKey: string; privateKey: string } | null {
+  const seedSecret = (
+    process.env.VAPID_SEED ||
+    process.env.ADMIN_SESSION_SECRET ||
+    process.env.GEMINI_API_KEY ||
+    ''
+  ).trim();
+  if (!seedSecret || seedSecret === 'MY_GEMINI_API_KEY') return null;
+
+  try {
+    const privBytes = crypto
+      .createHmac('sha256', seedSecret)
+      .update(`masjid_webpush_vapid_p256_v1:${projectSalt}`)
+      .digest();
+    const ecdh = crypto.createECDH('prime256v1');
+    ecdh.setPrivateKey(privBytes);
+    const pubBytes = ecdh.getPublicKey(undefined, 'uncompressed');
+    if (privBytes.length === 32 && pubBytes.length === 65) {
+      return {
+        publicKey: pubBytes.toString('base64url'),
+        privateKey: privBytes.toString('base64url'),
+      };
+    }
+  } catch {
+    // fall back to random generation
+  }
+  return null;
+}
+
+async function savePushStore(): Promise<void> {
+  const serialized = JSON.stringify(pushStore);
+  try {
+    await fs.mkdir(path.dirname(DATA_PUSH_STORE_PATH), { recursive: true });
+    await fs.writeFile(DATA_PUSH_STORE_PATH, serialized, 'utf-8');
+  } catch {
+    // fallback to home/tmp
+  }
+  try {
+    await fs.mkdir(PUSH_STORE_DIR, { recursive: true });
+    await fs.writeFile(PUSH_STORE_PATH, serialized, 'utf-8');
+  } catch {
+    // fallback to tmp
+  }
+  try {
+    await fs.writeFile(TMP_PUSH_STORE_PATH, serialized, 'utf-8');
+  } catch {
+    // ignore push persistence failure
+  }
+}
+
+async function ensurePushConfigured(): Promise<void> {
+  for (const candidate of [DATA_PUSH_STORE_PATH, PUSH_STORE_PATH, TMP_PUSH_STORE_PATH]) {
+    try {
+      const raw = await fs.readFile(candidate, 'utf-8');
+      const parsed = JSON.parse(raw) as Partial<PushStoreData>;
+      if (parsed?.vapidKeys?.publicKey && parsed?.vapidKeys?.privateKey) {
+        pushStore = {
+          vapidKeys: parsed.vapidKeys,
+          subscriptions: Array.isArray(parsed.subscriptions) ? parsed.subscriptions : [],
+          nativeTokens: Array.isArray(parsed.nativeTokens) ? parsed.nativeTokens : [],
+          namazSchedules: Array.isArray(parsed.namazSchedules) ? parsed.namazSchedules : [],
+        };
+        break;
+      }
+    } catch {
+      // Try next location
+    }
+  }
+
+  const envPub = process.env.VAPID_PUBLIC_KEY;
+  const envPriv = process.env.VAPID_PRIVATE_KEY;
+  if (envPub && envPriv) {
+    pushStore.vapidKeys = { publicKey: envPub, privateKey: envPriv };
+  } else {
+    const fbCfg = await getFirebaseRestConfig();
+    const deterministic = deriveDeterministicVapidKeys(fbCfg?.projectId || 'jama_masjid_daharpur');
+    if (deterministic) {
+      pushStore.vapidKeys = deterministic;
+      await savePushStore();
+    } else if (!pushStore.vapidKeys.publicKey || !pushStore.vapidKeys.privateKey) {
+      pushStore.vapidKeys = webpush.generateVAPIDKeys();
+      await savePushStore();
+    }
+  }
+
+  try {
+    webpush.setVapidDetails(
+      'mailto:jamamasjiddaharpur@gmail.com',
+      pushStore.vapidKeys.publicKey,
+      pushStore.vapidKeys.privateKey
+    );
+  } catch (err) {
+    console.warn('Web Push VAPID setup warning:', err);
+  }
+
+  // Hydrate durable subscriptions, native Android tokens, and Namaz schedules from Firestore on startup
+  void hydrateSubscriptionsFromFirestore();
+  void hydrateNativeTokensFromFirestore();
+  void hydrateNamazSchedulesFromFirestore();
+}
+
+const DEFAULT_MEETING_ICE_SERVERS: Array<{
+  urls: string | string[];
+  username?: string;
+  credential?: string;
+}> = [
+  {
+    urls: [
+      'stun:stun.l.google.com:19302',
+      'stun:stun1.l.google.com:19302',
+      'stun:stun2.l.google.com:19302',
+      'stun:stun.cloudflare.com:3478',
+    ],
+  },
+  {
+    urls: [
+      'turn:openrelay.metered.ca:80',
+      'turn:openrelay.metered.ca:80?transport=tcp',
+      'turn:openrelay.metered.ca:443',
+      'turn:openrelay.metered.ca:443?transport=tcp',
+      'turns:openrelay.metered.ca:443?transport=tcp',
+    ],
+    username: 'openrelayproject',
+    credential: 'openrelayproject',
+  },
+];
+
+let iceServersCache: {
+  expiresAt: number;
+  servers: typeof DEFAULT_MEETING_ICE_SERVERS;
+} | null = null;
+
+async function resolveMeetingIceServers() {
+  const now = Date.now();
+  if (iceServersCache && iceServersCache.expiresAt > now) {
+    return iceServersCache.servers;
+  }
+
+  const resolved: typeof DEFAULT_MEETING_ICE_SERVERS = [DEFAULT_MEETING_ICE_SERVERS[0]];
+
+  const customUrls = String(process.env.TURN_SERVER_URLS || '')
+    .split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+  if (customUrls.length > 0) {
+    resolved.push({
+      urls: customUrls,
+      ...(process.env.TURN_USERNAME ? { username: process.env.TURN_USERNAME } : {}),
+      ...(process.env.TURN_CREDENTIAL ? { credential: process.env.TURN_CREDENTIAL } : {}),
+    });
+  }
+
+  const meteredKey = String(process.env.METERED_TURN_API_KEY || '').trim();
+  const meteredDomain = String(process.env.METERED_TURN_DOMAIN || '').trim();
+  if (meteredKey && meteredDomain && /^[a-zA-Z0-9.-]+$/.test(meteredDomain)) {
+    const controller = new AbortController();
+    const tid = setTimeout(() => controller.abort(), 1600);
+    try {
+      const resp = await fetch(
+        `https://${meteredDomain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(meteredKey)}`,
+        { signal: controller.signal }
+      );
+      if (resp.ok) {
+        const list = (await resp.json()) as unknown;
+        if (Array.isArray(list) && list.length > 0) {
+          for (const entry of list) {
+            if (entry && typeof entry === 'object' && 'urls' in entry) {
+              resolved.push(entry as (typeof DEFAULT_MEETING_ICE_SERVERS)[number]);
+            }
+          }
+        }
+      }
+    } catch {
+      // Fallback gracefully
+    } finally {
+      clearTimeout(tid);
+    }
+  }
+
+  if (resolved.length === 1) {
+    resolved.push(DEFAULT_MEETING_ICE_SERVERS[1]);
+  }
+
+  iceServersCache = {
+    expiresAt: now + 3 * 60 * 1000,
+    servers: resolved,
+  };
+  return resolved;
+}
+
+interface RoomParticipantEntry {
+  ws: WebSocket | null;
+  peer: any;
+  status: 'connected' | 'reconnecting';
+  graceTimer: ReturnType<typeof setTimeout> | null;
+  pendingRtcSignals: Array<Record<string, unknown>>;
+}
+
+interface MeetingRoomState {
+  meetingId: string;
+  seq: number;
+  muteAllActive: boolean;
+  seenMessageIds: Set<string>;
+  recentEvents: Array<{ seq: number; event: Record<string, unknown> }>;
+  participants: Map<string, RoomParticipantEntry>;
+}
+
+const meetingRooms = new Map<string, MeetingRoomState>();
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});
