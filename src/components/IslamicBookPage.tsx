@@ -55,7 +55,16 @@ export async function triggerBookPagePrint(suggestedTitle?: string): Promise<voi
   // Allow CSS print class to settle before opening the print dialog
   window.setTimeout(() => {
     try {
-      window.print();
+      const nativeBridge = (
+        window as unknown as {
+          MasjidAndroidBridge?: { printPage?: (jobName?: string) => void };
+        }
+      ).MasjidAndroidBridge;
+      if (nativeBridge && typeof nativeBridge.printPage === 'function') {
+        nativeBridge.printPage(suggestedTitle || document.title);
+      } else {
+        window.print();
+      }
     } finally {
       window.setTimeout(cleanup, 1500);
     }

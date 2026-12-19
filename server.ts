@@ -1580,6 +1580,50 @@ async function startServer() {
     }
   });
 
+  // Direct APK binary download route: enforces proper Android MIME type and attachment header
+  app.get('/download/:filename', async (req: Request, res: Response, next) => {
+    const rawName = String(req.params.filename || '').trim();
+    if (!rawName.toLowerCase().endsWith('.apk')) {
+      next();
+      return;
+    }
+    const safeName = path.basename(rawName);
+    if (!/^[A-Za-z0-9._-]+\.apk$/i.test(safeName)) {
+      res.status(400).json({ ok: false, error: 'Invalid APK filename' });
+      return;
+    }
+    const downloadRootPublic = path.resolve(process.cwd(), 'public', 'download');
+    const downloadRootDist = path.resolve(process.cwd(), 'dist', 'download');
+    const publicCandidate = path.resolve(downloadRootPublic, safeName);
+    const distCandidate = path.resolve(downloadRootDist, safeName);
+    let resolvedFile: string | null = null;
+    if (publicCandidate.startsWith(downloadRootPublic + path.sep)) {
+      try {
+        await fs.access(publicCandidate);
+        resolvedFile = publicCandidate;
+      } catch {
+        // try dist fallback
+      }
+    }
+    if (!resolvedFile && distCandidate.startsWith(downloadRootDist + path.sep)) {
+      try {
+        await fs.access(distCandidate);
+        resolvedFile = distCandidate;
+      } catch {
+        resolvedFile = null;
+      }
+    }
+    if (!resolvedFile) {
+      res.status(404).json({ ok: false, error: 'APK file not found' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeName}"`);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store');
+    res.sendFile(resolvedFile);
+  });
+
   // Web Push VAPID public key & subscription management for installed PWAs
   await ensurePushConfigured();
   startNamazBackgroundScheduler();

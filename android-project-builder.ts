@@ -130,6 +130,10 @@ ko ek Native Android APK me convert karta hai, jisse:
      - Exact Android AlarmManager + Boot Restore + FCM backup se
        app band hone par bhi har Namaz se 5 minute pehle notification
        aur pure Urdu Fazilat & Hadith voice automatically bajti hai!
+  3. BACKGROUND AUDIO, DOWNLOADS & NATIVE PRINT/PDF:
+     - Uninterrupted Taqreer / Namaz voice playback (mediaPlaybackRequiresUserGesture = false),
+       direct APK/PDF downloads via Android DownloadManager, and native
+       Android PrintManager dialog for Khutbat-e-Shaheed, Taqreer & Ledgers!
 
 APK BANANE KE 5 ASAAN QADAM:
 1. Is ZIP ko extract karein aur folder ko Android Studio (Giraffe / Jellyfish / Koala ya naya) me open karein.
@@ -262,6 +266,7 @@ dependencies {
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
     <application
         android:allowBackup="true"
@@ -368,19 +373,27 @@ object TokenUploader {
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.DownloadManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.PowerManager
+import android.print.PrintAttributes
+import android.print.PrintManager
 import android.provider.Settings
+import android.webkit.CookieManager
 import android.webkit.PermissionRequest
+import android.webkit.URLUtil
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
@@ -442,9 +455,43 @@ class MainActivity : AppCompatActivity() {
         webView.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
+            databaseEnabled = true
+            allowContentAccess = true
+            allowFileAccess = true
             mediaPlaybackRequiresUserGesture = false
+            mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             cacheMode = WebSettings.LOAD_DEFAULT
             userAgentString = "\$userAgentString MasjidAndroidAPK/1.0"
+        }
+
+        // Handle direct APK / PDF / media downloads using native Android DownloadManager
+        webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+            try {
+                if (url.startsWith("http://") || url.startsWith("https://")) {
+                    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+                    val request = DownloadManager.Request(Uri.parse(url)).apply {
+                        if (!mimeType.isNullOrBlank()) setMimeType(mimeType)
+                        val cookies = CookieManager.getInstance().getCookie(url)
+                        if (!cookies.isNullOrBlank()) addRequestHeader("cookie", cookies)
+                        addRequestHeader("User-Agent", userAgent)
+                        setTitle(fileName)
+                        setDescription("Downloading \$fileName")
+                        setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                        allowScanningByMediaScanner()
+                    }
+                    val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                    dm.enqueue(request)
+                    Toast.makeText(this, "Downloading \$fileName...", Toast.LENGTH_SHORT).show()
+                } else {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                }
+            } catch (_: Exception) {
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                } catch (_: Exception) {
+                }
+            }
         }
 
         webView.addJavascriptInterface(MasjidAndroidBridge(), "MasjidAndroidBridge")
@@ -517,6 +564,20 @@ class MainActivity : AppCompatActivity() {
 
         @android.webkit.JavascriptInterface
         fun isNativeApk(): Boolean = true
+
+        @android.webkit.JavascriptInterface
+        fun printPage(jobName: String?) {
+            runOnUiThread {
+                try {
+                    val pm = getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return@runOnUiThread
+                    val safeName = (jobName ?: "").trim().ifBlank { getString(R.string.app_name) }
+                    val adapter = webView.createPrintDocumentAdapter(safeName)
+                    pm.print(safeName, adapter, PrintAttributes.Builder().build())
+                } catch (_: Exception) {
+                    Toast.makeText(this@MainActivity, "Print dialog unavailable", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

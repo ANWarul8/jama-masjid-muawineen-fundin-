@@ -26,6 +26,7 @@ export type LibraryBookId =
 interface LibraryHomeShowcaseProps {
   onOpenBook: (bookId: LibraryBookId) => void;
   onOpenCalendar?: () => void;
+  sectionPreviews?: React.ReactNode;
 }
 
 interface BookShowcaseItem {
@@ -224,6 +225,7 @@ const IslamicStarCrest: React.FC<{ className?: string }> = ({ className = 'w-6 h
 export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
   onOpenBook,
   onOpenCalendar,
+  sectionPreviews,
 }) => {
   const { language } = useMosque();
   const isUrdu = language === 'ur';
@@ -274,290 +276,257 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
             ? 'दैनिक हदीस व इस्लामी किताबें'
             : 'Daily Hadith & Islamic Books'
       }
-      className={`rounded-3xl bg-[#FBF9F5] border border-stone-200/90 p-3.5 sm:p-6 lg:p-8 shadow-xs space-y-6 ${
+      className={`rounded-2xl sm:rounded-3xl bg-[#FBF9F5] border border-stone-200/90 p-2.5 sm:p-3.5 lg:p-4 shadow-xs ${
         isUrdu ? 'font-nastaleeq' : isHindi ? 'font-hindi' : 'font-sans'
       }`}
     >
-      {/* Top Masthead: Daily Rotating Hadith */}
-      <DailyAhadithWidget onOpenCalendar={onOpenCalendar} embedded />
+      {/* Single-Screen Cockpit Grid: Left (Hadith + Previews on lg+), Right (Circular 6-Book Wheel) */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 sm:gap-3 lg:gap-4 items-stretch">
+        {/* Left Column: Compact Daily Hadith + Desktop Section Previews */}
+        <div className="lg:col-span-5 flex flex-col gap-2.5 sm:gap-3 justify-between min-w-0">
+          <DailyAhadithWidget onOpenCalendar={onOpenCalendar} embedded compact />
 
-      {/* Circular Round Table Library Stage */}
-      <div className="rounded-2xl sm:rounded-3xl bg-[#FBF6EC] border border-[#D8C9AA] px-3 py-5 sm:px-6 sm:py-8 md:py-10">
-        {/* Subtle Editorial Caption above Round Table */}
-        <div className="text-center mb-3 sm:mb-4 space-y-0.5">
-          <p className="text-xs sm:text-sm font-bold text-[#064E3B] tracking-tight">
-            {isUrdu
-              ? 'کسی بھی کتاب پر کلک کریں اور مکمل کتابی صفحہ کھولیں'
-              : isHindi
-                ? 'किसी भी किताब के फ़ोल्डर पर क्लिक करें और किताब के पन्ने की तरह पढ़ें'
-                : 'Select any book medallion around the table to open its classic book page'}
-          </p>
-          <p className="text-[11px] sm:text-xs font-semibold text-[#6B5B45] tabular-nums">
-            {isUrdu
-              ? '6 مستند اسلامی کتب · گول میز فہرست'
-              : isHindi
-                ? '6 प्रमुख इस्लामी किताबें · गोल मेज़ फ़ेहरिस्त'
-                : '6 Authentic Islamic Books · Round Table Library'}
-          </p>
+          {sectionPreviews && (
+            <div className="hidden lg:block no-print">{sectionPreviews}</div>
+          )}
         </div>
 
-        {/* True Circular Round Table Container (always circular on mobile & desktop) */}
-        <div
-          dir="ltr"
-          className="relative mx-auto w-full max-w-[348px] sm:max-w-[540px] md:max-w-[610px] aspect-square select-none"
-        >
-          {/* Decorative Archival Round Table Surface & Radial Spokes */}
-          <svg
-            viewBox="0 0 100 100"
-            aria-hidden="true"
-            className="absolute inset-0 w-full h-full pointer-events-none"
-          >
-            {/* Warm Radial Table Backing Circle */}
-            <circle cx="50" cy="50" r="48.6" fill="#F5ECD9" fillOpacity="0.48" />
-            {/* Outer Deep Emerald Rim */}
-            <circle
-              cx="50"
-              cy="50"
-              r="48.6"
-              fill="none"
-              stroke="#064E3B"
-              strokeOpacity="0.35"
-              strokeWidth="0.45"
-            />
-            {/* Inner Antique Brass Rim */}
-            <circle
-              cx="50"
-              cy="50"
-              r="46.9"
-              fill="none"
-              stroke="#B45309"
-              strokeOpacity="0.4"
-              strokeWidth="0.28"
-            />
-            {/* Circular Orbit Guide Ring connecting the 5 books */}
-            <circle
-              cx="50"
-              cy="50"
-              r="36"
-              fill="none"
-              stroke="#C9B794"
-              strokeWidth="0.45"
-              strokeDasharray="1.4 1.4"
-            />
-            {/* Inner Halo Ring around Central Hub */}
-            <circle
-              cx="50"
-              cy="50"
-              r="22.5"
-              fill="none"
-              stroke="#B45309"
-              strokeOpacity="0.32"
-              strokeWidth="0.28"
-            />
+        {/* Right Column: Circular 6-Book Round Table Library Stage */}
+        <div className="lg:col-span-7 min-w-0 rounded-2xl bg-[#FBF6EC] border border-[#D8C9AA] px-2.5 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between">
+          {/* Compact Editorial Caption */}
+          <div className="text-center mb-1.5 sm:mb-2">
+            <p className="text-[11px] sm:text-xs font-bold text-[#064E3B] tracking-tight leading-snug">
+              {isUrdu
+                ? '6 مستند اسلامی کتب · گول میز فہرست'
+                : isHindi
+                  ? '6 प्रमुख इस्लामी किताबें · गोल मेज़ फ़ेहरिस्त'
+                  : '6 Authentic Islamic Books · Round Table Library'}
+            </p>
+          </div>
 
-            {/* 5 Radial Spokes from Center Hub to each Book Medallion */}
-            {LIBRARY_BOOKS.map((book) => {
-              const isSelected = book.id === activeBook.id;
-              return (
-                <line
-                  key={`spoke-${book.id}`}
-                  x1="50"
-                  y1="50"
-                  x2={book.spokeX}
-                  y2={book.spokeY}
-                  stroke={isSelected ? '#064E3B' : '#C9B794'}
-                  strokeWidth={isSelected ? '0.68' : '0.35'}
-                  strokeOpacity={isSelected ? '0.82' : '0.7'}
-                />
-              );
-            })}
-          </svg>
-
-          {/* Center Round Table Hub: Islamic Emblem + Highlighted Book Summary & Open CTA */}
+          {/* True Circular Round Table Container scaled to fit above the fold on mobile & desktop */}
           <div
-            dir={dir}
-            className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-[114px] h-[114px] sm:w-[216px] sm:h-[216px] md:w-[244px] md:h-[244px] rounded-full bg-[#FBF6EC] border-2 border-[#064E3B] ring-1 ring-[#B45309]/50 ring-offset-2 ring-offset-[#FBF6EC] shadow-[0_12px_30px_-14px_rgba(6,78,59,0.35)] flex flex-col items-center justify-center text-center px-2.5 sm:px-5 py-2 sm:py-4 transition-colors"
+            dir="ltr"
+            className="relative mx-auto w-full max-w-[276px] sm:max-w-[356px] lg:max-w-[368px] xl:max-w-[398px] aspect-square select-none"
           >
-            <IslamicStarCrest className="w-5 h-5 sm:w-7 sm:h-7 shrink-0 mb-0.5 sm:mb-1" />
-
-            <span
-              lang="ar"
-              dir="rtl"
-              className="font-quran text-[11px] sm:text-sm md:text-base text-[#064E3B] font-semibold leading-snug line-clamp-1"
+            {/* Decorative Archival Round Table Surface & Radial Spokes */}
+            <svg
+              viewBox="0 0 100 100"
+              aria-hidden="true"
+              className="absolute inset-0 w-full h-full pointer-events-none"
             >
-              {activeBook.arabicSubtitle}
-            </span>
+              <circle cx="50" cy="50" r="48.6" fill="#F5ECD9" fillOpacity="0.48" />
+              <circle
+                cx="50"
+                cy="50"
+                r="48.6"
+                fill="none"
+                stroke="#064E3B"
+                strokeOpacity="0.35"
+                strokeWidth="0.45"
+              />
+              <circle
+                cx="50"
+                cy="50"
+                r="46.9"
+                fill="none"
+                stroke="#B45309"
+                strokeOpacity="0.4"
+                strokeWidth="0.28"
+              />
+              <circle
+                cx="50"
+                cy="50"
+                r="36"
+                fill="none"
+                stroke="#C9B794"
+                strokeWidth="0.45"
+                strokeDasharray="1.4 1.4"
+              />
+              <circle
+                cx="50"
+                cy="50"
+                r="22.5"
+                fill="none"
+                stroke="#B45309"
+                strokeOpacity="0.32"
+                strokeWidth="0.28"
+              />
 
-            {/* Mobile compact title inside center medallion (tap center to open highlighted book) */}
-            <button
-              type="button"
-              onClick={() => onOpenBook(activeBook.id)}
-              className="sm:hidden mt-0.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 rounded-md px-1"
+              {LIBRARY_BOOKS.map((book) => {
+                const isSelected = book.id === activeBook.id;
+                return (
+                  <line
+                    key={`spoke-${book.id}`}
+                    x1="50"
+                    y1="50"
+                    x2={book.spokeX}
+                    y2={book.spokeY}
+                    stroke={isSelected ? '#064E3B' : '#C9B794'}
+                    strokeWidth={isSelected ? '0.68' : '0.35'}
+                    strokeOpacity={isSelected ? '0.82' : '0.7'}
+                  />
+                );
+              })}
+            </svg>
+
+            {/* Center Round Table Hub */}
+            <div
+              dir={dir}
+              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-[98px] h-[98px] sm:w-[136px] sm:h-[136px] lg:w-[144px] lg:h-[144px] xl:w-[152px] xl:h-[152px] rounded-full bg-[#FBF6EC] border-2 border-[#064E3B] ring-1 ring-[#B45309]/50 ring-offset-2 ring-offset-[#FBF6EC] shadow-[0_10px_24px_-12px_rgba(6,78,59,0.35)] flex flex-col items-center justify-center text-center px-2 sm:px-3 py-1.5 sm:py-2 transition-colors"
             >
+              <IslamicStarCrest className="w-4 h-4 sm:w-5 sm:h-5 shrink-0 mb-0.5" />
+
               <span
-                className={`block font-black text-[#1C1917] leading-tight ${
-                  isUrdu ? 'text-[14px] leading-[1.6]' : 'text-[11px]'
-                }`}
+                lang="ar"
+                dir="rtl"
+                className="font-quran text-[9.5px] sm:text-[11px] xl:text-xs text-[#064E3B] font-semibold leading-snug line-clamp-1"
               >
-                {activeShortTitle}
+                {activeBook.arabicSubtitle}
               </span>
-              <span className="block text-[9.5px] font-bold text-[#064E3B] mt-0.5">
-                {isUrdu ? 'کھولیں' : isHindi ? 'खोलें' : 'Open'}
-              </span>
-            </button>
-
-            {/* Tablet / Desktop Full Center Preview + Direct Open CTA */}
-            <div className="hidden sm:flex flex-col items-center mt-1 space-y-1.5">
-              <h2
-                className={`font-black text-[#1C1917] line-clamp-1 ${
-                  isUrdu
-                    ? 'text-xl md:text-2xl leading-[1.65]'
-                    : 'text-sm md:text-base leading-snug'
-                }`}
-              >
-                {activeShortTitle}
-              </h2>
-
-              <p
-                className={`text-[#57534E] line-clamp-2 max-w-[180px] md:max-w-[200px] ${
-                  isUrdu
-                    ? 'text-sm leading-[1.85]'
-                    : 'text-[11.5px] md:text-xs leading-relaxed'
-                }`}
-              >
-                {activeDesc}
-              </p>
 
               <button
                 type="button"
                 onClick={() => onOpenBook(activeBook.id)}
-                className="min-h-[36px] md:min-h-[40px] px-3.5 md:px-4 rounded-full bg-[#064E3B] hover:bg-emerald-950 text-white inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shadow-xs focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 focus-visible:ring-offset-2"
+                className="mt-0.5 flex flex-col items-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-700 rounded-md px-1"
               >
-                <span className={isUrdu ? 'text-base leading-none' : ''}>
-                  {isUrdu ? 'کتاب کھولیں' : isHindi ? 'किताब खोलें' : 'Open Book'}
-                </span>
-                <ArrowRight
-                  className={`w-3.5 h-3.5 shrink-0 ${isUrdu ? 'rotate-180' : ''}`}
-                />
-              </button>
-            </div>
-          </div>
-
-          {/* 5 Circular Book Folder Medallions evenly orbiting the Round Table */}
-          {LIBRARY_BOOKS.map((book) => {
-            const Icon = book.icon;
-            const isSelected = book.id === activeBook.id;
-            const shortTitle = isUrdu
-              ? book.shortTitleUr
-              : isHindi
-                ? book.shortTitleHi
-                : book.shortTitleEn;
-            const fullTitle = isUrdu ? book.titleUr : isHindi ? book.titleHi : book.titleEn;
-
-            return (
-              <button
-                key={book.id}
-                type="button"
-                dir={dir}
-                aria-label={fullTitle}
-                onMouseEnter={() => setActiveBookId(book.id)}
-                onFocus={() => setActiveBookId(book.id)}
-                onClick={() => {
-                  setActiveBookId(book.id);
-                  onOpenBook(book.id);
-                }}
-                className={`group absolute -translate-x-1/2 -translate-y-1/2 z-20 ${book.positionClass} w-[86px] h-[86px] sm:w-[134px] sm:h-[134px] md:w-[148px] md:h-[148px] rounded-full flex flex-col items-center justify-center text-center px-1.5 sm:px-3 transition-transform duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B] focus-visible:ring-offset-2 ${
-                  isSelected
-                    ? 'bg-[#FFFDF9] border-2 border-[#064E3B] shadow-[0_12px_26px_-10px_rgba(6,78,59,0.4)] scale-[1.04]'
-                    : 'bg-[#FFFDF9] border border-[#C9B794] hover:border-[#064E3B] shadow-xs hover:shadow-md hover:scale-[1.04]'
-                }`}
-              >
-                {/* Book Index Number (visible on sm+) */}
-                <span className="hidden sm:block font-mono text-[10px] font-black tracking-widest text-[#B45309] mb-1 leading-none">
-                  {book.number}
-                </span>
-
-                {/* Circular Icon Disc */}
                 <span
-                  className={`w-7 h-7 sm:w-10 sm:h-10 md:w-11 md:h-11 rounded-full ${book.accentBg} ${book.accentText} flex items-center justify-center shrink-0 shadow-xs mb-1 sm:mb-1.5 transition-transform duration-150 group-hover:scale-105`}
-                >
-                  <Icon className="w-3.5 h-3.5 sm:w-5 sm:h-5" />
-                </span>
-
-                {/* Book Folder Title */}
-                <span
-                  className={`font-black text-[#1C1917] group-hover:text-[#064E3B] transition-colors line-clamp-2 ${
+                  className={`block font-black text-[#1C1917] leading-tight line-clamp-1 ${
                     isUrdu
-                      ? 'text-[12.5px] sm:text-base md:text-lg leading-[1.6]'
-                      : isHindi
-                        ? 'text-[10px] sm:text-xs md:text-[13px] leading-tight'
-                        : 'text-[10px] sm:text-xs md:text-[13px] leading-tight'
+                      ? 'text-[12.5px] sm:text-[15px] xl:text-base leading-[1.45]'
+                      : 'text-[10.5px] sm:text-xs xl:text-[13px]'
                   }`}
                 >
-                  {shortTitle}
+                  {activeShortTitle}
+                </span>
+                <span className="mt-1 hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-[#064E3B] hover:bg-emerald-950 text-white text-[10px] font-bold transition-colors whitespace-nowrap">
+                  <span>
+                    {isUrdu ? 'کھولیں' : isHindi ? 'खोलें' : 'Open'}
+                  </span>
+                  <ArrowRight
+                    className={`w-2.5 h-2.5 shrink-0 ${isUrdu ? 'rotate-180' : ''}`}
+                  />
+                </span>
+                <span className="sm:hidden text-[9px] font-bold text-[#064E3B] mt-0.5">
+                  {isUrdu ? 'کھولیں' : isHindi ? 'खोलें' : 'Open'}
                 </span>
               </button>
-            );
-          })}
-        </div>
+            </div>
 
-        {/* Focused Book Archival Summary Strip (provides full summary + prev/next browse on mobile, clean metadata bar on desktop) */}
-        <div className="mt-5 sm:mt-6 pt-4 border-t border-[#D8C9AA] max-w-2xl mx-auto">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-            <div className="space-y-1 min-w-0 text-center sm:text-start">
-              <div className="flex items-center justify-center sm:justify-start gap-2 text-xs font-bold text-[#064E3B]">
-                <span className="font-mono tabular-nums">{activeBook.number}</span>
-                <span aria-hidden="true" className="text-[#B45309]/70">
+            {/* 6 Circular Book Folder Medallions evenly orbiting the Round Table */}
+            {LIBRARY_BOOKS.map((book) => {
+              const Icon = book.icon;
+              const isSelected = book.id === activeBook.id;
+              const shortTitle = isUrdu
+                ? book.shortTitleUr
+                : isHindi
+                  ? book.shortTitleHi
+                  : book.shortTitleEn;
+              const fullTitle = isUrdu ? book.titleUr : isHindi ? book.titleHi : book.titleEn;
+
+              return (
+                <button
+                  key={book.id}
+                  type="button"
+                  dir={dir}
+                  aria-label={fullTitle}
+                  onMouseEnter={() => setActiveBookId(book.id)}
+                  onFocus={() => setActiveBookId(book.id)}
+                  onClick={() => {
+                    setActiveBookId(book.id);
+                    onOpenBook(book.id);
+                  }}
+                  className={`group absolute -translate-x-1/2 -translate-y-1/2 z-20 ${book.positionClass} w-[74px] h-[74px] sm:w-[96px] sm:h-[96px] lg:w-[100px] lg:h-[100px] xl:w-[106px] xl:h-[106px] rounded-full flex flex-col items-center justify-center text-center px-1 sm:px-2 transition-transform duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B] focus-visible:ring-offset-2 ${
+                    isSelected
+                      ? 'bg-[#FFFDF9] border-2 border-[#064E3B] shadow-[0_10px_22px_-10px_rgba(6,78,59,0.4)] scale-[1.04]'
+                      : 'bg-[#FFFDF9] border border-[#C9B794] hover:border-[#064E3B] shadow-xs hover:shadow-md hover:scale-[1.04]'
+                  }`}
+                >
+                  <span className="hidden sm:block font-mono text-[8.5px] font-black tracking-widest text-[#B45309] mb-0.5 leading-none">
+                    {book.number}
+                  </span>
+
+                  <span
+                    className={`w-6 h-6 sm:w-8 sm:h-8 rounded-full ${book.accentBg} ${book.accentText} flex items-center justify-center shrink-0 shadow-xs mb-0.5 sm:mb-1 transition-transform duration-150 group-hover:scale-105`}
+                  >
+                    <Icon className="w-3 h-3 sm:w-4 sm:h-4" />
+                  </span>
+
+                  <span
+                    className={`font-black text-[#1C1917] group-hover:text-[#064E3B] transition-colors line-clamp-2 ${
+                      isUrdu
+                        ? 'text-[10.5px] sm:text-[13px] leading-[1.35]'
+                        : isHindi
+                          ? 'text-[9px] sm:text-[10.5px] leading-[1.15]'
+                          : 'text-[9px] sm:text-[10.5px] leading-[1.15]'
+                    }`}
+                  >
+                    {shortTitle}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Compact Focused Book Archival Summary Strip */}
+          <div className="mt-2 pt-2 border-t border-[#D8C9AA] flex items-center justify-between gap-2">
+            <div className="min-w-0 flex-1 text-start">
+              <div className="flex items-center gap-1.5 text-[11px] sm:text-xs font-bold text-[#064E3B] min-w-0">
+                <span className="font-mono tabular-nums shrink-0">{activeBook.number}</span>
+                <span aria-hidden="true" className="text-[#B45309]/70 shrink-0">
                   ·
                 </span>
-                <span className={isUrdu ? 'text-lg leading-[1.6]' : 'text-sm'}>
+                <span
+                  className={`truncate ${
+                    isUrdu ? 'text-[14px] leading-[1.5]' : 'text-[11.5px] sm:text-xs'
+                  }`}
+                >
                   {activeTitle}
                 </span>
               </div>
-              <p
-                className={`sm:hidden text-[#57534E] ${
-                  isUrdu ? 'text-base leading-[2.0]' : 'text-xs leading-relaxed'
-                }`}
-              >
-                {activeDesc}
+              <p className="text-[10px] sm:text-[11px] font-medium text-[#6B5B45] truncate">
+                {activeMeta} · <span className="hidden sm:inline">{activeDesc}</span>
               </p>
-              <p className="text-xs font-semibold text-[#6B5B45]">{activeMeta}</p>
             </div>
 
-            {/* Compact Prev / Next + Open Controls */}
-            <div className="flex items-center justify-center gap-2 shrink-0">
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
                 onClick={() => handleCycleBook(-1)}
                 aria-label={isUrdu ? 'پچھلی کتاب' : isHindi ? 'पिछली किताब' : 'Previous book'}
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#F5ECD9] hover:bg-[#EDE0C6] border border-[#D8C9AA] text-[#064E3B] flex items-center justify-center transition-colors cursor-pointer"
+                className="min-w-[34px] min-h-[34px] rounded-lg bg-[#F5ECD9] hover:bg-[#EDE0C6] border border-[#D8C9AA] text-[#064E3B] flex items-center justify-center transition-colors cursor-pointer"
               >
-                <ChevronLeft className={`w-4 h-4 ${isUrdu ? 'rotate-180' : ''}`} />
+                <ChevronLeft className={`w-3.5 h-3.5 ${isUrdu ? 'rotate-180' : ''}`} />
               </button>
 
               <button
                 type="button"
                 onClick={() => onOpenBook(activeBook.id)}
-                className="min-h-[44px] px-4 rounded-xl bg-[#064E3B] hover:bg-emerald-950 text-white inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold transition-colors cursor-pointer whitespace-nowrap"
+                className="min-h-[34px] px-2.5 sm:px-3 rounded-lg bg-[#064E3B] hover:bg-emerald-950 text-white inline-flex items-center gap-1 text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap"
               >
-                <span className={isUrdu ? 'text-lg leading-none' : ''}>
-                  {isUrdu ? 'کتاب کھولیں' : isHindi ? 'किताब खोलें' : 'Open Book'}
+                <span className={isUrdu ? 'text-sm leading-none' : ''}>
+                  {isUrdu ? 'کھولیں' : isHindi ? 'खोलें' : 'Open'}
                 </span>
-                <ArrowRight className={`w-4 h-4 shrink-0 ${isUrdu ? 'rotate-180' : ''}`} />
+                <ArrowRight className={`w-3 h-3 shrink-0 ${isUrdu ? 'rotate-180' : ''}`} />
               </button>
 
               <button
                 type="button"
                 onClick={() => handleCycleBook(1)}
                 aria-label={isUrdu ? 'اگلی کتاب' : isHindi ? 'अगली किताब' : 'Next book'}
-                className="min-w-[44px] min-h-[44px] rounded-xl bg-[#F5ECD9] hover:bg-[#EDE0C6] border border-[#D8C9AA] text-[#064E3B] flex items-center justify-center transition-colors cursor-pointer"
+                className="min-w-[34px] min-h-[34px] rounded-lg bg-[#F5ECD9] hover:bg-[#EDE0C6] border border-[#D8C9AA] text-[#064E3B] flex items-center justify-center transition-colors cursor-pointer"
               >
-                <ChevronRight className={`w-4 h-4 ${isUrdu ? 'rotate-180' : ''}`} />
+                <ChevronRight className={`w-3.5 h-3.5 ${isUrdu ? 'rotate-180' : ''}`} />
               </button>
             </div>
           </div>
         </div>
       </div>
+
+      {/* Mobile / Tablet Section Previews directly beneath the 6-book wheel */}
+      {sectionPreviews && (
+        <div className="lg:hidden mt-2.5 no-print">{sectionPreviews}</div>
+      )}
     </section>
   );
 };

@@ -11,7 +11,6 @@ import { Loader2, Lock, ShoppingBag, Newspaper, RefreshCw, Sparkles } from 'luci
 import { useMandatoryAppUpdate } from './hooks/useMandatoryAppUpdate';
 import { MandatoryUpdateModal } from './components/MandatoryUpdateModal';
 import { PrayerAlertProvider } from './context/PrayerAlertContext';
-import { CustomizableIslamicClock } from './components/CustomizableIslamicClock';
 import { LibraryBookId, LibraryHomeShowcase } from './components/LibraryHomeShowcase';
 import { StartupPermissionPrompt } from './components/StartupPermissionPrompt';
 import { hasActiveCtetSession } from './lib/ctet/sessionStorage';
@@ -21,6 +20,7 @@ import { MandatoryInstallGate } from './components/MandatoryInstallGate';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { applyGlobalFontScale, loadGlobalFontScale } from './lib/fontScale';
+import { FloatingApkDownloadButton } from './components/FloatingApkDownloadButton';
 
 const CHUNK_RELOAD_GUARD_KEY = 'hisab_chunk_reload_guard_ts';
 
@@ -911,74 +911,69 @@ export const App: React.FC = () => {
         );
       }
 
-      // Main Home Page: Slim Clock Bar at Top -> Daily Hadith Masthead + 5-Book Showcase -> Quick Links
-      return (
-        <div className="space-y-6">
-          <CustomizableIslamicClock slimBar />
-
-          <LibraryHomeShowcase
-            onOpenBook={openLibraryBook}
-            onOpenCalendar={() => navigateToTab('calendar')}
-          />
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 no-print">
-            <button
-              type="button"
-              onClick={() => navigateToTab('community_news')}
-              className="min-h-[56px] px-4 py-3 rounded-2xl bg-white hover:bg-emerald-50/70 border border-slate-200 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-xl bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
-                  <Newspaper className="w-4 h-4" />
-                </span>
-                <span className="min-w-0">
-                  <span className="text-sm font-black text-slate-900 block truncate">
-                    {language === 'ur'
-                      ? 'کمیونٹی پوسٹس اور اردو نیوز'
-                      : language === 'hi'
-                        ? 'कम्युनिटी पोस्ट्स व लाइव उर्दू न्यूज़'
-                        : 'Community Posts & Urdu News'}
-                  </span>
-                  <span className="text-xs text-slate-500 block truncate">
-                    {language === 'ur'
-                      ? 'اپنے نام سے پوسٹر و پوسٹ شیئر کریں'
-                      : language === 'hi'
-                        ? 'फ़ोटो/पोस्टर शेयर करें और ताज़ा उर्दू ख़बरें पढ़ें'
-                        : 'Share posters & read live Urdu journalism'}
-                  </span>
-                </span>
+      // Main Home Page: Single-Screen Cockpit (Date/Time/Hijri in Header -> Hadith + 6-Book Wheel + Previews)
+      const sectionPreviews = (
+        <div className="grid grid-cols-2 lg:grid-cols-1 gap-2 no-print">
+          <button
+            type="button"
+            onClick={() => navigateToTab('community_news')}
+            className="min-h-[52px] px-3 py-2 rounded-xl bg-white hover:bg-emerald-50/70 border border-[#D8C9AA] flex items-center gap-2.5 text-start transition-colors cursor-pointer"
+          >
+            <span className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-800 flex items-center justify-center shrink-0">
+              <Newspaper className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="text-[11.5px] sm:text-xs font-black text-slate-900 block truncate">
+                {language === 'ur'
+                  ? 'کمیونٹی و اردو نیوز'
+                  : language === 'hi'
+                    ? 'कम्युनिटी व उर्दू न्यूज़'
+                    : 'Community & News'}
               </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => navigateToTab('shopping')}
-              className="min-h-[56px] px-4 py-3 rounded-2xl bg-white hover:bg-emerald-50/70 border border-slate-200 flex items-center justify-between gap-3 text-start transition-colors cursor-pointer"
-            >
-              <span className="flex items-center gap-3 min-w-0">
-                <span className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
-                  <ShoppingBag className="w-4 h-4" />
-                </span>
-                <span className="min-w-0">
-                  <span className="text-sm font-black text-slate-900 block truncate">
-                    {language === 'ur'
-                      ? 'شاپنگ اسٹور'
-                      : language === 'hi'
-                        ? 'शॉपिंग स्टोर (सीधा प्रवेश)'
-                        : 'Shopping Store'}
-                  </span>
-                  <span className="text-xs text-slate-500 block truncate">
-                    {language === 'ur'
-                      ? 'بغیر لاگ ان کے آرڈر اور مصنوعات دیکھیں'
-                      : language === 'hi'
-                        ? 'बिना लॉगिन के उत्पाद देखें और ऑर्डर करें'
-                        : 'Browse Islamic products & order directly'}
-                  </span>
-                </span>
+              <span className="text-[10px] sm:text-[11px] text-slate-500 block truncate">
+                {language === 'ur'
+                  ? 'پوسٹ شیئر کریں اور خبریں پڑھیں'
+                  : language === 'hi'
+                    ? 'पोस्ट शेयर करें व ताज़ा ख़बरें'
+                    : 'Posters & live Urdu news'}
               </span>
-            </button>
-          </div>
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => navigateToTab('shopping')}
+            className="min-h-[52px] px-3 py-2 rounded-xl bg-white hover:bg-emerald-50/70 border border-[#D8C9AA] flex items-center gap-2.5 text-start transition-colors cursor-pointer"
+          >
+            <span className="w-8 h-8 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+              <ShoppingBag className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="text-[11.5px] sm:text-xs font-black text-slate-900 block truncate">
+                {language === 'ur'
+                  ? 'شاپنگ اسٹور'
+                  : language === 'hi'
+                    ? 'शॉपिंग स्टोर'
+                    : 'Shopping Store'}
+              </span>
+              <span className="text-[10px] sm:text-[11px] text-slate-500 block truncate">
+                {language === 'ur'
+                  ? 'مصنوعات دیکھیں اور آرڈر کریں'
+                  : language === 'hi'
+                    ? 'उत्पाद देखें व सीधा ऑर्डर करें'
+                    : 'Islamic products & orders'}
+              </span>
+            </span>
+          </button>
         </div>
+      );
+
+      return (
+        <LibraryHomeShowcase
+          onOpenBook={openLibraryBook}
+          onOpenCalendar={() => navigateToTab('calendar')}
+          sectionPreviews={sectionPreviews}
+        />
       );
     }
 
@@ -1256,8 +1251,10 @@ export const App: React.FC = () => {
 
         {/* Active Module Viewport */}
         <main
-          className={`flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 lg:px-8 py-4 sm:py-6 ${
-            activeTab === 'hadith' && activeLibraryBook === null ? 'pb-36' : 'pb-16'
+          className={`flex-1 max-w-7xl w-full mx-auto px-2.5 sm:px-5 lg:px-6 ${
+            activeTab === 'hadith' && activeLibraryBook === null
+              ? 'py-2 sm:py-3 pb-32 sm:pb-28'
+              : 'py-4 sm:py-6 pb-16'
           }`}
         >
           {hasFinancialAccess &&
@@ -1296,12 +1293,15 @@ export const App: React.FC = () => {
 
         {/* Bottom Navigation Bar + Instant AI Bar Directly Above All 8 Folders */}
         {activeTab === 'hadith' && activeLibraryBook === null ? (
-          <BottomFolderNav
-            activeTab={activeTab}
-            onSelectTab={handleSelectFolder}
-            onLogout={() => void handleLogout()}
-            onOpenAi={openInstantAi}
-          />
+          <>
+            <FloatingApkDownloadButton />
+            <BottomFolderNav
+              activeTab={activeTab}
+              onSelectTab={handleSelectFolder}
+              onLogout={() => void handleLogout()}
+              onOpenAi={openInstantAi}
+            />
+          </>
         ) : (
           <button
             type="button"
