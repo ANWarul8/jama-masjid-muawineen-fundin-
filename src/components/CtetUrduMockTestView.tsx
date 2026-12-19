@@ -1378,191 +1378,7 @@ export const CtetUrduMockTestView: React.FC<CtetUrduMockTestViewProps> = ({
     };
 
     return (
-      <div dir={uiDir} className="max-w-6xl mx-auto px-3 sm:px-6 pb-10 pt-2 space-y-6">
-        {/* Clean Institutional Header & Controls */}
-        <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
-            <div className="space-y-2 max-w-3xl">
-              <p className="text-xs font-semibold text-emerald-700 tracking-tight tabular-nums">
-                {isUrdu
-                  ? `سی بی ایس ای سی ٹی ای ٹی پورٹل · 2019–2026 پی وائی کیو · کل ${totalAllPapers} ماک ٹیسٹ`
-                  : isHindi
-                    ? `CBSE CTET पोर्टल · 2019–2026 PYQ व फुल पेपर · कुल ${totalAllPapers} मॉक टेस्ट`
-                    : `CBSE CTET Portal · 2019–2026 PYQ & Full Papers · ${totalAllPapers} Mock Tests`}
-              </p>
-              <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight text-balance">
-                {isUrdu
-                  ? 'CTET مکمل ماک ٹیسٹ اور اردو-ہندی PYQ پورٹل'
-                  : isHindi
-                    ? 'CTET ऑनलाइन मॉक टेस्ट एवं उर्दू–हिन्दी PYQ पोर्टल'
-                    : 'CTET Online Mock Test & Urdu–Hindi PYQ Portal'}
-              </h1>
-              <p className="text-sm text-slate-600 leading-relaxed">
-                {isUrdu
-                  ? 'اب تک کے 2019–2026 اردو-ہندی PYQ ماک ٹیسٹ (30 اور 60 سوالات، پیپر 1 و پیپر 2)، ہارڈ SST سیٹس، اور 2026 و 2024 کے مکمل 150 سوالوں والے امتحانات الگ الگ فولڈرز میں منظم ہیں۔'
-                  : isHindi
-                    ? 'अब तक के 2019–2026 उर्दू–हिन्दी PYQ मॉक टेस्ट (30 व 60 प्रश्न, पेपर 1 व पेपर 2), Hard SST चैलेंज सेट और 2026 व 2024 के पूर्ण 150-प्रश्नीय पेपर अलग-अलग फ़ोल्डरों में व्यवस्थित हैं।'
-                    : 'Organized into dedicated folders: 2019–2026 Urdu–Hindi PYQ mock tests (30-Q & 60-Q for Paper 1 & Paper 2), zero-repeat Hard SST sets, and complete 150-question 2026 & 2024 archives.'}
-              </p>
-            </div>
-
-            {/* Summary Metrics Strip (Unboxed clean tabular typography) */}
-            <div className="grid grid-cols-3 gap-4 border-t lg:border-t-0 lg:border-s border-slate-200 pt-4 lg:pt-0 lg:ps-6 shrink-0">
-              <div>
-                <div className="text-2xl font-black text-slate-900 tabular-nums">
-                  {totalAllPapers}
-                </div>
-                <div className="text-xs text-slate-500">
-                  {isUrdu ? 'کل ٹیسٹ' : isHindi ? 'कुल टेस्ट' : 'Total Tests'}
-                </div>
-              </div>
-              <div>
-                <div className="text-2xl font-black text-emerald-700 tabular-nums">
-                  {langPyqCount}
-                </div>
-                <div className="text-xs text-slate-500">
-                  {isUrdu ? 'اردو-ہندی PYQ' : isHindi ? 'उर्दू-हिन्दी PYQ' : 'Urdu-Hindi PYQ'}
-                </div>
-              </div>
-              <div>
-                <div className="text-2xl font-black text-slate-900 tabular-nums">2019–26</div>
-                <div className="text-xs text-slate-500">
-                  {isUrdu ? 'PYQ کوریج' : isHindi ? 'PYQ कवरेज' : 'PYQ Span'}
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Mode + Medium Controls */}
-          <div className="mt-6 pt-5 border-t border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            {/* Test Mode Switch */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-slate-500 me-1">
-                {isUrdu ? 'ٹیسٹ موڈ:' : isHindi ? 'टेस्ट मोड:' : 'Test Mode:'}
-              </span>
-              <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setSelectedMode('timed_cbt')}
-                  className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                    selectedMode === 'timed_cbt'
-                      ? 'bg-emerald-700 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Clock className="w-3.5 h-3.5" />
-                  {isUrdu
-                    ? 'آن لائن CBT (ٹائمر موڈ)'
-                    : isHindi
-                      ? 'ऑनलाइन CBT (टाइमर)'
-                      : 'Online CBT (Timed)'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedMode('practice')}
-                  className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                    selectedMode === 'practice'
-                      ? 'bg-emerald-700 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <BookOpen className="w-3.5 h-3.5" />
-                  {isUrdu
-                    ? 'پریکٹس موڈ (فوری وضاحت)'
-                    : isHindi
-                      ? 'प्रैक्टिस (तुरंत व्याख्या)'
-                      : 'Practice (Instant Explanation)'}
-                </button>
-              </div>
-            </div>
-
-            {/* Core Subject Language Switch */}
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-xs font-semibold text-slate-500 flex items-center gap-1">
-                <Languages className="w-3.5 h-3.5" />
-                {isUrdu ? 'میڈیم:' : isHindi ? 'माध्यम:' : 'Medium:'}
-              </span>
-              <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200">
-                {(
-                  [
-                    { id: 'bilingual', label: 'हिन्दी + English' },
-                    { id: 'hi', label: 'केवल हिन्दी' },
-                    { id: 'en', label: 'English Only' },
-                  ] as const
-                ).map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setDisplayMedium(opt.id)}
-                    className={`min-h-[38px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                      displayMedium === opt.id
-                        ? 'bg-white text-slate-900 shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-
-          {/* Language I & II Order Selector (shown on Root, Year, and Urdu–Hindi PYQ folders) */}
-          {selectedRootFolder !== 'hard_sst' && (
-            <div className="mt-4 pt-4 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-              <div className="space-y-0.5">
-                <div className="text-xs font-black text-slate-900 tabular-nums">
-                  {isUrdu
-                    ? 'زبان اول (Language I) اور زبان دوم (Language II) کی ترتیب منتخب کریں:'
-                    : isHindi
-                      ? 'भाषा I (Language I) व भाषा II (Language II) का क्रम चुनें:'
-                      : 'Select Language I & Language II Order:'}
-                </div>
-                <div className="text-[11px] text-slate-500">
-                  {isUrdu
-                    ? 'CBSE پیٹرن: زبان I (1 نثر + 1 نظم + 15 تدریس) · زبان II (2 نثری اقتباسات + 15 تدریس)'
-                    : isHindi
-                      ? 'CBSE पैटर्न: भाषा I (1 गद्यांश + 1 काव्यांश + 15 शिक्षणशास्त्र) · भाषा II (2 गद्यांश + 15 शिक्षणशास्त्र)'
-                      : 'Official CBSE Pattern: Lang I (1 Prose + 1 Poetry + 15 Pedagogy) · Lang II (2 Prose + 15 Pedagogy)'}
-                </div>
-              </div>
-
-              <div className="inline-flex flex-col sm:flex-row p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setLanguageOrder('ur_hi')}
-                  className={`min-h-[42px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer text-start sm:text-center whitespace-nowrap ${
-                    languageOrder === 'ur_hi'
-                      ? 'bg-emerald-700 text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-900'
-                  }`}
-                >
-                  {isUrdu
-                    ? 'اردو زبان I + ہندی زبان II'
-                    : isHindi
-                      ? 'उर्दू भाषा I + हिन्दी भाषा II'
-                      : 'Urdu Lang I + Hindi Lang II'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setLanguageOrder('hi_ur')}
-                  className={`min-h-[42px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer text-start sm:text-center whitespace-nowrap ${
-                    languageOrder === 'hi_ur'
-                      ? 'bg-emerald-700 text-white shadow-xs'
-                      : 'text-slate-700 hover:text-slate-900'
-                  }`}
-                >
-                  {isUrdu
-                    ? 'ہندی زبان I + اردو زبان II'
-                    : isHindi
-                      ? 'हिन्दी भाषा I + उर्दू भाषा II'
-                      : 'Hindi Lang I + Urdu Lang II'}
-                </button>
-              </div>
-            </div>
-          )}
-        </section>
-
+      <div dir={uiDir} className="max-w-6xl mx-auto px-3 sm:px-6 pb-10 pt-2 space-y-5 sm:space-y-6">
         {/* Folder Breadcrumb & Step-Back Bar (when inside any folder) */}
         {selectedRootFolder !== null && (
           <nav
@@ -1643,7 +1459,7 @@ export const CtetUrduMockTestView: React.FC<CtetUrduMockTestViewProps> = ({
           </nav>
         )}
 
-        {/* LEVEL 1: ROOT CTET SQUARE ("CHAKOR") FOLDERS (2x2 Mobile · 4-Col Desktop) */}
+        {/* LEVEL 1: ROOT CTET SQUARE ("CHAKOR") FOLDERS AT THE VERY TOP (2x2 Mobile · 4-Col Desktop) */}
         {selectedRootFolder === null && (
           <section className="space-y-3.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2 pb-2 border-b border-slate-200">
@@ -1847,6 +1663,197 @@ export const CtetUrduMockTestView: React.FC<CtetUrduMockTestViewProps> = ({
                   </div>
                 </div>
               </button>
+            </div>
+          </section>
+        )}
+
+        {/* Configuration Selectors (directly below folders on root, and directly above test lists in sub-folders) */}
+        <section className="bg-white border border-slate-200 rounded-2xl p-4 sm:p-5">
+          {/* Mode + Medium Controls */}
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            {/* Test Mode Switch */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-500 me-1">
+                {isUrdu ? 'ٹیسٹ موڈ:' : isHindi ? 'टेस्ट मोड:' : 'Test Mode:'}
+              </span>
+              <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200">
+                <button
+                  type="button"
+                  onClick={() => setSelectedMode('timed_cbt')}
+                  className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                    selectedMode === 'timed_cbt'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Clock className="w-3.5 h-3.5" />
+                  {isUrdu
+                    ? 'آن لائن CBT (ٹائمر موڈ)'
+                    : isHindi
+                      ? 'ऑनलाइन CBT (टाइमर)'
+                      : 'Online CBT (Timed)'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedMode('practice')}
+                  className={`min-h-[40px] px-3.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                    selectedMode === 'practice'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5" />
+                  {isUrdu
+                    ? 'پریکٹس موڈ (فوری وضاحت)'
+                    : isHindi
+                      ? 'प्रैक्टिस (तुरंत व्याख्या)'
+                      : 'Practice (Instant Explanation)'}
+                </button>
+              </div>
+            </div>
+
+            {/* Core Subject Language Switch */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-slate-500 flex items-center gap-1">
+                <Languages className="w-3.5 h-3.5" />
+                {isUrdu ? 'میڈیم:' : isHindi ? 'माध्यम:' : 'Medium:'}
+              </span>
+              <div className="inline-flex flex-wrap p-1 rounded-xl bg-slate-100 border border-slate-200">
+                {(
+                  [
+                    { id: 'bilingual', label: 'हिन्दी + English' },
+                    { id: 'hi', label: 'केवल हिन्दी' },
+                    { id: 'en', label: 'English Only' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDisplayMedium(opt.id)}
+                    className={`min-h-[38px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      displayMedium === opt.id
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Language I & II Order Selector (shown on Root, Year, and Urdu–Hindi PYQ folders) */}
+          {selectedRootFolder !== 'hard_sst' && (
+            <div className="mt-4 pt-4 border-t border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <div className="text-xs font-black text-slate-900 tabular-nums">
+                  {isUrdu
+                    ? 'زبان اول (Language I) اور زبان دوم (Language II) کی ترتیب منتخب کریں:'
+                    : isHindi
+                      ? 'भाषा I (Language I) व भाषा II (Language II) का क्रम चुनें:'
+                      : 'Select Language I & Language II Order:'}
+                </div>
+                <div className="text-[11px] text-slate-500">
+                  {isUrdu
+                    ? 'CBSE پیٹرن: زبان I (1 نثر + 1 نظم + 15 تدریس) · زبان II (2 نثری اقتباسات + 15 تدریس)'
+                    : isHindi
+                      ? 'CBSE पैटर्न: भाषा I (1 गद्यांश + 1 काव्यांश + 15 शिक्षणशास्त्र) · भाषा II (2 गद्यांश + 15 शिक्षणशास्त्र)'
+                      : 'Official CBSE Pattern: Lang I (1 Prose + 1 Poetry + 15 Pedagogy) · Lang II (2 Prose + 15 Pedagogy)'}
+                </div>
+              </div>
+
+              <div className="inline-flex flex-col sm:flex-row p-1 rounded-xl bg-slate-100 border border-slate-200 gap-1 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setLanguageOrder('ur_hi')}
+                  className={`min-h-[42px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer text-start sm:text-center whitespace-nowrap ${
+                    languageOrder === 'ur_hi'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  {isUrdu
+                    ? 'اردو زبان I + ہندی زبان II'
+                    : isHindi
+                      ? 'उर्दू भाषा I + हिन्दी भाषा II'
+                      : 'Urdu Lang I + Hindi Lang II'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLanguageOrder('hi_ur')}
+                  className={`min-h-[42px] px-3.5 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer text-start sm:text-center whitespace-nowrap ${
+                    languageOrder === 'hi_ur'
+                      ? 'bg-emerald-700 text-white shadow-xs'
+                      : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  {isUrdu
+                    ? 'ہندی زبان I + اردو زبان II'
+                    : isHindi
+                      ? 'हिन्दी भाषा I + उर्दू भाषा II'
+                      : 'Hindi Lang I + Urdu Lang II'}
+                </button>
+              </div>
+            </div>
+          )}
+        </section>
+
+        {/* Descriptive Hero & Summary Stats Section (always expanded below folders & selectors on root screen) */}
+        {selectedRootFolder === null && (
+          <section className="bg-white border border-slate-200 rounded-2xl p-5 sm:p-7">
+            <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
+              <div className="space-y-2 max-w-3xl">
+                <p className="text-xs font-semibold text-emerald-700 tracking-tight tabular-nums">
+                  {isUrdu
+                    ? `سی بی ایس ای سی ٹی ای ٹی پورٹل · 2019–2026 پی وائی کیو · کل ${totalAllPapers} ماک ٹیسٹ`
+                    : isHindi
+                      ? `CBSE CTET पोर्टल · 2019–2026 PYQ व फुल पेपर · कुल ${totalAllPapers} मॉक टेस्ट`
+                      : `CBSE CTET Portal · 2019–2026 PYQ & Full Papers · ${totalAllPapers} Mock Tests`}
+                </p>
+                <h1 className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight text-balance">
+                  {isUrdu
+                    ? 'CTET مکمل ماک ٹیسٹ اور اردو-ہندی PYQ پورٹل'
+                    : isHindi
+                      ? 'CTET ऑनलाइन मॉक टेस्ट एवं उर्दू–हिन्दी PYQ पोर्टल'
+                      : 'CTET Online Mock Test & Urdu–Hindi PYQ Portal'}
+                </h1>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  {isUrdu
+                    ? 'اب تک کے 2019–2026 اردو-ہندی PYQ ماک ٹیسٹ (30 اور 60 سوالات، پیپر 1 و پیپر 2)، ہارڈ SST سیٹس، اور 2026 و 2024 کے مکمل 150 سوالوں والے امتحانات الگ الگ فولڈرز میں منظم ہیں۔'
+                    : isHindi
+                      ? 'अब तक के 2019–2026 उर्दू–हिन्दी PYQ मॉक टेस्ट (30 व 60 प्रश्न, पेपर 1 व पेपर 2), Hard SST चैलेंज सेट और 2026 व 2024 के पूर्ण 150-प्रश्नीय पेपर अलग-अलग फ़ोल्डरों में व्यवस्थित हैं।'
+                      : 'Organized into dedicated folders: 2019–2026 Urdu–Hindi PYQ mock tests (30-Q & 60-Q for Paper 1 & Paper 2), zero-repeat Hard SST sets, and complete 150-question 2026 & 2024 archives.'}
+                </p>
+              </div>
+
+              {/* Summary Metrics Strip (Unboxed clean tabular typography) */}
+              <div className="grid grid-cols-3 gap-3 sm:gap-4 border-t lg:border-t-0 lg:border-s border-slate-200 pt-4 lg:pt-0 lg:ps-6 shrink-0">
+                <div className="min-w-0">
+                  <div className="text-xl sm:text-2xl font-black text-slate-900 tabular-nums whitespace-nowrap">
+                    {totalAllPapers}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {isUrdu ? 'کل ٹیسٹ' : isHindi ? 'कुल टेस्ट' : 'Total Tests'}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xl sm:text-2xl font-black text-emerald-700 tabular-nums whitespace-nowrap">
+                    {langPyqCount}
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {isUrdu ? 'اردو-ہندی PYQ' : isHindi ? 'उर्दू-हिन्दी PYQ' : 'Urdu-Hindi PYQ'}
+                  </div>
+                </div>
+                <div className="min-w-0">
+                  <div className="text-xl sm:text-2xl font-black text-slate-900 tabular-nums whitespace-nowrap">
+                    2019–26
+                  </div>
+                  <div className="text-xs text-slate-500">
+                    {isUrdu ? 'PYQ کوریج' : isHindi ? 'PYQ कवरेज' : 'PYQ Span'}
+                  </div>
+                </div>
+              </div>
             </div>
           </section>
         )}

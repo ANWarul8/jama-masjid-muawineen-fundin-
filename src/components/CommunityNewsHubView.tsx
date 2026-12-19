@@ -262,7 +262,7 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
   const isUrdu = language === 'ur';
   const isHindi = language === 'hi';
 
-  const [subTab, setSubTab] = useState<HubSubTab>('posts');
+  const [subTab, setSubTab] = useState<HubSubTab>('news');
   const [postFilter, setPostFilter] = useState<PostFilter>('all');
 
   // Author identity (works both with login AND without login)
@@ -702,27 +702,8 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
           )}
         </div>
 
-        {/* Segmented Sub-Tab Switcher */}
+        {/* Segmented Sub-Tab Switcher (Live Urdu News first & default) */}
         <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl bg-emerald-900/70 border border-emerald-800/80">
-          <button
-            type="button"
-            onClick={() => setSubTab('posts')}
-            className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-colors cursor-pointer ${
-              subTab === 'posts'
-                ? 'bg-white text-emerald-950 shadow-xs'
-                : 'text-emerald-100 hover:bg-white/10'
-            }`}
-          >
-            <Users className="w-4 h-4 shrink-0" />
-            <span>
-              {isUrdu
-                ? 'کمیونٹی پوسٹس'
-                : isHindi
-                  ? 'कम्युनिटी पोस्ट्स'
-                  : 'Community Posts'}
-            </span>
-          </button>
-
           <button
             type="button"
             onClick={() => setSubTab('news')}
@@ -739,6 +720,25 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
                 : isHindi
                   ? 'ऑटोमेटेड उर्दू न्यूज़'
                   : 'Live Urdu News'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSubTab('posts')}
+            className={`min-h-[44px] px-3 rounded-xl text-xs sm:text-sm font-black flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+              subTab === 'posts'
+                ? 'bg-white text-emerald-950 shadow-xs'
+                : 'text-emerald-100 hover:bg-white/10'
+            }`}
+          >
+            <Users className="w-4 h-4 shrink-0" />
+            <span>
+              {isUrdu
+                ? 'کمیونٹی پوسٹس'
+                : isHindi
+                  ? 'कम्युनिटी पोस्ट्स'
+                  : 'Community Posts'}
             </span>
           </button>
         </div>
