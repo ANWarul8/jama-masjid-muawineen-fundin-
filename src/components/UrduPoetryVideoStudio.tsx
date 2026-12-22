@@ -1,0 +1,1145 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bookmark,
+  Check,
+  Download,
+  Film,
+  Loader2,
+  Mic,
+  Monitor,
+  Music2,
+  Pause,
+  Play,
+  Search,
+  SkipBack,
+  SkipForward,
+  Smartphone,
+  Square,
+  X,
+} from 'lucide-react';
+import { useMosque } from '../context/MosqueContext';
+import type { PoetryAudioStyle } from '../lib/urduPoetryData';
+import { getPoetryTtsErrorMessage } from '../lib/urduPoetryAudio';
+import {
+  VIDEO_POETRY_CATEGORIES,
+  type VideoPoetryCategoryId,
+} from '../lib/poetryVideos';
+import {
+  ALL_POETRY_VIDEOS,
+  formatVideoDuration,
+  getExclusiveVideoPenNames,
+  type PoetryVideoAspectRatio,
+  type PoetryVideoItem,
+} from '../lib/urduPoetryVideoCatalog';
+import {
+  ensureNastaleeqFontLoaded,
+  exportPoetryVideo,
+  getCanvasDimensions,
+  preparePoetryVideo,
+  renderPoetryVideoFrame,
+  triggerVideoDownload,
+  type PreparedPoetryVideo,
+  type VideoExportProgress,
+} from '../lib/urduPoetryVideoEngine';
+
+const VIDEO_BOOKMARKS_KEY = 'urdu_poetry_video_bookmarks_v2';
+const VIDEO_DOWNLOADED_KEY = 'urdu_poetry_video_downloaded_v2';
+const VIDEO_ASPECT_KEY = 'urdu_poetry_video_aspect_v1';
+const VIDEO_STYLE_KEY = 'urdu_poetry_video_style_v1';
+
+type CategoryFilter = 'all' | 'saved' | VideoPoetryCategoryId;
+type StudioStatus = 'idle' | 'loading' | 'playing' | 'paused';
+
+function loadStringArray(key: string): string[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadAspect(): PoetryVideoAspectRatio {
+  try {
+    return localStorage.getItem(VIDEO_ASPECT_KEY) === '16:9' ? '16:9' : '9:16';
+  } catch {
+    return '9:16';
+  }
+}
+
+function loadStyle(): PoetryAudioStyle {
+  try {
+    return localStorage.getItem(VIDEO_STYLE_KEY) === 'tarannum' ? 'tarannum' : 'taht_ul_lafz';
+  } catch {
+    return 'taht_ul_lafz';
+  }
+}
+
+export const UrduPoetryVideoStudio: React.FC = () => {
+  const { language } = useMosque();
+  const isUrdu = language === 'ur';
+  const isHindi = language === 'hi';
+  const dir = isUrdu ? 'rtl' : 'ltr';
+
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
+  const [searchQuery, setSearchQuery] = useState('');
+  const [selectedPoet, setSelectedPoet] = useState<string>('all');
+  const [visibleCount, setVisibleCount] = useState(24);
+
+  const [activeVideoId, setActiveVideoId] = useState<string>(ALL_POETRY_VIDEOS[0]?.id || 'vp-001');
+  const [aspect, setAspect] = useState<PoetryVideoAspectRatio>(loadAspect);
+  const [audioStyle, setAudioStyle] = useState<PoetryAudioStyle>(loadStyle);
+  const [bookmarks, setBookmarks] = useState<string[]>(() => loadStringArray(VIDEO_BOOKMARKS_KEY));
+  const [downloadedIds, setDownloadedIds] = useState<string[]>(() =>
+    loadStringArray(VIDEO_DOWNLOADED_KEY)
+  );
+
+  const [status, setStatus] = useState<StudioStatus>('idle');
+  const [loadProgress, setLoadProgress] = useState<{ done: number; total: number } | null>(null);
+  const [currentSec, setCurrentSec] = useState(0);
+  const [totalSec, setTotalSec] = useState(ALL_POETRY_VIDEOS[0]?.estimatedSeconds || 60);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const [isExporting, setIsExporting] = useState(false);
+  const [exportProgress, setExportProgress] = useState<VideoExportProgress | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playerTopRef = useRef<HTMLDivElement | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
+  const preparedRef = useRef<PreparedPoetryVideo | null>(null);
+  const playbackStartCtxTimeRef = useRef(0);
+  const pausedOffsetSecRef = useRef(0);
+  const rafRef = useRef<number | null>(null);
+  const fetchAbortRef = useRef<AbortController | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIDEO_BOOKMARKS_KEY, JSON.stringify(bookmarks));
+    } catch {
+      // ignore storage errors
+    }
+  }, [bookmarks]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIDEO_DOWNLOADED_KEY, JSON.stringify(downloadedIds));
+    } catch {
+      // ignore storage errors
+    }
+  }, [downloadedIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIDEO_ASPECT_KEY, aspect);
+    } catch {
+      // ignore storage errors
+    }
+  }, [aspect]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(VIDEO_STYLE_KEY, audioStyle);
+    } catch {
+      // ignore storage errors
+    }
+  }, [audioStyle]);
+
+  const activeVideo: PoetryVideoItem = useMemo(
+    () => ALL_POETRY_VIDEOS.find((v) => v.id === activeVideoId) || ALL_POETRY_VIDEOS[0],
+    [activeVideoId]
+  );
+
+  const poetOptions = useMemo(() => getExclusiveVideoPenNames(), []);
+
+  const filteredVideos = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return ALL_POETRY_VIDEOS.filter((v) => {
+      if (categoryFilter === 'saved' && !bookmarks.includes(v.id)) return false;
+      if (categoryFilter !== 'all' && categoryFilter !== 'saved' && v.category !== categoryFilter) {
+        return false;
+      }
+      if (selectedPoet !== 'all' && v.penNameEn !== selectedPoet) return false;
+      if (q) {
+        const hay = [
+          v.titleUr,
+          v.titleHi,
+          v.titleEn,
+          v.moodBadgeUr,
+          v.moodBadgeHi,
+          v.moodBadgeEn,
+          v.penNameUr,
+          v.penNameHi,
+          v.penNameEn,
+          ...v.stanzas.flatMap((pair) => pair),
+        ]
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [bookmarks, categoryFilter, searchQuery, selectedPoet]);
+
+  const stopRaf = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
+
+  const stopAudioNodes = useCallback(() => {
+    for (const src of sourcesRef.current) {
+      try {
+        src.onended = null;
+        src.stop();
+        src.disconnect();
+      } catch {
+        // already stopped
+      }
+    }
+    sourcesRef.current = [];
+  }, []);
+
+  const teardownPlayback = useCallback(
+    (clearPrepared: boolean) => {
+      if (fetchAbortRef.current) {
+        fetchAbortRef.current.abort();
+        fetchAbortRef.current = null;
+      }
+      stopRaf();
+      stopAudioNodes();
+      if (clearPrepared) {
+        preparedRef.current = null;
+      }
+      pausedOffsetSecRef.current = 0;
+      setCurrentSec(0);
+      setLoadProgress(null);
+      setStatus('idle');
+    },
+    [stopAudioNodes, stopRaf]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (exportAbortRef.current) {
+        exportAbortRef.current.abort();
+        exportAbortRef.current = null;
+      }
+      teardownPlayback(true);
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
+    };
+  }, [teardownPlayback]);
+
+  const paintStaticPreview = useCallback(
+    (secOverride?: number) => {
+      const canvas = canvasRef.current;
+      if (!canvas) return;
+      const { width, height } = getCanvasDimensions(aspect);
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+      }
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const prepared =
+        preparedRef.current &&
+        preparedRef.current.video.id === activeVideo.id &&
+        preparedRef.current.style === audioStyle
+          ? preparedRef.current
+          : null;
+
+      renderPoetryVideoFrame({
+        ctx,
+        width,
+        height,
+        aspect,
+        video: activeVideo,
+        prepared,
+        currentSec: secOverride ?? (prepared ? pausedOffsetSecRef.current : 3.2),
+        totalSec: prepared?.totalDurationSec ?? activeVideo.estimatedSeconds,
+        audioLevel: 0,
+        style: audioStyle,
+      });
+    },
+    [activeVideo, aspect, audioStyle]
+  );
+
+  useEffect(() => {
+    let alive = true;
+    void ensureNastaleeqFontLoaded().then(() => {
+      if (alive && status !== 'playing' && !isExporting) {
+        paintStaticPreview(status === 'paused' ? pausedOffsetSecRef.current : undefined);
+      }
+    });
+    if (status !== 'playing' && !isExporting) {
+      paintStaticPreview(status === 'paused' ? pausedOffsetSecRef.current : undefined);
+    }
+    return () => {
+      alive = false;
+    };
+  }, [activeVideo, aspect, audioStyle, isExporting, paintStaticPreview, status]);
+
+  const scheduleFromOffset = useCallback(
+    (prepared: PreparedPoetryVideo, offsetSec: number) => {
+      const ctx = audioCtxRef.current;
+      const analyser = analyserRef.current;
+      if (!ctx || !analyser) return;
+
+      stopAudioNodes();
+      stopRaf();
+
+      const startAt = ctx.currentTime + 0.05;
+      playbackStartCtxTimeRef.current = startAt - offsetSec;
+
+      for (const seg of prepared.segments) {
+        if (seg.speechEndSec <= offsetSec) continue;
+        const src = ctx.createBufferSource();
+        src.buffer = seg.audioBuffer;
+        src.connect(analyser);
+
+        if (seg.speechStartSec >= offsetSec) {
+          src.start(startAt + (seg.speechStartSec - offsetSec));
+        } else {
+          const skipInside = offsetSec - seg.speechStartSec;
+          src.start(startAt, skipInside);
+        }
+        sourcesRef.current.push(src);
+      }
+
+      const freqData = new Uint8Array(analyser.frequencyBinCount);
+      setTotalSec(prepared.totalDurationSec);
+      setStatus('playing');
+
+      const loop = () => {
+        if (!audioCtxRef.current || !preparedRef.current) return;
+        const elapsed = Math.max(0, audioCtxRef.current.currentTime - playbackStartCtxTimeRef.current);
+
+        analyser.getByteFrequencyData(freqData);
+        let sum = 0;
+        for (let i = 0; i < freqData.length; i += 1) sum += freqData[i];
+        const level = sum / (freqData.length * 255);
+
+        const canvas = canvasRef.current;
+        if (canvas) {
+          const { width, height } = getCanvasDimensions(aspect);
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+          }
+          const cctx = canvas.getContext('2d');
+          if (cctx) {
+            renderPoetryVideoFrame({
+              ctx: cctx,
+              width,
+              height,
+              aspect,
+              video: activeVideo,
+              prepared,
+              currentSec: Math.min(elapsed, prepared.totalDurationSec),
+              totalSec: prepared.totalDurationSec,
+              audioLevel: level,
+              style: audioStyle,
+            });
+          }
+        }
+
+        setCurrentSec(Math.min(elapsed, prepared.totalDurationSec));
+        pausedOffsetSecRef.current = Math.min(elapsed, prepared.totalDurationSec);
+
+        if (elapsed >= prepared.totalDurationSec) {
+          stopAudioNodes();
+          stopRaf();
+          pausedOffsetSecRef.current = 0;
+          setCurrentSec(0);
+          setStatus('idle');
+          return;
+        }
+
+        rafRef.current = requestAnimationFrame(loop);
+      };
+
+      rafRef.current = requestAnimationFrame(loop);
+    },
+    [activeVideo, aspect, audioStyle, stopAudioNodes, stopRaf]
+  );
+
+  const ensureAudioContext = useCallback(async () => {
+    if (!audioCtxRef.current) {
+      const ctx = new AudioContext();
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      analyser.connect(ctx.destination);
+      audioCtxRef.current = ctx;
+      analyserRef.current = analyser;
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      await audioCtxRef.current.resume();
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const handlePlayOrToggle = useCallback(async () => {
+    if (isExporting) return;
+    setErrorMsg(null);
+    setExportNotice(null);
+
+    if (status === 'playing') {
+      stopAudioNodes();
+      stopRaf();
+      setStatus('paused');
+      return;
+    }
+
+    if (
+      status === 'paused' &&
+      preparedRef.current &&
+      preparedRef.current.video.id === activeVideo.id &&
+      preparedRef.current.style === audioStyle
+    ) {
+      await ensureAudioContext();
+      scheduleFromOffset(preparedRef.current, pausedOffsetSecRef.current);
+      return;
+    }
+
+    const ctx = await ensureAudioContext();
+    if (
+      preparedRef.current &&
+      preparedRef.current.video.id === activeVideo.id &&
+      preparedRef.current.style === audioStyle
+    ) {
+      scheduleFromOffset(preparedRef.current, 0);
+      return;
+    }
+
+    if (fetchAbortRef.current) fetchAbortRef.current.abort();
+    const controller = new AbortController();
+    fetchAbortRef.current = controller;
+
+    setStatus('loading');
+    setLoadProgress({ done: 0, total: activeVideo.stanzas.length });
+
+    try {
+      const prepared = await preparePoetryVideo(activeVideo, audioStyle, ctx, {
+        signal: controller.signal,
+        onSegmentReady: (done, total) => {
+          setLoadProgress({ done, total });
+        },
+      });
+      if (controller.signal.aborted) return;
+      preparedRef.current = prepared;
+      pausedOffsetSecRef.current = 0;
+      setLoadProgress(null);
+      scheduleFromOffset(prepared, 0);
+    } catch (err) {
+      if (controller.signal.aborted) return;
+      const code = err instanceof Error ? err.message : 'ERROR';
+      setStatus('idle');
+      setLoadProgress(null);
+      setErrorMsg(getPoetryTtsErrorMessage(code, language));
+    }
+  }, [
+    activeVideo,
+    audioStyle,
+    ensureAudioContext,
+    isExporting,
+    language,
+    scheduleFromOffset,
+    status,
+    stopAudioNodes,
+    stopRaf,
+  ]);
+
+  const handleSeek = (nextSec: number) => {
+    if (!preparedRef.current) return;
+    const clamped = Math.max(0, Math.min(preparedRef.current.totalDurationSec - 0.1, nextSec));
+    pausedOffsetSecRef.current = clamped;
+    setCurrentSec(clamped);
+    if (status === 'playing') {
+      scheduleFromOffset(preparedRef.current, clamped);
+    } else {
+      paintStaticPreview(clamped);
+    }
+  };
+
+  const selectVideo = (video: PoetryVideoItem, autoScroll = true) => {
+    if (isExporting) return;
+    teardownPlayback(true);
+    setErrorMsg(null);
+    setExportNotice(null);
+    setActiveVideoId(video.id);
+    setTotalSec(video.estimatedSeconds);
+    if (autoScroll && playerTopRef.current) {
+      playerTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  const handleStepVideo = (delta: -1 | 1) => {
+    if (filteredVideos.length === 0 || isExporting) return;
+    const idx = filteredVideos.findIndex((v) => v.id === activeVideoId);
+    const nextIdx =
+      idx < 0 ? 0 : (idx + delta + filteredVideos.length) % filteredVideos.length;
+    selectVideo(filteredVideos[nextIdx], false);
+  };
+
+  const handleSwitchStyle = (nextStyle: PoetryAudioStyle) => {
+    if (nextStyle === audioStyle || isExporting) return;
+    teardownPlayback(true);
+    setErrorMsg(null);
+    setAudioStyle(nextStyle);
+  };
+
+  const handleExportVideo = async () => {
+    if (isExporting) return;
+    teardownPlayback(false);
+    setErrorMsg(null);
+    setExportNotice(null);
+
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setIsExporting(true);
+    setExportProgress({
+      phase: 'audio',
+      percent: 2,
+      currentSec: 0,
+      totalSec: activeVideo.estimatedSeconds,
+      completedSegments: 0,
+      totalSegments: activeVideo.stanzas.length,
+    });
+
+    try {
+      const preparedForExport =
+        preparedRef.current &&
+        preparedRef.current.video.id === activeVideo.id &&
+        preparedRef.current.style === audioStyle
+          ? preparedRef.current
+          : null;
+
+      const result = await exportPoetryVideo({
+        video: activeVideo,
+        style: audioStyle,
+        aspect,
+        prepared: preparedForExport,
+        previewCanvas: canvasRef.current,
+        signal: controller.signal,
+        onProgress: (prog) => setExportProgress(prog),
+      });
+
+      triggerVideoDownload(result);
+      setDownloadedIds((prev) => (prev.includes(activeVideo.id) ? prev : [activeVideo.id, ...prev]));
+      setExportNotice(
+        isUrdu
+          ? `ویڈیو ڈاؤن لوڈ ہو گئی (${result.extension.toUpperCase()} · ${formatVideoDuration(result.durationSec)})`
+          : isHindi
+            ? `वीडियो डाउनलोड हो गई (${result.extension.toUpperCase()} · ${formatVideoDuration(result.durationSec)})`
+            : `Video downloaded (${result.extension.toUpperCase()} · ${formatVideoDuration(result.durationSec)})`
+      );
+    } catch (err) {
+      if (controller.signal.aborted) {
+        setExportNotice(
+          isUrdu
+            ? 'ویڈیو ڈاؤن لوڈ منسوخ کر دیا گیا۔'
+            : isHindi
+              ? 'वीडियो डाउनलोड रद्द कर दिया गया।'
+              : 'Video export cancelled.'
+        );
+      } else {
+        const msg = err instanceof Error ? err.message : 'ERROR';
+        if (msg === 'VIDEO_EXPORT_UNSUPPORTED') {
+          setErrorMsg(
+            isUrdu
+              ? 'یہ براؤزر ویڈیو ریکارڈنگ کو سپورٹ نہیں کرتا۔ براہِ کرم Chrome یا Edge استعمال کریں۔'
+              : isHindi
+                ? 'यह ब्राउज़र वीडियो रिकॉर्डिंग सपोर्ट नहीं करता। कृपया Chrome या Edge उपयोग करें।'
+                : 'This browser does not support video export. Please try Chrome or Edge.'
+          );
+        } else {
+          setErrorMsg(getPoetryTtsErrorMessage(msg, language));
+        }
+      }
+    } finally {
+      setIsExporting(false);
+      setExportProgress(null);
+      exportAbortRef.current = null;
+      paintStaticPreview();
+    }
+  };
+
+  const handleCancelExport = () => {
+    if (exportAbortRef.current) {
+      exportAbortRef.current.abort();
+    }
+  };
+
+  const toggleBookmark = (id: string) => {
+    setBookmarks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev]));
+  };
+
+  const activeTitle = isUrdu
+    ? activeVideo.titleUr
+    : isHindi
+      ? activeVideo.titleHi
+      : activeVideo.titleEn;
+
+  const activePoetLabel = isUrdu
+    ? activeVideo.penNameUr
+    : isHindi
+      ? activeVideo.penNameHi
+      : activeVideo.penNameEn;
+
+  const displayedVideos = filteredVideos.slice(0, visibleCount);
+  const hasMore = filteredVideos.length > visibleCount;
+
+  return (
+    <div dir={dir} className="space-y-4">
+      {/* Studio Folder Breadcrumb Header */}
+      <div className="bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-4 space-y-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-black text-[#064E3B]">
+            <Film className="w-4 h-4 shrink-0" />
+            <span className={isUrdu ? 'font-nastaleeq text-base leading-none' : ''}>
+              {isUrdu
+                ? 'کتاب و حدیث / اُردو شاعری / ویڈیو'
+                : isHindi
+                  ? 'किताब-ओ-हदीस / उर्दू शायरी / वीडियो'
+                  : 'Kitab-o-Hadees / Urdu Poetry / Video'}
+            </span>
+          </div>
+          <span className="text-xs font-bold text-[#064E3B]/80 tabular-nums">
+            {isUrdu
+              ? '100 نئے طویل کلام · درد بھری و روحانی آواز · 50 تا 90 سیکنڈ'
+              : isHindi
+                ? '100 नए लंबे कलाम · दर्द-भरी व रूहानी आवाज़ · 50–90 सेकंड'
+                : '100 Fresh Long Poems · Soulful Mushaira Voice · 50–90s'}
+          </span>
+        </div>
+        <p className={`text-xs sm:text-sm text-stone-700 ${isUrdu ? 'font-nastaleeq text-base leading-relaxed' : ''}`}>
+          {isUrdu
+            ? 'ہر ویڈیو میں بالکل نئے اور منفرد 8 سے 10 مصرعے بغیر کسی دہراؤ کے — جمیل نوری نستعلیق اور گہری درد بھری روحانی مشاعرہ آواز کے ساتھ۔'
+            : isHindi
+              ? 'हर वीडियो में बिल्कुल नए व अलग 8–10 मिसरे बिना किसी दोहराव के — जमील नूरी नस्तालीक़ और गहरी दर्द-भरी व रूहानी मुशायरा आवाज़ के साथ।'
+              : 'Every video features an exclusive, non-repeating 8–10 line Nazm or Qit’a — set in word-synced Jameel Noori Nastaleeq with deeply soulful Mushaira recitation.'}
+        </p>
+      </div>
+
+      {/* Main HD Video Player & Export Studio */}
+      <div
+        ref={playerTopRef}
+        className="bg-[#031F16] rounded-2xl sm:rounded-3xl border border-[#C9A452]/40 p-3.5 sm:p-5 text-white space-y-4 shadow-md"
+      >
+        {/* Top Controls: Aspect Ratio + Voice Style */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* 9:16 vs 16:9 Switcher */}
+          <div className="inline-flex items-center p-1 rounded-xl bg-black/35 border border-[#E5C168]/25">
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() => setAspect('9:16')}
+              className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                aspect === '9:16'
+                  ? 'bg-[#E5C168] text-[#031F16]'
+                  : 'text-[#F3DDA0]/80 hover:text-white'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5" />
+              <span>9:16 {isHindi ? 'रील्स' : isUrdu ? 'ریلز' : 'Reels'}</span>
+            </button>
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() => setAspect('16:9')}
+              className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                aspect === '16:9'
+                  ? 'bg-[#E5C168] text-[#031F16]'
+                  : 'text-[#F3DDA0]/80 hover:text-white'
+              }`}
+            >
+              <Monitor className="w-3.5 h-3.5" />
+              <span>16:9 {isHindi ? 'यूट्यूब' : isUrdu ? 'یوٹیوب' : 'YouTube'}</span>
+            </button>
+          </div>
+
+          {/* Soulful Voice Style Toggle */}
+          <div className="inline-flex items-center p-1 rounded-xl bg-black/35 border border-[#E5C168]/25">
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() => handleSwitchStyle('taht_ul_lafz')}
+              className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                audioStyle === 'taht_ul_lafz'
+                  ? 'bg-[#E5C168] text-[#031F16]'
+                  : 'text-[#F3DDA0]/80 hover:text-white'
+              }`}
+            >
+              <Mic className="w-3.5 h-3.5" />
+              <span className={isUrdu ? 'font-nastaleeq text-sm leading-none' : ''}>
+                {isUrdu ? 'تحت اللفظ' : isHindi ? 'तहत-उल-लफ़्ज़' : 'Taht-ul-Lafz'}
+              </span>
+            </button>
+            <button
+              type="button"
+              disabled={isExporting}
+              onClick={() => handleSwitchStyle('tarannum')}
+              className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                audioStyle === 'tarannum'
+                  ? 'bg-[#E5C168] text-[#031F16]'
+                  : 'text-[#F3DDA0]/80 hover:text-white'
+              }`}
+            >
+              <Music2 className="w-3.5 h-3.5" />
+              <span className={isUrdu ? 'font-nastaleeq text-sm leading-none' : ''}>
+                {isUrdu ? 'ترنم' : isHindi ? 'तरन्नुम' : 'Tarannum'}
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* Video Canvas Preview Stage */}
+        <div className="flex justify-center">
+          <div
+            className={`relative rounded-xl overflow-hidden border border-[#E5C168]/35 bg-[#021610] shadow-2xl transition-all ${
+              aspect === '9:16'
+                ? 'w-full max-w-[330px] aspect-[9/16]'
+                : 'w-full max-w-[760px] aspect-[16/9]'
+            }`}
+          >
+            <canvas ref={canvasRef} className="w-full h-full block object-contain" />
+
+            {/* Loading Overlay */}
+            {status === 'loading' && (
+              <div className="absolute inset-0 bg-[#021610]/70 backdrop-blur-[2px] flex flex-col items-center justify-center gap-2.5 p-4 text-center">
+                <Loader2 className="w-8 h-8 text-[#E5C168] animate-spin" />
+                <div className="text-sm font-bold text-[#F7DF8D]">
+                  {isUrdu
+                    ? `روحانی آواز اور ہم آہنگی تیار ہو رہی ہے (${loadProgress?.done || 0}/${loadProgress?.total || activeVideo.stanzas.length})`
+                    : isHindi
+                      ? `रूहानी आवाज़ व सिंक तैयार हो रहा है (${loadProgress?.done || 0}/${loadProgress?.total || activeVideo.stanzas.length})`
+                      : `Preparing soulful voice & sync (${loadProgress?.done || 0}/${loadProgress?.total || activeVideo.stanzas.length})`}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Video Metadata + Timeline Scrubber */}
+        <div className="space-y-3 pt-1">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div className="min-w-0 space-y-0.5">
+              <div className="text-xs font-bold text-[#E5C168] tabular-nums">
+                #{String(activeVideo.index).padStart(3, '0')} ·{' '}
+                {isUrdu
+                  ? activeVideo.moodBadgeUr
+                  : isHindi
+                    ? activeVideo.moodBadgeHi
+                    : activeVideo.moodBadgeEn}{' '}
+                · {activeVideo.totalVerses} {isUrdu ? 'اشعار' : isHindi ? 'शेर' : 'couplets'} ·{' '}
+                {isUrdu ? 'درد بھری روحانی آواز' : isHindi ? 'दर्द-भरी रूहानी आवाज़' : 'Soulful Voice'} · ~
+                {formatVideoDuration(totalSec)}
+              </div>
+              <h3
+                className={`font-bold text-[#F8FAFC] truncate ${
+                  isUrdu ? 'font-nastaleeq text-2xl leading-relaxed' : 'text-lg sm:text-xl'
+                }`}
+              >
+                {activeTitle}
+              </h3>
+              <p className="text-xs text-[#CBD5E1] truncate">
+                {isUrdu
+                  ? `قلمی نام: ${activePoetLabel}`
+                  : isHindi
+                    ? `पेशकश: ${activePoetLabel}`
+                    : `Attribution: ${activePoetLabel}`}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => toggleBookmark(activeVideo.id)}
+              aria-label="Bookmark video"
+              className={`min-w-[42px] min-h-[42px] rounded-xl border inline-flex items-center justify-center cursor-pointer transition-colors ${
+                bookmarks.includes(activeVideo.id)
+                  ? 'bg-[#E5C168] text-[#031F16] border-[#E5C168]'
+                  : 'bg-black/30 text-[#F3DDA0] border-[#E5C168]/30 hover:bg-black/50'
+              }`}
+            >
+              <Bookmark
+                className={`w-4 h-4 ${bookmarks.includes(activeVideo.id) ? 'fill-current' : ''}`}
+              />
+            </button>
+          </div>
+
+          {/* Interactive Seek Bar */}
+          <div dir="ltr" className="space-y-1">
+            <input
+              type="range"
+              min={0}
+              max={Math.max(1, totalSec)}
+              step={0.1}
+              value={Math.min(currentSec, totalSec)}
+              disabled={!preparedRef.current || isExporting}
+              onChange={(e) => handleSeek(Number(e.target.value))}
+              className="w-full accent-[#E5C168] cursor-pointer disabled:opacity-45"
+            />
+            <div className="flex justify-between text-[11px] font-bold text-[#F3DDA0]/80 tabular-nums">
+              <span>{formatVideoDuration(currentSec)}</span>
+              <span>{formatVideoDuration(totalSec)}</span>
+            </div>
+          </div>
+
+          {/* Transport + Export Controls */}
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => handleStepVideo(-1)}
+                title="Previous Video"
+                className="min-w-[42px] min-h-[44px] rounded-xl bg-black/35 hover:bg-black/55 border border-[#E5C168]/25 text-[#F3DDA0] inline-flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <SkipBack className={`w-4 h-4 ${isUrdu ? 'rotate-180' : ''}`} />
+              </button>
+
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => void handlePlayOrToggle()}
+                className="min-h-[44px] px-5 rounded-xl bg-[#E5C168] hover:bg-[#F3DDA0] disabled:opacity-50 text-[#031F16] inline-flex items-center gap-2 text-sm font-black transition-colors cursor-pointer"
+              >
+                {status === 'loading' ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : status === 'playing' ? (
+                  <Pause className="w-4 h-4 fill-current" />
+                ) : (
+                  <Play className="w-4 h-4 fill-current" />
+                )}
+                <span className={isUrdu ? 'font-nastaleeq text-base leading-none' : ''}>
+                  {status === 'playing'
+                    ? isUrdu
+                      ? 'وقفہ'
+                      : isHindi
+                        ? 'रोकें'
+                        : 'Pause'
+                    : status === 'paused'
+                      ? isUrdu
+                        ? 'جاری رکھیں'
+                        : isHindi
+                          ? 'जारी रखें'
+                          : 'Resume'
+                      : isUrdu
+                        ? 'ویڈیو چلائیں'
+                        : isHindi
+                          ? 'वीडियो चलाएँ'
+                          : 'Play Video'}
+                </span>
+              </button>
+
+              {status !== 'idle' && (
+                <button
+                  type="button"
+                  onClick={() => teardownPlayback(false)}
+                  title="Stop"
+                  className="min-w-[42px] min-h-[44px] rounded-xl bg-black/35 hover:bg-rose-900/60 border border-[#E5C168]/25 text-[#F3DDA0] inline-flex items-center justify-center cursor-pointer"
+                >
+                  <Square className="w-3.5 h-3.5 fill-current" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => handleStepVideo(1)}
+                title="Next Video"
+                className="min-w-[42px] min-h-[44px] rounded-xl bg-black/35 hover:bg-black/55 border border-[#E5C168]/25 text-[#F3DDA0] inline-flex items-center justify-center cursor-pointer disabled:opacity-40"
+              >
+                <SkipForward className={`w-4 h-4 ${isUrdu ? 'rotate-180' : ''}`} />
+              </button>
+            </div>
+
+            {isExporting ? (
+              <div className="flex items-center gap-2">
+                <div className="text-xs font-bold text-[#F7DF8D] tabular-nums">
+                  {exportProgress?.phase === 'audio'
+                    ? isUrdu
+                      ? `آڈیو تیاری (${exportProgress.completedSegments}/${exportProgress.totalSegments})`
+                      : isHindi
+                        ? `ऑडियो तैयारी (${exportProgress.completedSegments}/${exportProgress.totalSegments})`
+                        : `Audio ${exportProgress.completedSegments}/${exportProgress.totalSegments}`
+                    : `${exportProgress?.percent || 0}% · ${formatVideoDuration(
+                        exportProgress?.currentSec || 0
+                      )} / ${formatVideoDuration(exportProgress?.totalSec || totalSec)}`}
+                </div>
+                <button
+                  type="button"
+                  onClick={handleCancelExport}
+                  className="min-h-[40px] px-3 rounded-xl bg-rose-800 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                >
+                  {isUrdu ? 'منسوخ' : isHindi ? 'रद्द' : 'Cancel'}
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleExportVideo()}
+                className="min-h-[44px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-600 text-white border border-[#E5C168]/40 inline-flex items-center gap-2 text-xs sm:text-sm font-black transition-colors cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-4 h-4 shrink-0" />
+                <span className={isUrdu ? 'font-nastaleeq text-base leading-none' : ''}>
+                  {isUrdu
+                    ? `ویڈیو ڈاؤن لوڈ (${aspect})`
+                    : isHindi
+                      ? `वीडियो डाउनलोड (${aspect})`
+                      : `Download Video (${aspect})`}
+                </span>
+              </button>
+            )}
+          </div>
+
+          {errorMsg && (
+            <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-500/50 text-rose-100 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-between gap-2">
+              <span>{errorMsg}</span>
+              <button
+                type="button"
+                onClick={() => void handlePlayOrToggle()}
+                className="min-h-[34px] px-3 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs font-bold cursor-pointer"
+              >
+                {isUrdu ? 'دوبارہ کوشش' : isHindi ? 'फिर कोशिश' : 'Retry'}
+              </button>
+            </div>
+          )}
+
+          {exportNotice && (
+            <div className="p-2.5 rounded-xl bg-emerald-950/80 border border-[#E5C168]/40 text-[#F7DF8D] text-xs sm:text-sm font-semibold">
+              {exportNotice}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* 100-Video Playlist Filters */}
+      <div className="bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row gap-2.5">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-stone-500 absolute top-1/2 -translate-y-1/2 start-3.5 pointer-events-none" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setVisibleCount(24);
+              }}
+              placeholder={
+                isUrdu
+                  ? '100 منفرد ویڈیوز میں عنوان یا شعر تلاش کریں...'
+                  : isHindi
+                    ? '100 नए वीडियो में शीर्षक या शेर खोजें...'
+                    : 'Search 100 fresh videos by title or verse...'
+              }
+              className="w-full min-h-[44px] ps-10 pe-9 rounded-xl bg-white border border-[#D8C9AA] text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-emerald-700/25 focus:border-emerald-800"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="min-w-[36px] min-h-[36px] absolute top-1/2 -translate-y-1/2 end-1 flex items-center justify-center text-stone-500 hover:text-stone-800 cursor-pointer"
+                aria-label="Clear search"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          <select
+            value={selectedPoet}
+            onChange={(e) => {
+              setSelectedPoet(e.target.value);
+              setVisibleCount(24);
+            }}
+            className="min-h-[44px] px-3 rounded-xl bg-white border border-[#D8C9AA] text-sm font-bold text-[#064E3B] focus:outline-none focus:ring-2 focus:ring-emerald-700/25 cursor-pointer"
+          >
+            <option value="all">
+              {isUrdu ? 'تمام قلمی نام' : isHindi ? 'सभी पेशकश' : 'All Attributions'}
+            </option>
+            {poetOptions.map((p) => (
+              <option key={p.en} value={p.en}>
+                {isUrdu ? p.ur : isHindi ? p.hi : p.en} ({p.count})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Category Filter Bar */}
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setCategoryFilter('all');
+              setVisibleCount(24);
+            }}
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+              categoryFilter === 'all'
+                ? 'bg-[#064E3B] text-white'
+                : 'bg-white border border-[#D8C9AA] text-[#064E3B] hover:bg-[#F2E9D6]'
+            }`}
+          >
+            {isUrdu
+              ? `سب (${ALL_POETRY_VIDEOS.length})`
+              : isHindi
+                ? `सभी (${ALL_POETRY_VIDEOS.length})`
+                : `All (${ALL_POETRY_VIDEOS.length})`}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setCategoryFilter('saved');
+              setVisibleCount(24);
+            }}
+            className={`min-h-[36px] px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1 transition-colors cursor-pointer ${
+              categoryFilter === 'saved'
+                ? 'bg-[#064E3B] text-white'
+                : 'bg-white border border-[#D8C9AA] text-[#064E3B] hover:bg-[#F2E9D6]'
+            }`}
+          >
+            <Bookmark className="w-3 h-3" />
+            <span>
+              {isUrdu
+                ? `محفوظ (${bookmarks.length})`
+                : isHindi
+                  ? `सहेजे (${bookmarks.length})`
+                  : `Saved (${bookmarks.length})`}
+            </span>
+          </button>
+
+          {VIDEO_POETRY_CATEGORIES.map((cat) => {
+            const count = ALL_POETRY_VIDEOS.filter((v) => v.category === cat.id).length;
+            const active = categoryFilter === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                onClick={() => {
+                  setCategoryFilter(cat.id);
+                  setVisibleCount(24);
+                }}
+                className={`min-h-[36px] px-3 rounded-lg text-xs font-bold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#064E3B] text-white'
+                    : 'bg-white border border-[#D8C9AA] text-[#064E3B] hover:bg-[#F2E9D6]'
+                }`}
+              >
+                {isUrdu ? cat.ur : isHindi ? cat.hi : cat.en} ({count})
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* 100-Video Grid */}
+      {filteredVideos.length === 0 ? (
+        <div className="bg-white rounded-2xl border border-[#D8C9AA] p-10 text-center space-y-2">
+          <p className="text-stone-700 font-bold">
+            {isUrdu
+              ? 'کوئی متعلقہ ویڈیو نہیں ملی۔'
+              : isHindi
+                ? 'कोई संबंधित वीडियो नहीं मिली।'
+                : 'No matching videos found.'}
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setCategoryFilter('all');
+              setSearchQuery('');
+              setSelectedPoet('all');
+            }}
+            className="min-h-[40px] px-4 rounded-xl bg-[#064E3B] text-white text-xs font-bold cursor-pointer"
+          >
+            {isUrdu ? 'فلٹر صاف کریں' : isHindi ? 'फ़िल्टर हटाएँ' : 'Reset Filters'}
+          </button>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {displayedVideos.map((v) => {
+              const isSelected = v.id === activeVideoId;
+              const isSaved = bookmarks.includes(v.id);
+              const isDownloaded = downloadedIds.includes(v.id);
+
+              return (
+                <button
+                  key={v.id}
+                  type="button"
+                  onClick={() => selectVideo(v, true)}
+                  className={`group text-start rounded-2xl overflow-hidden border transition-all cursor-pointer flex flex-col justify-between bg-[#04241A] text-white ${
+                    isSelected
+                      ? 'border-[#E5C168] ring-2 ring-[#E5C168]/50'
+                      : 'border-[#0C4F3B] hover:border-[#E5C168]/70'
+                  }`}
+                >
+                  <div className="p-3.5 space-y-2 bg-gradient-to-b from-[#0A4634] to-[#031D15]">
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#F3DDA0]/90 tabular-nums">
+                      <span>
+                        #{String(v.index).padStart(3, '0')} ·{' '}
+                        {isUrdu ? v.moodBadgeUr : isHindi ? v.moodBadgeHi : v.moodBadgeEn}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-black/35 border border-[#E5C168]/25">
+                        {formatVideoDuration(v.estimatedSeconds)}
+                      </span>
+                    </div>
+
+                    <div
+                      dir="rtl"
+                      className="font-nastaleeq text-xl leading-[2.05] text-[#F8FAFC] group-hover:text-[#F7DF8D] transition-colors line-clamp-1"
+                    >
+                      {v.titleUr}
+                    </div>
+
+                    <div className="text-xs text-[#E5C168] font-semibold line-clamp-1">
+                      — {isUrdu ? v.penNameUr : isHindi ? v.penNameHi : v.penNameEn}
+                    </div>
+                  </div>
+
+                  <div className="px-3.5 py-2 bg-black/30 border-t border-[#E5C168]/15 flex items-center justify-between text-[11px] text-[#CBD5E1] font-semibold">
+                    <span>
+                      {v.totalVerses} {isUrdu ? 'اشعار' : isHindi ? 'शेर' : 'couplets'} · {v.totalLines}{' '}
+                      {isUrdu ? 'مصرعے' : isHindi ? 'पंक्तियाँ' : 'lines'}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {isDownloaded && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                      {isSaved && <Bookmark className="w-3.5 h-3.5 text-[#E5C168] fill-current" />}
+                      <Play className="w-3.5 h-3.5 text-[#E5C168]" />
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {hasMore && (
+            <div className="flex justify-center pt-1">
+              <button
+                type="button"
+                onClick={() => setVisibleCount((prev) => prev + 36)}
+                className="min-h-[44px] px-6 rounded-xl bg-[#064E3B] hover:bg-emerald-950 text-white text-sm font-black cursor-pointer transition-colors"
+              >
+                {isUrdu
+                  ? `مزید ویڈیوز دکھائیں (${filteredVideos.length - visibleCount} باقی)`
+                  : isHindi
+                    ? `और वीडियो दिखाएँ (${filteredVideos.length - visibleCount} शेष)`
+                    : `Load More Videos (${filteredVideos.length - visibleCount} remaining)`}
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

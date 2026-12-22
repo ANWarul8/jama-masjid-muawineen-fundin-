@@ -1,5 +1,6 @@
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
+import { applyBrandWatermarkToJsPdf } from './brandWatermark';
 
 // In-memory cache for QR image as base64 data URL to prevent repetitive network latency
 let cachedQrDataUrl: string | null = null;
@@ -320,6 +321,9 @@ export async function exportElementToPdf(
       );
     }
     await new Promise((r) => setTimeout(r, 40));
+
+    // Stamp unified Muawineen Unified Hub watermark + corner app logo on every page
+    await applyBrandWatermarkToJsPdf(pdf);
 
     const pdfBlob = pdf.output('blob');
 

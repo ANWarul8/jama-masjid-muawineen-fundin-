@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bookmark,
+  BookOpen,
   Check,
   Copy,
   Download,
   Feather,
+  Film,
   Loader2,
   Mic,
   Music2,
@@ -42,6 +44,7 @@ import {
 } from '../lib/urduPoetryAudio';
 import type { ReadingFontSize } from './FazailAmaalReader';
 import { IslamicBookPage, triggerBookPagePrint } from './IslamicBookPage';
+import { UrduPoetryVideoStudio } from './UrduPoetryVideoStudio';
 
 const SCRIPT_STORAGE_KEY = 'urdu_poetry_script_mode_v1';
 const AUDIO_STYLE_STORAGE_KEY = 'urdu_poetry_audio_style_v1';
@@ -122,6 +125,7 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
   const isHindi = language === 'hi';
   const dir = isUrdu ? 'rtl' : 'ltr';
 
+  const [viewMode, setViewMode] = useState<'read' | 'video'>('read');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [lengthFilter, setLengthFilter] = useState<PoetryLengthFilter>('all');
   const [selectedPoet, setSelectedPoet] = useState<string>('all');
@@ -512,8 +516,61 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
   const showHindi = scriptMode === 'ur_hi' || scriptMode === 'all';
   const showRoman = scriptMode === 'ur_roman' || scriptMode === 'all';
 
+  const handleSwitchViewMode = (mode: 'read' | 'video') => {
+    if (mode === viewMode) return;
+    if (mode === 'video') {
+      cleanupPlayback(true);
+    }
+    setViewMode(mode);
+  };
+
   return (
     <div dir={dir} className="space-y-4">
+      {/* Top Folder Switcher: Read Anthology vs 160-Video Studio */}
+      <div className="no-print bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-1.5 inline-flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
+        <button
+          type="button"
+          onClick={() => handleSwitchViewMode('read')}
+          className={`flex-1 sm:flex-initial min-h-[42px] px-4 rounded-xl inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-black transition-colors cursor-pointer whitespace-nowrap ${
+            viewMode === 'read'
+              ? 'bg-[#064E3B] text-white shadow-xs'
+              : 'text-[#064E3B] hover:bg-[#F2E9D6]'
+          }`}
+        >
+          <BookOpen className="w-4 h-4 shrink-0" />
+          <span className={isUrdu ? 'font-nastaleeq text-base leading-none' : ''}>
+            {isUrdu
+              ? 'کلام پڑھیں (160)'
+              : isHindi
+                ? 'कलाम पढ़ें (160)'
+                : 'Read Poetry (160)'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => handleSwitchViewMode('video')}
+          className={`flex-1 sm:flex-initial min-h-[42px] px-4 rounded-xl inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-black transition-colors cursor-pointer whitespace-nowrap ${
+            viewMode === 'video'
+              ? 'bg-[#064E3B] text-white shadow-xs'
+              : 'text-[#064E3B] hover:bg-[#F2E9D6]'
+          }`}
+        >
+          <Film className="w-4 h-4 shrink-0" />
+          <span className={isUrdu ? 'font-nastaleeq text-base leading-none' : ''}>
+            {isUrdu
+              ? 'ویڈیو فولڈر (100)'
+              : isHindi
+                ? 'वीडियो फ़ोल्डर (100)'
+                : 'Video Folder (100)'}
+          </span>
+        </button>
+      </div>
+
+      {viewMode === 'video' ? (
+        <UrduPoetryVideoStudio />
+      ) : (
+        <>
       {/* Archival Control Panel (No Print) */}
       <div className="no-print bg-[#FBF6EC] rounded-2xl sm:rounded-3xl border border-[#D8C9AA] p-3.5 sm:p-5 space-y-3.5 shadow-xs">
         {/* Top Row: Voice Style + Continuous Mushaira + Print */}
@@ -1180,6 +1237,8 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
           </div>
         )}
       </IslamicBookPage>
+        </>
+      )}
     </div>
   );
 };

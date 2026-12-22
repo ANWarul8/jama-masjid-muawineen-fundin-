@@ -21,6 +21,7 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { applyGlobalFontScale, loadGlobalFontScale } from './lib/fontScale';
 import { FloatingApkDownloadButton } from './components/FloatingApkDownloadButton';
+import { PrintBrandWatermark } from './components/PrintBrandWatermark';
 
 const CHUNK_RELOAD_GUARD_KEY = 'hisab_chunk_reload_guard_ts';
 
@@ -1442,6 +1443,8 @@ export const App: React.FC = () => {
                 : 'Press Back again to exit app'}
           </div>
         )}
+        {/* Global Print-Only Brand Watermark & Top-Corner App Logo */}
+        <PrintBrandWatermark />
       </div>
     </PrayerAlertProvider>
   );

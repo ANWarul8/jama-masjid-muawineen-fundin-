@@ -1,5 +1,6 @@
 import html2canvas from 'html2canvas';
 import { jsPDF } from 'jspdf';
+import { applyBrandWatermarkToJsPdf } from './brandWatermark';
 import { Language } from '../types';
 import {
   Coordinates,
@@ -559,6 +560,9 @@ export async function downloadAnnualNamazTimetablePdf(
       canvas.width = 1;
       canvas.height = 1;
     }
+
+    // Stamp unified Muawineen Unified Hub watermark + corner app logo on every month page
+    await applyBrandWatermarkToJsPdf(doc);
 
     const safeSlug =
       (coords.locationName || 'daharpur')

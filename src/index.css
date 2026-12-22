@@ -217,6 +217,11 @@ html[lang="hi"] .font-arabic {
   --color-indigo-600: #4f46e5 !important;
 }
 
+/* Global print watermark stays completely hidden on screen */
+.print-brand-watermark {
+  display: none;
+}
+
 @media print {
   @page {
     margin: 6mm 5mm;
@@ -263,6 +268,60 @@ html[lang="hi"] .font-arabic {
   
   .print-only {
     display: block !important;
+  }
+
+  .print-brand-watermark {
+    display: block !important;
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    pointer-events: none !important;
+    z-index: 99999 !important;
+    overflow: hidden !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  .print-brand-corner-logo {
+    position: fixed !important;
+    top: 4mm !important;
+    right: 5mm !important;
+    width: 11mm !important;
+    height: 11mm !important;
+    object-fit: contain !important;
+    border-radius: 9999px !important;
+    opacity: 0.9 !important;
+  }
+
+  .print-brand-center-wm {
+    position: fixed !important;
+    top: 50% !important;
+    left: 50% !important;
+    transform: translate(-50%, -50%) rotate(-30deg) !important;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 3mm !important;
+    white-space: nowrap !important;
+  }
+
+  .print-brand-wm-logo {
+    width: 34mm !important;
+    height: 34mm !important;
+    object-fit: contain !important;
+    border-radius: 9999px !important;
+    filter: grayscale(100%) !important;
+  }
+
+  .print-brand-wm-text {
+    font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important;
+    font-size: 22pt !important;
+    font-weight: 800 !important;
+    letter-spacing: 0.09em !important;
+    color: #0f172a !important;
+    text-transform: uppercase !important;
   }
   
   html, body {

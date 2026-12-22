@@ -279,12 +279,12 @@ const POETRY_VOICE_PRESETS: Record<
   taht_ul_lafz: {
     voice: 'Charon',
     style:
-      'Recite this Urdu poetry (a couplet/Sher or multi-line Rubai, Qit’a, or Nazm stanza) live at an intimate literary Mushaira in expressive Taht-ul-Lafz (spoken poetic recital). Speak with the warm, dignified, resonant baritone voice of a seasoned South Asian male Urdu poet. Honor pure Urdu pronunciation (kh, gh, q, z, izafat vowels, nasalized noon-ghunna). Deliver each verse line with rising and falling emotional cadence, take a natural dramatic waqfa pause at line breaks and a slightly fuller breath between stanzas, and land each closing rhyme (Qafiya and Radif) with deep soulful weight. No background music, no rushing, never flat or robotic.',
+      'Recite this heartfelt Urdu poetry live at a deeply spiritual, intimate late-night Mushaira in a profoundly moving, aching, soulful ("dard-bhari aur ruhani") Taht-ul-Lafz recital. Speak in the tender, heavy-hearted, resonant baritone voice of a seasoned South Asian male poet whose own heart is moved to quiet tears. Honor pure classical Urdu diction (kh, gh, q, z, izafat vowels, nasalized noon-ghunna). Keep a slow, unhurried, deeply contemplative pace with gentle trembling warmth, soft sighing breaths, lingering dramatic waqfa pauses after emotional words and line breaks, and land every closing rhyme (Qafiya and Radif) with piercing, soul-stirring weight. Strictly voice only—no background music, never rushed, never bright or robotic.',
   },
   tarannum: {
     voice: 'Fenrir',
     style:
-      'Recite this Urdu poetry (a couplet/Sher or multi-line Rubai, Qit’a, or Nazm stanza) in soulful, traditional unaccompanied Tarannum (gentle melodic Mushaira recitation, strictly voice only with zero musical instruments). Use a warm, tender, contemplative South Asian male poet voice honoring classical Urdu pronunciation (kh, gh, q, z, izafat, noon-ghunna). Follow the poetic meter (Beher) with delicate melodic pitch rise and fall, lyrical vowel elongation on rhyme syllables, heartfelt breathing pauses between lines and stanzas, and soft emotional resolution on the final phrase. Deeply moving, authentic Mushaira atmosphere—never rushed, never robotic.',
+      'Recite this heartfelt Urdu poetry in a deeply tearful, aching, spiritual ("dard-bhari aur ruhani") unaccompanied traditional Tarannum (soft, hypnotic melodic Mushaira chant, strictly human voice only with zero musical instruments). Use a velvety, sorrow-kissed, tender South Asian male poet voice honoring pure Urdu pronunciation (kh, gh, q, z, izafat, noon-ghunna). Follow the poetic meter (Beher) slowly with mournful, haunting melodic pitch fall and rise, delicate elongated vowel sighs on rhyme syllables, deep breathing pauses between lines, and heartbreaking emotional softness on the final phrase. Deeply moving late-night spiritual Mushaira atmosphere—never rushed, never cheerful, never robotic.',
   },
 };
 
@@ -3047,10 +3047,10 @@ async function startServer() {
 
       const hash = crypto
         .createHash('sha256')
-        .update(`poetry_v1:${preset}:${cleanText}`)
+        .update(`poetry_v2_ruhani:${preset}:${cleanText}`)
         .digest('hex')
         .slice(0, 28);
-      const cacheKey = `poetry_v1_${preset}_${hash}`;
+      const cacheKey = `poetry_v2_ruhani_${preset}_${hash}`;
 
       const wavBuffer = await generateUrduPoetryWav(cacheKey, cleanText, preset);
       res.setHeader('Content-Type', 'audio/wav');

@@ -1,5 +1,6 @@
 import html2canvas from 'html2canvas';
 import jsPDF from 'jspdf';
+import { applyBrandWatermarkToJsPdf } from '../brandWatermark';
 import {
   getEstimatedMinutesFromWords,
   getJumuahTotalWords,
@@ -669,6 +670,9 @@ export async function exportJumuahToPdf(
       canvas.width = 1;
       canvas.height = 1;
     }
+
+    // Stamp unified Muawineen Unified Hub watermark + corner app logo on every page
+    await applyBrandWatermarkToJsPdf(pdf);
 
     const pdfBlob = pdf.output('blob');
     try {
