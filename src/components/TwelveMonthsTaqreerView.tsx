@@ -44,6 +44,15 @@ import {
   taqreerVoiceController,
   useTaqreerVoice,
 } from '../lib/taqreer/taqreerVoicePlayer';
+import {
+  ALL_JUMUAH_BLUEPRINTS,
+  getJumuahByHijriMonth,
+  getJumuahById,
+  isJumuahSpeechSaved,
+  JUMUAH_FRIDAY_LABELS,
+  type JumuahSpeechBlueprint,
+} from '../lib/taqreer/jumuahIndex';
+import { JumuahBayanReader } from './JumuahBayanReader';
 
 interface TwelveMonthsTaqreerViewProps {
   fontSize: ReadingFontSize;
@@ -73,6 +82,7 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
   const [activeDuration, setActiveDuration] = useState<TaqreerDuration>('15');
   const [selectedMonthId, setSelectedMonthId] = useState<HijriMonthId | null>(null);
   const [selectedSpeechId, setSelectedSpeechId] = useState<string | null>(null);
+  const [selectedJumuahId, setSelectedJumuahId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isExportingPdf, setIsExportingPdf] = useState<boolean>(false);
   const [pdfProgressLabel, setPdfProgressLabel] = useState<string | null>(null);
@@ -95,19 +105,25 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
 
   // Sync default script when app language changes while on folder overview
   useEffect(() => {
-    if (!selectedSpeechId) {
+    if (!selectedSpeechId && !selectedJumuahId) {
       setActiveScript(getInitialScript(language));
     }
-  }, [language, selectedSpeechId]);
+  }, [language, selectedSpeechId, selectedJumuahId]);
 
-  // Wire nested back navigation: Speech Reader -> Month Folder -> 12 Months Grid
+  // Wire nested back navigation: Speech/Jumuah Reader -> Month Folder -> 12 Months Grid
   useEffect(() => {
     if (!registerInnerBack) return;
-    if (!selectedSpeechId && !selectedMonthId) {
+    if (!selectedSpeechId && !selectedJumuahId && !selectedMonthId) {
       registerInnerBack(null);
       return;
     }
     registerInnerBack(() => {
+      if (selectedJumuahId) {
+        setSelectedJumuahId(null);
+        setExportFeedback(null);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return true;
+      }
       if (selectedSpeechId) {
         setSelectedSpeechId(null);
         setExportFeedback(null);
@@ -123,7 +139,7 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
       return false;
     });
     return () => registerInnerBack(null);
-  }, [registerInnerBack, selectedSpeechId, selectedMonthId]);
+  }, [registerInnerBack, selectedJumuahId, selectedSpeechId, selectedMonthId]);
 
   const isUrScript = activeScript === 'ur';
   const isHiScript = activeScript === 'hi';
@@ -144,6 +160,17 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
     () => (selectedMonthId ? getSpeechesByHijriMonth(selectedMonthId) : []),
     [selectedMonthId]
   );
+
+  // 4 weekly 30–40 min Jumu'ah speeches for selected Hijri month
+  const monthJumuahSpeeches = useMemo(
+    () => (selectedMonthId ? getJumuahByHijriMonth(selectedMonthId) : []),
+    [selectedMonthId]
+  );
+
+  const selectedJumuahBlueprint: JumuahSpeechBlueprint | null = useMemo(() => {
+    if (!selectedJumuahId) return null;
+    return getJumuahById(selectedJumuahId) || null;
+  }, [selectedJumuahId]);
 
   const selectedSpeech: FullTaqreerSpeech | null = useMemo(() => {
     if (!selectedSpeechId) return null;
@@ -218,6 +245,39 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
     });
   }, [searchQuery]);
 
+  const jumuahSearchResults = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return ALL_JUMUAH_BLUEPRINTS.filter((bp) => {
+      const month = getHijriMonthMeta(bp.monthId);
+      const friday = JUMUAH_FRIDAY_LABELS[bp.fridayNumber];
+      const haystack = [
+        bp.title.ur,
+        bp.title.roman,
+        bp.title.hi,
+        bp.theme.ur,
+        bp.theme.roman,
+        bp.theme.hi,
+        bp.openingSummary.ur,
+        bp.openingSummary.roman,
+        bp.openingSummary.hi,
+        friday.ur,
+        friday.roman,
+        friday.hi,
+        month?.name.ur || '',
+        month?.name.roman || '',
+        month?.name.hi || '',
+        'جمعہ',
+        'jumuah',
+        'juma',
+        'जुमा',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    });
+  }, [searchQuery]);
+
   // Dynamic typography sizing synced with Kitab o Hadees fontSize control
   const titleSizeClass = useMemo(() => {
     if (isUrScript) {
@@ -262,6 +322,7 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
   const openMonthFolder = (monthId: HijriMonthId) => {
     setSelectedMonthId(monthId);
     setSelectedSpeechId(null);
+    setSelectedJumuahId(null);
     setExportFeedback(null);
     onPushHistory?.(`taqreer-month-${monthId}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -270,8 +331,19 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
   const openSpeech = (speech: FullTaqreerSpeech) => {
     setSelectedMonthId(speech.monthId);
     setSelectedSpeechId(speech.id);
+    setSelectedJumuahId(null);
     setExportFeedback(null);
     onPushHistory?.(`taqreer-speech-${speech.id}`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openJumuahSpeech = (bp: JumuahSpeechBlueprint) => {
+    taqreerVoiceController.stop();
+    setSelectedMonthId(bp.monthId);
+    setSelectedSpeechId(null);
+    setSelectedJumuahId(bp.id);
+    setExportFeedback(null);
+    onPushHistory?.(`taqreer-jumuah-${bp.id}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -602,6 +674,27 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
       </div>
     );
   };
+
+  // =========================================================================
+  // LEVEL 3B: 30–40 MINUTE PASSIONATE JUMU'AH BAYAN READER (7 CHAPTERS)
+  // =========================================================================
+  if (selectedJumuahBlueprint && selectedMonthMeta) {
+    return (
+      <JumuahBayanReader
+        blueprint={selectedJumuahBlueprint}
+        monthMeta={selectedMonthMeta}
+        activeScript={activeScript}
+        fontSize={fontSize}
+        onScriptChange={(nextScript) => {
+          setActiveScript(nextScript);
+        }}
+        onBack={() => {
+          setSelectedJumuahId(null);
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      />
+    );
+  }
 
   // =========================================================================
   // LEVEL 3: FULL EDITORIAL SPEECH READER + ZERO-CLIP MULTI-PAGE PRINT PORTAL
@@ -1316,10 +1409,10 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
               {selectedMonthMeta.code}
               <span className="mx-2 text-zinc-400">·</span>
               {isUrScript
-                ? '3 تفصیلی و پُرجوش تقریریں (8–10 · 10–12 · 15 منٹ)'
+                ? '3 تفصیلی تقریریں + 4 جمعہ کی خصوصی 30–40 منٹ تقریریں'
                 : isHiScript
-                  ? '3 तफ़सीली व जोशीली तक़रीरें (8–10 · 10–12 · 15 मिनट)'
-                  : '3 Tafseeli o Purjosh Taqreerein (8–10 · 10–12 · 15 Min)'}
+                  ? '3 तफ़सीली तक़रीरें + 4 जुमा की ख़ास 30–40 मिनट तक़रीरें'
+                  : '3 Taqreerein + 4 Jumu’ah 30–40 Min Bayans'}
             </div>
             <h2 className={`font-bold text-[#0A0A0A] ${titleSizeClass}`}>
               {selectedMonthMeta.name[activeScript]}
@@ -1406,6 +1499,92 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
               );
             })}
           </div>
+
+          {/* 4 Weekly 30–40 Minute Passionate Jumu'ah Bayans for This Hijri Month */}
+          <div className="pt-6 mt-4 border-t-2 border-zinc-900 space-y-3">
+            <div className="space-y-1">
+              <div className={`text-emerald-900 font-bold ${subtextSizeClass}`}>
+                {isUrScript
+                  ? 'ہر جمعہ کی نئی تقریر · جوشیلا انداز'
+                  : isHiScript
+                    ? 'हर जुमा की नई तक़रीर · जोशीला अंदाज़'
+                    : 'Har Jumu’ah ki Nayi Taqreer · Joshila Andaz'}
+              </div>
+              <h3 className={`font-bold text-[#0A0A0A] ${isUrScript ? 'text-2xl sm:text-3xl leading-[2.1]' : 'text-xl sm:text-2xl'}`}>
+                {isUrScript
+                  ? `${selectedMonthMeta.name.ur} کی 4 خصوصی جمعہ تقریریں (30–40 منٹ)`
+                  : isHiScript
+                    ? `${selectedMonthMeta.name.hi} की 4 ख़ास जुमा तक़रीरें (30–40 मिनट)`
+                    : `${selectedMonthMeta.name.roman} ke 4 Khaas Jumu’ah Bayans (30–40 Min)`}
+              </h3>
+              <p className="text-xs sm:text-sm text-zinc-600 font-sans">
+                {isUrScript
+                  ? 'آیات، احادیث، واقعات، اصلاحی نکات، اشعار اور دعا پر مشتمل مکمل 7 ابواب · PDF پرنٹ اور جوشیلا آڈیو کے ساتھ'
+                  : isHiScript
+                    ? 'आयतों, हदीसों, वाक़िआत, इस्लाही नुकात, अशआर और दुआ के साथ 7 अध्याय · PDF प्रिंट और जोशीले ऑडियो सहित'
+                    : '7 full chapters with Ayats, Hadiths, Waqiat, reform steps, poetry & Dua · PDF print & passionate audio'}
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              {monthJumuahSpeeches.map((bp) => {
+                const isSaved = isJumuahSpeechSaved(bp.id, activeScript);
+                const fridayText = JUMUAH_FRIDAY_LABELS[bp.fridayNumber][activeScript];
+                return (
+                  <button
+                    key={bp.id}
+                    type="button"
+                    onClick={() => openJumuahSpeech(bp)}
+                    className="book-entry-block group text-start bg-white hover:bg-zinc-50 rounded-lg border border-zinc-300 hover:border-emerald-800 p-3.5 sm:p-4 transition-colors cursor-pointer flex flex-col justify-between gap-2.5"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between gap-2 text-xs sm:text-sm font-bold">
+                        <span className="text-emerald-900">{fridayText}</span>
+                        <span className="text-zinc-500 font-sans tabular-nums">
+                          {isSaved
+                            ? isUrScript
+                              ? 'محفوظ شدہ'
+                              : isHiScript
+                                ? 'सहेजा हुआ'
+                                : 'Saved'
+                            : '30–40 Min'}
+                        </span>
+                      </div>
+
+                      <h4
+                        className={`font-bold text-[#0A0A0A] group-hover:text-emerald-900 transition-colors ${
+                          isUrScript
+                            ? 'text-xl sm:text-2xl leading-[2.15]'
+                            : 'text-base sm:text-lg leading-snug'
+                        }`}
+                      >
+                        {bp.title[activeScript]}
+                      </h4>
+
+                      <p className={`text-zinc-600 line-clamp-2 ${subtextSizeClass}`}>
+                        {bp.theme[activeScript]}
+                      </p>
+                    </div>
+
+                    <div className="pt-2 border-t border-zinc-200 flex items-center justify-between gap-2 text-xs text-zinc-700 font-sans font-semibold">
+                      <span>
+                        {isUrScript
+                          ? '7 ابواب · PDF و آڈیو'
+                          : isHiScript
+                            ? '7 अध्याय · PDF व ऑडियो'
+                            : '7 Chapters · PDF & Audio'}
+                      </span>
+                      <ArrowRight
+                        className={`no-print w-4 h-4 text-[#0A0A0A] transition-transform group-hover:translate-x-0.5 ${
+                          isUrScript ? 'rotate-180 group-hover:-translate-x-0.5' : ''
+                        }`}
+                      />
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </IslamicBookPage>
       </div>
     );
@@ -1476,10 +1655,10 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
         sectionTitle={
           searchQuery.trim()
             ? isUrScript
-              ? `تلاش کے نتائج (${searchResults.length})`
+              ? `تلاش کے نتائج (${searchResults.length + jumuahSearchResults.length})`
               : isHiScript
-                ? `खोज परिणाम (${searchResults.length})`
-                : `Search Results (${searchResults.length})`
+                ? `खोज परिणाम (${searchResults.length + jumuahSearchResults.length})`
+                : `Search Results (${searchResults.length + jumuahSearchResults.length})`
             : isUrScript
               ? 'فہرستِ بارہ ہجری مہینے'
               : isHiScript
@@ -1510,16 +1689,16 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
           </h2>
           <p className={`text-zinc-600 max-w-2xl mx-auto ${subtextSizeClass}`}>
             {isUrScript
-              ? 'بارہ ہجری مہینوں کے الگ فولڈر · ہر تقریر 8–10، 10–12 اور 15 منٹ کے تینوں انداز میں (خطبہ، 2 آیات، 5 اشعار، واقعہ، 2 احادیث اور دعا کے ساتھ)'
+              ? 'بارہ ہجری مہینوں کے الگ فولڈر · ہر مہینے میں 3 تقریریں اور 4 جمعہ کی خصوصی 30 تا 40 منٹ جوشیلا تقریریں (PDF پرنٹ و آڈیو کے ساتھ)'
               : isHiScript
-                ? 'बारह हिजरी महीनों के अलग फ़ोल्डर · हर तक़रीर 8–10, 10–12 और 15 मिनट के तीनों अंदाज़ में (ख़ुत्बा, 2 आयतें, 5 शेर, वाक़िआ, 2 हदीसें और दुआ के साथ)'
-                : "Barah Hijri mahinon ke alag folder · har taqreer 8–10, 10–12 aur 15 min ke teeno andaz mein (Khutba, 2 Ayats, 5 Shers, Waqi'ah, 2 Hadiths aur Dua ke saath)"}
+                ? 'बारह हिजरी महीनों के अलग फ़ोल्डर · हर महीने में 3 तक़रीरें और 4 जुमा की ख़ास 30 से 40 मिनट जोशीली तक़रीरें (PDF प्रिंट व ऑडियो सहित)'
+                : 'Barah Hijri mahinon ke alag folder · har mahine mein 3 taqreerein aur 4 Jumu’ah ki khaas 30–40 min joshila taqreerein (PDF print & audio)'}
           </p>
         </div>
 
         {/* Live Search Results OR 12 Hijri Month Folders */}
         {searchQuery.trim() ? (
-          searchResults.length === 0 ? (
+          searchResults.length === 0 && jumuahSearchResults.length === 0 ? (
             <div className="py-10 text-center text-zinc-600">
               {isUrScript
                 ? 'کوئی متعلقہ تقریر نہیں ملی۔ کوئی اور لفظ لکھ کر تلاش کریں۔'
@@ -1529,6 +1708,32 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
             </div>
           ) : (
             <div className="divide-y divide-zinc-200">
+              {jumuahSearchResults.map((bp) => {
+                const month = getHijriMonthMeta(bp.monthId);
+                return (
+                  <button
+                    key={bp.id}
+                    type="button"
+                    onClick={() => openJumuahSpeech(bp)}
+                    className="book-entry-block w-full text-start px-2.5 py-3.5 hover:bg-zinc-50 transition-colors cursor-pointer space-y-1 group"
+                  >
+                    <div className="text-xs sm:text-sm font-bold text-emerald-900 tabular-nums">
+                      {month?.code} · {month?.name[activeScript]} · {JUMUAH_FRIDAY_LABELS[bp.fridayNumber][activeScript]} · 30–40 Min
+                    </div>
+                    <div
+                      className={`font-bold text-[#0A0A0A] group-hover:text-emerald-900 transition-colors ${
+                        isUrScript ? 'text-2xl leading-[2.1]' : 'text-lg leading-snug'
+                      }`}
+                    >
+                      {bp.title[activeScript]}
+                    </div>
+                    <div className="text-xs sm:text-sm text-zinc-600 line-clamp-1">
+                      {bp.theme[activeScript]}
+                    </div>
+                  </button>
+                );
+              })}
+
               {searchResults.map((speech) => {
                 const month = getHijriMonthMeta(speech.monthId);
                 const isPlayingRow = voiceSnapshot.speechId === speech.id;
@@ -1568,6 +1773,7 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {HIJRI_MONTH_FOLDERS.map((folder) => {
               const count = getSpeechesByHijriMonth(folder.id).length;
+              const jumuahCount = getJumuahByHijriMonth(folder.id).length;
               return (
                 <button
                   key={folder.id}
@@ -1601,10 +1807,10 @@ export const TwelveMonthsTaqreerView: React.FC<TwelveMonthsTaqreerViewProps> = (
                   <div className="pt-2 border-t border-zinc-200 flex items-center justify-between gap-2 text-xs sm:text-sm font-bold text-[#0A0A0A]">
                     <span className="tabular-nums">
                       {isUrScript
-                        ? `${count} تقریریں`
+                        ? `${count} تقریریں · ${jumuahCount} جمعہ (30–40 منٹ)`
                         : isHiScript
-                          ? `${count} तक़रीरें`
-                          : `${count} Taqreerein`}
+                          ? `${count} तक़रीरें · ${jumuahCount} जुमा (30–40 मिनट)`
+                          : `${count} Taqreerein · ${jumuahCount} Jumu’ah (30–40m)`}
                     </span>
                     <ArrowRight
                       className={`no-print w-4 h-4 transition-transform group-hover:translate-x-0.5 ${

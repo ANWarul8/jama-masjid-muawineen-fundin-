@@ -3075,6 +3075,325 @@ async function startServer() {
     }
   });
 
+  // ── 30–40 MIN JUMU'AH BAYAN CHAPTER GENERATOR (gemini-helium · Permanent Disk Cache) ──
+  const JUMUAH_CACHE_DIR = path.resolve(process.cwd(), 'data', 'jumuah-cache');
+  const jumuahRateMap = new Map<string, { count: number; resetAt: number }>();
+  const JUMUAH_CHAPTER_ORDERS: Record<string, number> = {
+    opening_khutba: 1,
+    quran_tafsir: 2,
+    hadith_guidance: 3,
+    incidents_waqiat: 4,
+    practical_reform: 5,
+    poetry_awakening: 6,
+    conclusion_dua: 7,
+  };
+  const VALID_JUMUAH_SCRIPTS = new Set(['ur', 'roman', 'hi']);
+
+  function checkJumuahRateLimit(ip: string): boolean {
+    const now = Date.now();
+    const rec = jumuahRateMap.get(ip);
+    if (!rec || now > rec.resetAt) {
+      jumuahRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (rec.count >= 45) return false;
+    rec.count += 1;
+    return true;
+  }
+
+  function buildJumuahChapterGuidance(chapterId: string): string {
+    switch (chapterId) {
+      case 'opening_khutba':
+        return [
+          'CHAPTER 1: Khutba-e-Masnoona & Passionate Opening (خطبۂ مسنونہ و پُرجوش تمہید).',
+          'Include arabicBlock with the authentic brief Khutba-e-Masnoona Arabic (إِنَّ الْحَمْدَ لِلَّهِ نَحْمَدُهُ وَنَسْتَعِينُهُ وَنَسْتَغْفِرُهُ...) and its translation.',
+          'Write 5–6 fiery, commanding paragraphs (~580–680 words) addressing the Friday congregation directly ("میرے عزیز بھائیو اور دوستو!" / "Mere azeez bhaiyo!" / "मेरे अज़ीज़ भाइयों!") — awakening hearts, setting up the month/Friday occasion, and connecting the primary Qur’anic verse and opening couplet seamlessly.',
+        ].join(' ');
+      case 'quran_tafsir':
+        return [
+          'CHAPTER 2: Qur’anic Verses & Deep Tafseer (قرآنی آیات و تفسیری بصیرت).',
+          'Include arabicBlock with a SECOND authentic, closely relevant Qur’anic Ayat (with Surah & Ayat number in label) and its accurate translation.',
+          'Write 5–6 eloquent, passionate Tafseer paragraphs (~600–720 words) unpacking both the primary Ayat and this second Ayat word-by-word with classical Sunni scholarly insight (Tafseer Ibn Kathir / Tafseer Qurtubi / Maarif-ul-Quran style), rhetorical questions to the congregation, and vivid real-life application.',
+        ].join(' ');
+      case 'hadith_guidance':
+        return [
+          'CHAPTER 3: Prophetic Guidance / Hadith (احادیثِ مبارکہ کی روشنی میں).',
+          'Include hadithBlock with a classic authentic Hadith (Sahih Bukhari, Sahih Muslim, Sunan Tirmidhi, Abu Dawood, or Nasa’i) closely tied to the sermon theme.',
+          'Write 5–6 stirring paragraphs (~580–700 words) explaining the provided blueprint Hadith AND the additional Hadith with warmth, love for the Prophet ﷺ, practical Sunnah lessons, and emotional Mimbar cadence.',
+        ].join(' ');
+      case 'incidents_waqiat':
+        return [
+          'CHAPTER 4: Faith-Inspiring Historical & Sahaba Incidents (ایمان افروز تاریخی و صحابہؓ کے واقعات).',
+          'Write 6–7 vivid storytelling paragraphs (~620–760 words) narrating TWO well-known, authentic classical incidents from the lives of Sahabaؓ, Tabi’een, or respected Islamic history that illuminate this exact theme. Keep narration historically accurate (no fabricated or weak stories). End each incident with a roaring Mimbar takeaway.',
+        ].join(' ');
+      case 'practical_reform':
+        return [
+          'CHAPTER 5: Modern-Day Self-Reckoning & Practical Reform (اصلاحی نکات اور عصرِ حاضر کا تجزیہ).',
+          'Write 5–6 piercing, candid paragraphs (~580–700 words) holding up a mirror to today’s Muslim homes, youth, business ethics, social media, family ties, masjid attendance, and community responsibility. Offer 4–5 concrete, realistic action steps the congregation can start implementing immediately after this Jumu’ah prayer.',
+        ].join(' ');
+      case 'poetry_awakening':
+        return [
+          'CHAPTER 6: Passionate Awakening Poetry & Commentary (جوشیلی نظمیں اور اشعارِ حکمت).',
+          'Include couplets array with 4 powerful, rhythmically sound classic-style Urdu/Devanagari/Roman couplets (inspired by the spirit of Allama Iqbal, Hali, Akbar Allahabadi, or classic Naatia/Islahi tradition — if you are uncertain of exact attribution, avoid misattributing famous verses and instead compose dignified authentic Islamic ash’ar fitting the theme).',
+          'Write 4–5 passionate paragraphs (~450–560 words) introducing and dissecting the couplets so the Mimbar rises to an emotional crescendo calling the Ummah to wake up and act.',
+        ].join(' ');
+      case 'conclusion_dua':
+      default:
+        return [
+          'CHAPTER 7: Heartfelt Climax & Collective Dua (پُرسوز اختتامیہ و اجتماعی دعا).',
+          'Write 3–4 deeply moving climax paragraphs (~250–320 words) summarizing the Jumu’ah pledge and urging immediate repentance (Taubah) and firm resolve before leaving the masjid.',
+          'Follow with 3–4 flowing, tearful, deeply heartfelt collective Dua paragraphs (~280–360 words) invoking Allah by His Beautiful Names for forgiveness, hidayah, unity of the Ummah, safety of the oppressed, parents, children, masjid, and steadfastness upon Iman, ending cleanly with "آمین یا رب العالمین" / "Ameen ya Rabbal Alameen" / "आमीन या रब्बल आलमीन".',
+        ].join(' ');
+    }
+  }
+
+  app.post('/api/jumuah-taqreer', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkJumuahRateLimit(clientIp)) {
+        res.status(429).json({ ok: false, error: 'Too many requests. Please wait a few seconds and retry.' });
+        return;
+      }
+
+      const speechId = typeof req.body?.speechId === 'string' ? req.body.speechId.trim() : '';
+      const chapterId = typeof req.body?.chapterId === 'string' ? req.body.chapterId.trim() : '';
+      const script = typeof req.body?.script === 'string' ? req.body.script.trim().toLowerCase() : '';
+      const regenerate = Boolean(req.body?.regenerate);
+      const bp = req.body?.blueprint && typeof req.body.blueprint === 'object' ? req.body.blueprint : null;
+
+      if (
+        !speechId ||
+        speechId.length > 100 ||
+        !(chapterId in JUMUAH_CHAPTER_ORDERS) ||
+        !VALID_JUMUAH_SCRIPTS.has(script) ||
+        !bp ||
+        typeof bp.title !== 'string' ||
+        !bp.title.trim()
+      ) {
+        res.status(400).json({ ok: false, error: 'Invalid Jumu’ah chapter request payload.' });
+        return;
+      }
+
+      const hash = crypto
+        .createHash('sha256')
+        .update(`jumuah_v1:${speechId}:${script}:${chapterId}`)
+        .digest('hex')
+        .slice(0, 32);
+      const cacheFile = path.join(JUMUAH_CACHE_DIR, `${hash}.json`);
+
+      if (!regenerate) {
+        try {
+          const cachedRaw = await fs.readFile(cacheFile, 'utf-8');
+          const cachedChapter = JSON.parse(cachedRaw);
+          if (cachedChapter && Array.isArray(cachedChapter.paragraphs) && cachedChapter.paragraphs.length > 0) {
+            res.json({ ok: true, cached: true, chapter: cachedChapter });
+            return;
+          }
+        } catch {
+          // Cache miss — proceed to generate
+        }
+      }
+
+      const ai = getInteractionsGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          ok: false,
+          error: 'GEMINI_API_KEY_NOT_CONFIGURED',
+          message: 'Server text generation service is not configured.',
+        });
+        return;
+      }
+
+      const scriptInstruction =
+        script === 'ur'
+          ? 'Write ALL headings, translations, references, paragraphs, and couplets in PURE, eloquent, literary URDU (Nastaleeq script). Only the dedicated `arabic` field inside `arabicBlock` should be vocalized Arabic.'
+          : script === 'hi'
+            ? 'Write ALL headings, translations, references, paragraphs, and couplets in CLEAN, natural, respectful DEVANAGARI HINDI (Hindustani/Urdu-flavored Islamic sermon diction, e.g. क़ुरआन, हदीस, सहाबाؓ, तौबा, बरकत). Only the dedicated `arabic` field inside `arabicBlock` should be vocalized Arabic.'
+            : 'Write ALL headings, translations, references, paragraphs, and couplets in NATURAL, easy-to-read ROMAN URDU (Latin letters, e.g. "Mere azeez bhaiyo!", "Allah Ta’ala irshad farmata hai"). Only the dedicated `arabic` field inside `arabicBlock` should be vocalized Arabic.';
+
+      const systemInstruction = [
+        'You are a master, deeply learned Sunni Islamic Khatib renowned across South Asia for delivering electrifying, passionate ("Joshila"), tear-jerking, crowd-gripping 30-to-40-minute Jumu’ah Bayans from the Mimbar.',
+        'Your style blends thunderous rhetorical conviction, tender love for Allah and Rasoolullah ﷺ, authentic classical references (Qur’an, Sahih Hadith, reliable Sahabaؓ/historical events), and clear practical reform.',
+        'Always write respectful honorifics (ﷺ, ؓ, علیہ السلام, رحمہ اللہ where appropriate). Never invent fake Hadith numbers or fabricated stories. Never include stage directions in brackets, markdown bullets, asterisks, or meta commentary.',
+        scriptInstruction,
+        'Return strictly valid JSON matching the provided schema.',
+      ].join('\n');
+
+      const userPrompt = [
+        `Hijri Month: ${String(bp.monthName || '')}`,
+        `Friday: ${String(bp.fridayLabel || '')}`,
+        `Bayan Title: ${String(bp.title || '')}`,
+        `Theme: ${String(bp.theme || '')}`,
+        `Primary Qur’anic Ayat: ${String(bp.quranArabic || '')} (${String(bp.quranRef || '')}) — ${String(bp.quranTranslation || '')}`,
+        `Primary Hadith: (${String(bp.hadithRef || '')}) ${String(bp.hadithText || '')}`,
+        `Opening Couplet: ${String(bp.openingSher || '')}`,
+        `Opening Direction: ${String(bp.openingSummary || '')}`,
+        '',
+        buildJumuahChapterGuidance(chapterId),
+        '',
+        'Deliver FULL, rich, deeply expanded spoken paragraphs worthy of a real 30–40 minute Friday Mimbar sermon (do NOT summarize or rush).',
+      ].join('\n');
+
+      const responseSchema = {
+        type: 'object',
+        properties: {
+          heading: { type: 'string' },
+          arabicBlock: {
+            type: 'object',
+            properties: {
+              label: { type: 'string' },
+              arabic: { type: 'string' },
+              translation: { type: 'string' },
+            },
+            required: ['label', 'arabic', 'translation'],
+          },
+          hadithBlock: {
+            type: 'object',
+            properties: {
+              reference: { type: 'string' },
+              text: { type: 'string' },
+            },
+            required: ['reference', 'text'],
+          },
+          couplets: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                line1: { type: 'string' },
+                line2: { type: 'string' },
+              },
+              required: ['line1', 'line2'],
+            },
+          },
+          paragraphs: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+        required: ['heading', 'paragraphs'],
+      };
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        system_instruction: systemInstruction,
+        input: userPrompt,
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: responseSchema,
+        },
+      });
+
+      const rawOutput = String((interaction as { output_text?: string }).output_text || '').trim();
+      if (!rawOutput) {
+        res.status(502).json({ ok: false, error: 'Empty response received while generating Jumu’ah chapter.' });
+        return;
+      }
+
+      const jsonText = rawOutput
+        .replace(/^```json\s*/i, '')
+        .replace(/^```\s*/i, '')
+        .replace(/\s*```$/i, '')
+        .trim();
+
+      const parsed = JSON.parse(jsonText) as {
+        heading?: string;
+        arabicBlock?: { label?: string; arabic?: string; translation?: string };
+        hadithBlock?: { reference?: string; text?: string };
+        couplets?: Array<{ line1?: string; line2?: string }>;
+        paragraphs?: string[];
+      };
+
+      const cleanParagraphs = Array.isArray(parsed.paragraphs)
+        ? parsed.paragraphs.map((p) => String(p || '').trim()).filter((p) => p.length > 0)
+        : [];
+
+      if (cleanParagraphs.length === 0) {
+        res.status(502).json({ ok: false, error: 'Generated chapter contained no paragraphs.' });
+        return;
+      }
+
+      const cleanCouplets = Array.isArray(parsed.couplets)
+        ? parsed.couplets
+            .map((c) => ({
+              line1: String(c?.line1 || '').trim(),
+              line2: String(c?.line2 || '').trim(),
+            }))
+            .filter((c) => c.line1 && c.line2)
+        : undefined;
+
+      const cleanArabicBlock =
+        parsed.arabicBlock && parsed.arabicBlock.arabic && parsed.arabicBlock.translation
+          ? {
+              label: String(parsed.arabicBlock.label || '').trim(),
+              arabic: String(parsed.arabicBlock.arabic).trim(),
+              translation: String(parsed.arabicBlock.translation).trim(),
+            }
+          : undefined;
+
+      const cleanHadithBlock =
+        parsed.hadithBlock && parsed.hadithBlock.text
+          ? {
+              reference: String(parsed.hadithBlock.reference || '').trim(),
+              text: String(parsed.hadithBlock.text).trim(),
+            }
+          : undefined;
+
+      const combinedText = [
+        String(parsed.heading || '').trim(),
+        cleanArabicBlock?.arabic || '',
+        cleanArabicBlock?.translation || '',
+        cleanHadithBlock?.reference || '',
+        cleanHadithBlock?.text || '',
+        ...cleanParagraphs,
+        ...(cleanCouplets ? cleanCouplets.flatMap((c) => [c.line1, c.line2]) : []),
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const wordCount = combinedText.split(/\s+/).filter(Boolean).length;
+
+      const chapter = {
+        id: chapterId,
+        order: JUMUAH_CHAPTER_ORDERS[chapterId],
+        heading: String(parsed.heading || '').trim() || bp.title,
+        ...(cleanArabicBlock ? { arabicBlock: cleanArabicBlock } : {}),
+        ...(cleanHadithBlock ? { hadithBlock: cleanHadithBlock } : {}),
+        ...(cleanCouplets && cleanCouplets.length > 0 ? { couplets: cleanCouplets } : {}),
+        paragraphs: cleanParagraphs,
+        wordCount,
+        generatedAt: new Date().toISOString(),
+      };
+
+      try {
+        await fs.mkdir(JUMUAH_CACHE_DIR, { recursive: true });
+        await fs.writeFile(cacheFile, JSON.stringify(chapter, null, 2), 'utf-8');
+      } catch {
+        // Non-fatal if cache directory is momentarily read-only
+      }
+
+      res.json({ ok: true, cached: false, chapter });
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'Jumu’ah chapter generation failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ ok: false, error: errMsg });
+        return;
+      }
+      if (isQuotaOrRateError(error)) {
+        res.status(429).json({ ok: false, error: 'QUOTA_COOLDOWN', message: 'Service is busy. Please retry in a few seconds.' });
+        return;
+      }
+      if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED') || errMsg.includes('403')) {
+        res.status(403).json({ ok: false, error: 'API_KEY_INVALID' });
+        return;
+      }
+      res.status(502).json({ ok: false, error: errMsg });
+    }
+  });
+
   app.post('/api/namaz-voice', async (req: Request, res: Response) => {
     try {
       const wavBuffer = await resolveVoiceRequest(
