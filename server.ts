@@ -279,12 +279,12 @@ const POETRY_VOICE_PRESETS: Record<
   taht_ul_lafz: {
     voice: 'Charon',
     style:
-      'Recite this heartfelt Urdu poetry live at a deeply spiritual, intimate late-night Mushaira in a profoundly moving, aching, soulful ("dard-bhari aur ruhani") Taht-ul-Lafz recital. Speak in the tender, heavy-hearted, resonant baritone voice of a seasoned South Asian male poet whose own heart is moved to quiet tears. Honor pure classical Urdu diction (kh, gh, q, z, izafat vowels, nasalized noon-ghunna). Keep a slow, unhurried, deeply contemplative pace with gentle trembling warmth, soft sighing breaths, lingering dramatic waqfa pauses after emotional words and line breaks, and land every closing rhyme (Qafiya and Radif) with piercing, soul-stirring weight. Strictly voice only—no background music, never rushed, never bright or robotic.',
+      'Deeply soulful, aching, spiritual Urdu Mushaira Taht-ul-Lafz recital ("dard-bhari aur ruhani"). Tender heavy-hearted South Asian male poet baritone, pure Urdu diction, slow unhurried pace, soft breath pauses at each line break, voice only.',
   },
   tarannum: {
     voice: 'Fenrir',
     style:
-      'Recite this heartfelt Urdu poetry in a deeply tearful, aching, spiritual ("dard-bhari aur ruhani") unaccompanied traditional Tarannum (soft, hypnotic melodic Mushaira chant, strictly human voice only with zero musical instruments). Use a velvety, sorrow-kissed, tender South Asian male poet voice honoring pure Urdu pronunciation (kh, gh, q, z, izafat, noon-ghunna). Follow the poetic meter (Beher) slowly with mournful, haunting melodic pitch fall and rise, delicate elongated vowel sighs on rhyme syllables, deep breathing pauses between lines, and heartbreaking emotional softness on the final phrase. Deeply moving late-night spiritual Mushaira atmosphere—never rushed, never cheerful, never robotic.',
+      'Deeply tearful, aching, spiritual Urdu Mushaira Tarannum (unaccompanied soft melodic chant, voice only). Tender sorrowful South Asian male poet, pure Urdu diction, slow meter, delicate rhyme elongation, gentle breath pauses between lines.',
   },
 };
 
@@ -323,49 +323,56 @@ async function generateUrduPoetryWav(
       ]);
 
     const modelOrder: Array<{ model: string; timeoutMs: number }> = [
-      { model: 'gemini-3.8-flash-tts', timeoutMs: 28000 },
-      { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 24000 },
+      // Primary: High-throughput, low-latency Gemini 3.8 Flash-Lite TTS
+      { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 26000 },
+      // Secondary fallback: Flagship Gemini 3.8 Flash TTS
+      { model: 'gemini-3.8-flash-tts', timeoutMs: 30000 },
     ];
 
     let wavBuffer: Buffer | null = null;
     let lastError: unknown = null;
     let allModelsCoolingDown = true;
+    let sawDailyQuota = false;
 
     for (const candidate of modelOrder) {
       const cooldownKey = `poetry:${candidate.model}`;
       const cooldownEnd = modelCooldownUntil.get(cooldownKey) || 0;
       if (Date.now() < cooldownEnd) {
+        if (cooldownEnd - Date.now() > 60 * 1000) sawDailyQuota = true;
         continue;
       }
       allModelsCoolingDown = false;
 
       try {
         const interaction = await withTimeout(
-          audioAi.interactions.create({
-            model: candidate.model,
-            input: [
-              {
-                type: 'text',
-                text: poetryText,
-                annotations: [
+          audioAi.interactions.create(
+            {
+              model: candidate.model,
+              input: [
+                {
+                  type: 'text',
+                  text: poetryText,
+                  annotations: [
+                    {
+                      type: 'speech_metadata',
+                      style: presetConfig.style,
+                    },
+                  ],
+                },
+              ],
+              response_format: { type: 'audio' },
+              generation_config: {
+                speech_config: [
                   {
-                    type: 'speech_metadata',
-                    style: presetConfig.style,
+                    language: 'ur-PK',
+                    voice: presetConfig.voice,
                   },
                 ],
               },
-            ],
-            response_format: { type: 'audio' },
-            generation_config: {
-              speech_config: [
-                {
-                  language: 'ur-PK',
-                  voice: presetConfig.voice,
-                },
-              ],
+              store: false,
             },
-            store: false,
-          }),
+            { maxRetries: 0 } as Record<string, unknown>
+          ),
           candidate.timeoutMs,
           candidate.model.toUpperCase()
         );
@@ -381,19 +388,162 @@ async function generateUrduPoetryWav(
       } catch (err) {
         lastError = err;
         if (isQuotaOrRateError(err)) {
-          const msg = err instanceof Error ? err.message : String(err || '');
-          const isDaily = msg.includes('PerDay') || msg.includes('RPD');
+          const isDaily = isDailyQuotaError(err);
+          if (isDaily) sawDailyQuota = true;
           modelCooldownUntil.set(
             cooldownKey,
-            Date.now() + (isDaily ? 5 * 60 * 1000 : 45 * 1000)
+            Date.now() + (isDaily ? 10 * 60 * 1000 : 45 * 1000)
           );
           continue;
         }
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 200));
       }
     }
 
     if (!wavBuffer || wavBuffer.length <= 44) {
+      if (sawDailyQuota) {
+        throw new Error('FREE_TIER_DAILY_QUOTA');
+      }
+      if (allModelsCoolingDown) {
+        throw new Error('QUOTA_COOLDOWN');
+      }
+      throw lastError instanceof Error ? lastError : new Error('EMPTY_AUDIO_RESPONSE');
+    }
+
+    putRamAudioCache(safeKey, wavBuffer);
+    void writeDiskCache(safeKey, wavBuffer);
+    return wavBuffer;
+  })();
+
+  inflightGenerations.set(safeKey, task);
+  try {
+    return await task;
+  } finally {
+    inflightGenerations.delete(safeKey);
+  }
+}
+
+async function generateNasihatNarrationWav(
+  cacheKey: string,
+  narrationText: string,
+  lang: 'hi' | 'ur',
+  tone: 'narrator' | 'warm'
+): Promise<Buffer> {
+  const safeKey = sanitizeCacheKey(cacheKey);
+  const cached = audioCache.get(safeKey);
+  if (cached) return cached;
+
+  const existingPromise = inflightGenerations.get(safeKey);
+  if (existingPromise) return existingPromise;
+
+  const task = (async () => {
+    const diskCached = await readDiskCache(safeKey);
+    if (diskCached) {
+      putRamAudioCache(safeKey, diskCached);
+      return diskCached;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+    }
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}_TIMEOUT_${ms}MS`)), ms)
+        ),
+      ]);
+
+    const modelOrder: Array<{ model: string; timeoutMs: number }> = [
+      { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 32000 },
+      { model: 'gemini-3.8-flash-tts', timeoutMs: 36000 },
+    ];
+
+    const voiceStyle =
+      tone === 'warm'
+        ? 'Warm, tender, traditional Islamic moral storytelling voice with gentle pauses and calm emotional sincerity. Clear diction suitable for family listening.'
+        : 'Measured, heartfelt, soothing storyteller narration in classic mushaira-inspired tone with unhurried pacing and sincere moral warmth.';
+
+    const bcpLang = lang === 'ur' ? 'ur-PK' : 'hi-IN';
+    const voiceName = tone === 'warm' ? 'Sulafat' : 'Charon';
+
+    let wavBuffer: Buffer | null = null;
+    let lastError: unknown = null;
+    let allModelsCoolingDown = true;
+    let sawDailyQuota = false;
+
+    for (const candidate of modelOrder) {
+      const cooldownKey = `nasihat:${candidate.model}`;
+      const cooldownEnd = modelCooldownUntil.get(cooldownKey) || 0;
+      if (Date.now() < cooldownEnd) {
+        if (cooldownEnd - Date.now() > 60 * 1000) sawDailyQuota = true;
+        continue;
+      }
+      allModelsCoolingDown = false;
+
+      try {
+        const interaction = await withTimeout(
+          audioAi.interactions.create(
+            {
+              model: candidate.model,
+              input: [
+                {
+                  type: 'text',
+                  text: narrationText,
+                  annotations: [
+                    {
+                      type: 'speech_metadata',
+                      style: voiceStyle,
+                    },
+                  ],
+                },
+              ],
+              response_format: { type: 'audio' },
+              generation_config: {
+                speech_config: [
+                  {
+                    language: bcpLang,
+                    voice: voiceName,
+                  },
+                ],
+              },
+              store: false,
+            },
+            { maxRetries: 0 } as Record<string, unknown>
+          ),
+          candidate.timeoutMs,
+          candidate.model.toUpperCase()
+        );
+
+        const base64Audio = interaction.output_audio?.data;
+        if (base64Audio) {
+          const decoded = Buffer.from(base64Audio, 'base64');
+          if (decoded.length > 44) {
+            wavBuffer = decoded;
+            break;
+          }
+        }
+      } catch (err) {
+        lastError = err;
+        if (isQuotaOrRateError(err)) {
+          const isDaily = isDailyQuotaError(err);
+          if (isDaily) sawDailyQuota = true;
+          modelCooldownUntil.set(
+            cooldownKey,
+            Date.now() + (isDaily ? 10 * 60 * 1000 : 45 * 1000)
+          );
+          continue;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+
+    if (!wavBuffer || wavBuffer.length <= 44) {
+      if (sawDailyQuota) {
+        throw new Error('FREE_TIER_DAILY_QUOTA');
+      }
       if (allModelsCoolingDown) {
         throw new Error('QUOTA_COOLDOWN');
       }
@@ -462,7 +612,18 @@ function isQuotaOrRateError(err: unknown): boolean {
     msg.includes('429') ||
     msg.includes('RESOURCE_EXHAUSTED') ||
     msg.includes('Quota exceeded') ||
+    msg.includes('Rate limit exceeded') ||
     msg.includes('RATE_LIMIT')
+  );
+}
+
+function isDailyQuotaError(err: unknown): boolean {
+  const msg = (err instanceof Error ? err.message : String(err || '')).toLowerCase();
+  return (
+    msg.includes('perday') ||
+    msg.includes('per day') ||
+    msg.includes('rpd') ||
+    msg.includes('free tier')
   );
 }
 
@@ -3061,6 +3222,75 @@ async function startServer() {
       const errMsg = error instanceof Error ? error.message : 'Poetry audio synthesis failed';
       if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
         res.status(503).json({ error: errMsg });
+        return;
+      }
+      if (errMsg === 'FREE_TIER_DAILY_QUOTA' || isDailyQuotaError(error)) {
+        res.status(429).json({ error: 'FREE_TIER_DAILY_QUOTA' });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN' });
+        return;
+      }
+      if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED') || errMsg.includes('403')) {
+        res.status(403).json({ error: 'API_KEY_INVALID' });
+        return;
+      }
+      res.status(502).json({ error: errMsg });
+    }
+  });
+
+  // ── 3-MINUTE ISLAMIC NASIHAT STORYBOARD NARRATION TTS (RAM + Disk Cached) ──
+  app.post('/api/nasihat-tts', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkUrduTtsRateLimit(clientIp)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const rawLang = typeof req.body?.lang === 'string' ? req.body.lang.trim().toLowerCase() : 'hi';
+      const lang: 'hi' | 'ur' = rawLang === 'ur' ? 'ur' : 'hi';
+      const rawTone = typeof req.body?.tone === 'string' ? req.body.tone.trim().toLowerCase() : 'narrator';
+      const tone: 'narrator' | 'warm' = rawTone === 'warm' ? 'warm' : 'narrator';
+
+      const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+      const cleanText = rawText
+        .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, ' ')
+        .replace(/ﷺ/g, lang === 'ur' ? ' صلی اللہ علیہ وسلم ' : ' सल्लल्लाहु अलैहि वसल्लम ')
+        .replace(/[۞═─]+/g, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{2,}/g, '\n')
+        .trim()
+        .slice(0, 3800);
+
+      if (!cleanText || cleanText.length < 4) {
+        res.status(400).json({ error: 'Story narration text is required for synthesis.' });
+        return;
+      }
+
+      const hash = crypto
+        .createHash('sha256')
+        .update(`nasihat_v1:${lang}:${tone}:${cleanText}`)
+        .digest('hex')
+        .slice(0, 28);
+      const cacheKey = `nasihat_v1_${lang}_${tone}_${hash}`;
+
+      const wavBuffer = await generateNasihatNarrationWav(cacheKey, cleanText, lang, tone);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'Story narration synthesis failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg });
+        return;
+      }
+      if (errMsg === 'FREE_TIER_DAILY_QUOTA' || isDailyQuotaError(error)) {
+        res.status(429).json({ error: 'FREE_TIER_DAILY_QUOTA' });
         return;
       }
       if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {

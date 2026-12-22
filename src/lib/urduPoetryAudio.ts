@@ -164,12 +164,19 @@ export function getPoetryTtsErrorMessage(
   language: 'ur' | 'hi' | 'en'
 ): string {
   const normalized = (errCode || '').toUpperCase();
+  if (normalized.includes('FREE_TIER_DAILY_QUOTA')) {
+    return language === 'ur'
+      ? 'آج کی مفت اسٹوڈیو آواز کی حد (10/دن فی ماڈل) مکمل ہو گئی ہے۔ لامحدود ریکارڈنگ کے لیے Settings > Secrets میں بلنگ والی API کلید لگائیں، یا نیچے براؤزر اُردو آواز سے ابھی سنیں۔'
+      : language === 'hi'
+        ? 'आज की फ़्री स्टूडियो आवाज़ लिमिट (10/दिन प्रति मॉडल) पूरी हो गई है। अनलिमिटेड आवाज़ के लिए Settings > Secrets में बिलिंग वाली API की जोड़ें, या नीचे ब्राउज़र उर्दू आवाज़ से अभी सुनें।'
+        : 'Today’s free studio voice quota (10/day per model) is exhausted. Add a billing-enabled API key in Settings > Secrets for unlimited audio, or play now with Browser Urdu Voice below.';
+  }
   if (normalized.includes('RATE_LIMITED') || normalized.includes('QUOTA_COOLDOWN')) {
     return language === 'ur'
-      ? 'آڈیو سروس ابھی مصروف ہے، چند سیکنڈ بعد دوبارہ کوشش کریں۔'
+      ? 'آڈیو سروس ابھی مصروف ہے، چند سیکنڈ بعد دوبارہ کوشش کریں یا براؤزر اُردو آواز استعمال کریں۔'
       : language === 'hi'
-        ? 'ऑडियो सेवा अभी व्यस्त है, कुछ सेकंड बाद फिर कोशिश करें।'
-        : 'Audio service is busy right now. Please retry in a few seconds.';
+        ? 'ऑडियो सेवा अभी व्यस्त है, कुछ सेकंड बाद फिर कोशिश करें या ब्राउज़र उर्दू आवाज़ चलाएँ।'
+        : 'Audio service is busy right now. Retry shortly or use Browser Urdu Voice.';
   }
   if (normalized.includes('GEMINI_API_KEY_NOT_CONFIGURED')) {
     return language === 'ur'

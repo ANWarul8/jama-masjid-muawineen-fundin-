@@ -22,17 +22,18 @@ export interface LineTiming {
 export interface PreparedVideoSegment {
   stanzaIndex: number;
   stanzaLines: [string, string];
-  audioBuffer: AudioBuffer;
   lines: LineTiming[];
   startSec: number; // Position in overall video timeline
   speechStartSec: number;
   speechEndSec: number;
-  endSec: number; // Includes natural trailing pause
+  endSec: number; // Includes visual hold before next couplet
 }
 
 export interface PreparedPoetryVideo {
   video: PoetryVideoItem;
   style: PoetryAudioStyle;
+  fullAudioBuffer: AudioBuffer | null; // null when using explicit browser SpeechSynthesis backup
+  sourceMode: 'studio' | 'browser';
   segments: PreparedVideoSegment[];
   introEndSec: number;
   outroStartSec: number;
@@ -63,38 +64,43 @@ export const VIDEO_VERSE_PAUSE_SEC = 1.65;
 const URDU_FONT_FAMILY = '"Jameel Noori Nastaleeq", "Noto Nastaliq Urdu", "Amiri", serif';
 const LATIN_FONT_FAMILY = '"Plus Jakarta Sans", system-ui, sans-serif';
 
-const MAX_STANZA_CACHE_ENTRIES = 120;
-const stanzaWavCache = new Map<string, ArrayBuffer>();
+const MAX_POEM_CACHE_ENTRIES = 60;
+const poemWavCache = new Map<string, ArrayBuffer>();
 
-function getStanzaCacheKey(videoId: string, stanzaIdx: number, style: PoetryAudioStyle): string {
-  return `v2_ruhani:${videoId}:s${stanzaIdx}:${style}`;
+function getPoemCacheKey(videoId: string, style: PoetryAudioStyle): string {
+  return `v2_ruhani_full:${videoId}:${style}`;
 }
 
-function setCachedStanzaWav(key: string, buf: ArrayBuffer): void {
-  if (stanzaWavCache.has(key)) {
-    stanzaWavCache.delete(key);
+function setCachedPoemWav(key: string, buf: ArrayBuffer): void {
+  if (poemWavCache.has(key)) {
+    poemWavCache.delete(key);
   }
-  stanzaWavCache.set(key, buf);
-  if (stanzaWavCache.size > MAX_STANZA_CACHE_ENTRIES) {
-    const oldestKey = stanzaWavCache.keys().next().value;
-    if (oldestKey) stanzaWavCache.delete(oldestKey);
+  poemWavCache.set(key, buf);
+  if (poemWavCache.size > MAX_POEM_CACHE_ENTRIES) {
+    const oldestKey = poemWavCache.keys().next().value;
+    if (oldestKey) poemWavCache.delete(oldestKey);
   }
 }
 
-async function fetchStanzaWav(
-  videoId: string,
-  stanzaIdx: number,
-  stanza: [string, string],
+/**
+ * Fetches the ENTIRE 8–10 line Nazm in ONE single /api/poetry-tts request:
+ * 4x less quota usage, faster startup, and one seamless emotional voice arc.
+ */
+async function fetchFullPoemWav(
+  video: PoetryVideoItem,
   style: PoetryAudioStyle,
   signal?: AbortSignal
 ): Promise<ArrayBuffer> {
-  const key = getStanzaCacheKey(videoId, stanzaIdx, style);
-  const cached = stanzaWavCache.get(key);
+  const key = getPoemCacheKey(video.id, style);
+  const cached = poemWavCache.get(key);
   if (cached) {
     return cached.slice(0);
   }
 
-  const text = `${stanza[0].trim()}\n${stanza[1].trim()}`;
+  const text = video.stanzas
+    .map(([l1, l2]) => `${l1.trim()}\n${l2.trim()}`)
+    .join('\n\n');
+
   const response = await fetch('/api/poetry-tts', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -120,7 +126,7 @@ async function fetchStanzaWav(
   if (buffer.byteLength <= 44) {
     throw new Error('EMPTY_AUDIO_RESPONSE');
   }
-  setCachedStanzaWav(key, buffer.slice(0));
+  setCachedPoemWav(key, buffer.slice(0));
   return buffer;
 }
 
@@ -169,17 +175,15 @@ export function getCanvasDimensions(aspect: PoetryVideoAspectRatio): {
 }
 
 /**
- * Measures real speech energy from decoded PCM audio so word-by-word Nastaleeq
- * illumination follows the actual speaker onset, cadence, and breath pauses.
+ * Builds word-by-word and stanza-by-stanza timings across the full poem's
+ * single AudioBuffer using real PCM speech energy boundaries.
  */
-function buildLinesTimingFromAudioBuffer(
-  stanzaLines: [string, string],
+function buildPoemSegmentsFromAudioBuffer(
+  video: PoetryVideoItem,
   audioBuffer: AudioBuffer,
-  segmentStartSec: number
-): LineTiming[] {
-  const rawLines = stanzaLines.map((l) => l.trim()).filter(Boolean);
-
-  const duration = Math.max(1.2, audioBuffer.duration);
+  speechStartBaseSec: number
+): PreparedVideoSegment[] {
+  const duration = Math.max(2.0, audioBuffer.duration);
   const channelData = audioBuffer.getChannelData(0);
   const sampleRate = audioBuffer.sampleRate;
   const frameLen = Math.max(256, Math.floor(sampleRate * 0.04)); // 40ms frames
@@ -199,8 +203,7 @@ function buildLinesTimingFromAudioBuffer(
     if (valRms > peakRms) peakRms = valRms;
   }
 
-  // Trim tiny leading/trailing silence
-  const threshold = Math.max(0.008, peakRms * 0.075);
+  const threshold = Math.max(0.008, peakRms * 0.07);
   let firstActive = 0;
   while (firstActive < rms.length - 1 && rms[firstActive] < threshold) firstActive += 1;
   let lastActive = rms.length - 1;
@@ -208,60 +211,88 @@ function buildLinesTimingFromAudioBuffer(
 
   const activeStart = (firstActive * frameLen) / sampleRate;
   const activeEnd = Math.min(duration, ((lastActive + 1) * frameLen) / sampleRate);
-  const activeSpan = Math.max(duration * 0.65, activeEnd - activeStart);
+  const activeSpan = Math.max(duration * 0.72, activeEnd - activeStart);
 
-  // Build weighted token list with natural pauses at punctuation & line ends
   interface TokenInfo {
+    stanzaIdx: number;
     lineIdx: number;
     word: string;
     weight: number;
   }
   const tokens: TokenInfo[] = [];
-  rawLines.forEach((line, lineIdx) => {
-    const words = line.split(/\s+/).filter(Boolean);
-    words.forEach((word, wIdx) => {
-      const cleanLen = Math.max(1.5, word.replace(/[،۔!?؛:"'()]/g, '').length);
-      let weight = cleanLen + 1.4;
-      if (/[،؛]/.test(word)) weight += 2.2;
-      if (/[۔!?]/.test(word)) weight += 3.2;
-      if (wIdx === words.length - 1 && lineIdx < rawLines.length - 1) weight += 4.8;
-      tokens.push({ lineIdx, word, weight });
+
+  video.stanzas.forEach(([l1, l2], stanzaIdx) => {
+    const pair = [l1.trim(), l2.trim()];
+    pair.forEach((line, lineIdx) => {
+      const words = line.split(/\s+/).filter(Boolean);
+      words.forEach((word, wIdx) => {
+        const cleanLen = Math.max(1.5, word.replace(/[،۔!?؛:"'()]/g, '').length);
+        let weight = cleanLen + 1.5;
+        if (/[،؛]/.test(word)) weight += 2.2;
+        if (/[۔!?]/.test(word)) weight += 3.2;
+        // Natural breath pause at end of misra 1
+        if (wIdx === words.length - 1 && lineIdx === 0) weight += 4.8;
+        // Longer emotional waqfa pause between couplet stanzas
+        if (wIdx === words.length - 1 && lineIdx === 1 && stanzaIdx < video.stanzas.length - 1) {
+          weight += 9.5;
+        }
+        tokens.push({ stanzaIdx, lineIdx, word, weight });
+      });
     });
   });
 
   const totalWeight = tokens.reduce((sum, t) => sum + t.weight, 0) || 1;
-  let cursor = segmentStartSec + activeStart;
+  let cursor = speechStartBaseSec + activeStart;
 
-  const lineMap = rawLines.map<LineTiming>((text) => ({
-    text,
-    words: [],
-    startSec: 0,
-    endSec: 0,
-  }));
+  const stanzaLinesMap: LineTiming[][] = video.stanzas.map(([l1, l2]) => [
+    { text: l1.trim(), words: [], startSec: 0, endSec: 0 },
+    { text: l2.trim(), words: [], startSec: 0, endSec: 0 },
+  ]);
 
   for (const token of tokens) {
     const tokDur = (token.weight / totalWeight) * activeSpan;
     const startSec = cursor;
     const endSec = cursor + tokDur;
     cursor = endSec;
-    lineMap[token.lineIdx].words.push({
+    stanzaLinesMap[token.stanzaIdx][token.lineIdx].words.push({
       word: token.word,
       startSec,
       endSec,
     });
   }
 
-  for (const ln of lineMap) {
-    if (ln.words.length > 0) {
-      ln.startSec = ln.words[0].startSec;
-      ln.endSec = ln.words[ln.words.length - 1].endSec;
-    } else {
-      ln.startSec = segmentStartSec;
-      ln.endSec = segmentStartSec + duration;
+  const segments: PreparedVideoSegment[] = [];
+  for (let s = 0; s < video.stanzas.length; s += 1) {
+    const lines = stanzaLinesMap[s];
+    for (const ln of lines) {
+      if (ln.words.length > 0) {
+        ln.startSec = ln.words[0].startSec;
+        ln.endSec = ln.words[ln.words.length - 1].endSec;
+      } else {
+        ln.startSec = speechStartBaseSec;
+        ln.endSec = speechStartBaseSec + duration;
+      }
     }
+    const speechStartSec = lines[0].startSec;
+    const speechEndSec = lines[1].endSec;
+    const startSec = s === 0 ? speechStartBaseSec : segments[s - 1].endSec;
+    const endSec =
+      s === video.stanzas.length - 1
+        ? speechStartBaseSec + duration + 0.55
+        : speechEndSec;
+
+    segments.push({
+      stanzaIndex: s,
+      stanzaLines: video.stanzas[s],
+      lines,
+      startSec,
+      speechStartSec,
+      speechEndSec,
+      endSec,
+    });
   }
 
-  return lineMap;
+  return segments;
 }
 
 export async function preparePoetryVideo(
@@ -274,50 +305,108 @@ export async function preparePoetryVideo(
   }
 ): Promise<PreparedPoetryVideo> {
   await ensureNastaleeqFontLoaded();
-
-  const segments: PreparedVideoSegment[] = [];
-  let timelineCursor = VIDEO_INTRO_SEC;
-
-  for (let i = 0; i < video.stanzas.length; i += 1) {
-    if (options?.signal?.aborted) {
-      throw new DOMException('Aborted', 'AbortError');
-    }
-    const stanzaLines = video.stanzas[i];
-    const wavBytes = await fetchStanzaWav(video.id, i, stanzaLines, style, options?.signal);
-    const audioBuffer = await audioCtx.decodeAudioData(wavBytes.slice(0));
-
-    const speechStartSec = timelineCursor;
-    const speechEndSec = speechStartSec + audioBuffer.duration;
-    const isLast = i === video.stanzas.length - 1;
-    const endSec = speechEndSec + (isLast ? 0.65 : VIDEO_VERSE_PAUSE_SEC);
-
-    const lines = buildLinesTimingFromAudioBuffer(stanzaLines, audioBuffer, speechStartSec);
-
-    segments.push({
-      stanzaIndex: i,
-      stanzaLines,
-      audioBuffer,
-      lines,
-      startSec: speechStartSec,
-      speechStartSec,
-      speechEndSec,
-      endSec,
-    });
-
-    timelineCursor = endSec;
-    options?.onSegmentReady?.(i + 1, video.stanzas.length);
+  if (options?.signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
   }
 
-  const outroStartSec = timelineCursor;
+  // Single seamless API request for the whole 8–10 line Nazm (4x quota savings!)
+  const wavBytes = await fetchFullPoemWav(video, style, options?.signal);
+  const fullAudioBuffer = await audioCtx.decodeAudioData(wavBytes.slice(0));
+
+  const segments = buildPoemSegmentsFromAudioBuffer(video, fullAudioBuffer, VIDEO_INTRO_SEC);
+  const outroStartSec = segments[segments.length - 1]?.endSec ?? VIDEO_INTRO_SEC + fullAudioBuffer.duration;
   const totalDurationSec = outroStartSec + VIDEO_OUTRO_SEC;
+
+  options?.onSegmentReady?.(video.stanzas.length, video.stanzas.length);
 
   return {
     video,
     style,
+    fullAudioBuffer,
+    sourceMode: 'studio',
     segments,
     introEndSec: VIDEO_INTRO_SEC,
     outroStartSec,
     totalDurationSec,
+  };
+}
+
+/**
+ * Picks the best available Urdu or Hindi browser SpeechSynthesis voice for the
+ * explicit offline/quota-exhausted backup player.
+ */
+export function selectBestBrowserUrduVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (voices.length === 0) return null;
+
+  const exactUrdu = voices.find((v) => /^ur(-|_|$)/i.test(v.lang));
+  if (exactUrdu) return exactUrdu;
+  const nameUrdu = voices.find((v) => /urdu/i.test(v.name));
+  if (nameUrdu) return nameUrdu;
+  const exactHindi = voices.find((v) => /^hi(-|_|$)/i.test(v.lang));
+  if (exactHindi) return exactHindi;
+  const southAsian = voices.find((v) => /en-IN/i.test(v.lang));
+  return southAsian || null;
+}
+
+/**
+ * Builds a calm timed timeline for explicit Browser SpeechSynthesis playback
+ * when the Gemini Free Tier daily TTS cap (10/day) is temporarily reached.
+ */
+export function buildBrowserSpeechTimeline(
+  video: PoetryVideoItem,
+  style: PoetryAudioStyle
+): PreparedPoetryVideo {
+  const segments: PreparedVideoSegment[] = [];
+  let cursor = VIDEO_INTRO_SEC;
+
+  video.stanzas.forEach((stanzaLines, sIdx) => {
+    const startSec = cursor;
+    const lines: LineTiming[] = stanzaLines.map((rawLine, lIdx) => {
+      const clean = rawLine.trim();
+      const words = clean.split(/\s+/).filter(Boolean);
+      const lineStart = cursor;
+      const wordTimings: WordTiming[] = words.map((word) => {
+        const dur = Math.max(0.45, Math.min(1.15, word.length * 0.14 + 0.25));
+        const ws = cursor;
+        cursor += dur;
+        return { word, startSec: ws, endSec: cursor };
+      });
+      if (lIdx === 0) cursor += 0.65;
+      return {
+        text: clean,
+        words: wordTimings,
+        startSec: lineStart,
+        endSec: cursor,
+      };
+    });
+
+    const speechEndSec = cursor;
+    const isLast = sIdx === video.stanzas.length - 1;
+    cursor += isLast ? 0.65 : VIDEO_VERSE_PAUSE_SEC;
+
+    segments.push({
+      stanzaIndex: sIdx,
+      stanzaLines,
+      lines,
+      startSec,
+      speechStartSec: lines[0].startSec,
+      speechEndSec,
+      endSec: cursor,
+    });
+  });
+
+  const outroStartSec = cursor;
+  return {
+    video,
+    style,
+    fullAudioBuffer: null,
+    sourceMode: 'browser',
+    segments,
+    introEndSec: VIDEO_INTRO_SEC,
+    outroStartSec,
+    totalDurationSec: outroStartSec + VIDEO_OUTRO_SEC,
   };
 }
 
@@ -873,7 +962,12 @@ export async function exportPoetryVideo(options: {
     }
 
     let prepared = options.prepared || null;
-    if (!prepared || prepared.style !== style || prepared.video.id !== video.id) {
+    if (
+      !prepared ||
+      prepared.style !== style ||
+      prepared.video.id !== video.id ||
+      !prepared.fullAudioBuffer
+    ) {
       prepared = await preparePoetryVideo(video, style, audioCtx, {
         signal,
         onSegmentReady: (done, total) => {
@@ -889,6 +983,10 @@ export async function exportPoetryVideo(options: {
       });
     }
 
+    if (!prepared.fullAudioBuffer) {
+      throw new Error('AUDIO_BUFFER_UNAVAILABLE');
+    }
+
     const { width, height } = getCanvasDimensions(aspect);
     const canvas = options.previewCanvas || document.createElement('canvas');
     canvas.width = width;
@@ -900,6 +998,7 @@ export async function exportPoetryVideo(options: {
     const audioDest = audioCtx.createMediaStreamDestination();
     const analyser = audioCtx.createAnalyser();
     analyser.fftSize = 128;
+    analyser.connect(audioDest);
     const freqData = new Uint8Array(analyser.frequencyBinCount);
 
     const combinedStream = new MediaStream([
@@ -924,15 +1023,11 @@ export async function exportPoetryVideo(options: {
     });
 
     const audioStartAt = audioCtx.currentTime + 0.12;
-    const activeSources: AudioBufferSourceNode[] = [];
-    for (const seg of prepared.segments) {
-      const src = audioCtx.createBufferSource();
-      src.buffer = seg.audioBuffer;
-      src.connect(analyser);
-      analyser.connect(audioDest);
-      src.start(audioStartAt + seg.speechStartSec);
-      activeSources.push(src);
-    }
+    const src = audioCtx.createBufferSource();
+    src.buffer = prepared.fullAudioBuffer;
+    src.connect(analyser);
+    src.start(audioStartAt + VIDEO_INTRO_SEC);
+    const activeSources: AudioBufferSourceNode[] = [src];
 
     recorder.start(250);
 

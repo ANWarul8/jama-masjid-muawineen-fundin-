@@ -14,6 +14,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Feather,
+  Film,
   ScrollText,
   Users,
 } from 'lucide-react';
@@ -27,7 +28,8 @@ export type LibraryBookId =
   | 'names'
   | 'lughat'
   | 'khutbat_shaheed'
-  | 'urdu_poetry';
+  | 'urdu_poetry'
+  | 'nasihat_stories';
 
 interface LibraryHomeShowcaseProps {
   onOpenBook: (bookId: LibraryBookId) => void;
@@ -60,17 +62,16 @@ interface BookShowcaseItem {
 }
 
 /**
- * 7 books placed on a true 7-point heptagon orbit (radius 37.5%, ~51.43deg intervals starting at -90deg top)
- * around the central Islamic Round Table hub so every circular medallion has generous clearance
- * on both 360px smartphones and 1440px desktops.
+ * 8 books placed on a true 8-point octagon orbit (radius 38.5%, 45deg intervals starting at -90deg top)
+ * around the central Islamic Round Table hub echoing classic 8-point Islamic geometric symmetry.
  */
 const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'hadith',
     number: '01',
-    positionClass: 'left-[50%] top-[12.5%]',
+    positionClass: 'left-[50%] top-[11.5%]',
     spokeX: 50,
-    spokeY: 12.5,
+    spokeY: 11.5,
     icon: BookOpenText,
     accentBg: 'bg-emerald-950',
     accentText: 'text-amber-300',
@@ -91,9 +92,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'taqreer',
     number: '02',
-    positionClass: 'left-[79.32%] top-[26.62%]',
-    spokeX: 79.32,
-    spokeY: 26.62,
+    positionClass: 'left-[77.22%] top-[22.78%]',
+    spokeX: 77.22,
+    spokeY: 22.78,
     icon: ScrollText,
     accentBg: 'bg-[#114232]',
     accentText: 'text-amber-300',
@@ -114,9 +115,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'fazail',
     number: '03',
-    positionClass: 'left-[86.56%] top-[58.34%]',
-    spokeX: 86.56,
-    spokeY: 58.34,
+    positionClass: 'left-[88.5%] top-[50%]',
+    spokeX: 88.5,
+    spokeY: 50,
     icon: BookOpen,
     accentBg: 'bg-stone-900',
     accentText: 'text-amber-300',
@@ -137,9 +138,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'names',
     number: '04',
-    positionClass: 'left-[66.27%] top-[83.79%]',
-    spokeX: 66.27,
-    spokeY: 83.79,
+    positionClass: 'left-[77.22%] top-[77.22%]',
+    spokeX: 77.22,
+    spokeY: 77.22,
     icon: Users,
     accentBg: 'bg-amber-900',
     accentText: 'text-amber-200',
@@ -160,9 +161,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'lughat',
     number: '05',
-    positionClass: 'left-[33.73%] top-[83.79%]',
-    spokeX: 33.73,
-    spokeY: 83.79,
+    positionClass: 'left-[50%] top-[88.5%]',
+    spokeX: 50,
+    spokeY: 88.5,
     icon: BookA,
     accentBg: 'bg-teal-900',
     accentText: 'text-amber-200',
@@ -183,9 +184,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'khutbat_shaheed',
     number: '06',
-    positionClass: 'left-[13.44%] top-[58.34%]',
-    spokeX: 13.44,
-    spokeY: 58.34,
+    positionClass: 'left-[22.78%] top-[77.22%]',
+    spokeX: 22.78,
+    spokeY: 77.22,
     icon: BookMarked,
     accentBg: 'bg-zinc-900',
     accentText: 'text-amber-200',
@@ -206,9 +207,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'urdu_poetry',
     number: '07',
-    positionClass: 'left-[20.68%] top-[26.62%]',
-    spokeX: 20.68,
-    spokeY: 26.62,
+    positionClass: 'left-[11.5%] top-[50%]',
+    spokeX: 11.5,
+    spokeY: 50,
     icon: Feather,
     accentBg: 'bg-[#78350F]',
     accentText: 'text-amber-200',
@@ -225,6 +226,29 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
     metaUr: `${URDU_POETRY_TOTAL_COUNT} اشعار و نظمیں · ${URDU_POETRY_MULTILINE_COUNT} طویل کلام · تحت اللفظ و ترنم`,
     metaHi: `${URDU_POETRY_TOTAL_COUNT} शेर व नज़्में · ${URDU_POETRY_MULTILINE_COUNT} लंबी रचनाएँ · मुशायरा ऑडियो`,
     metaEn: `${URDU_POETRY_TOTAL_COUNT} Works · ${URDU_POETRY_MULTILINE_COUNT} Multi-line Poems · Mushaira Audio`,
+  },
+  {
+    id: 'nasihat_stories',
+    number: '08',
+    positionClass: 'left-[22.78%] top-[22.78%]',
+    spokeX: 22.78,
+    spokeY: 22.78,
+    icon: Film,
+    accentBg: 'bg-[#0F4C3A]',
+    accentText: 'text-[#F3DDA0]',
+    shortTitleUr: 'نصیحت کہانیاں',
+    shortTitleHi: 'नसीहत कहानियाँ',
+    shortTitleEn: 'Nasihat Stories',
+    titleUr: '3 منٹ کی اسلامی نصیحتیں (اسٹوری بورڈ)',
+    titleHi: '3 मिनट की इस्लामी नसीहतें (स्टोरीबोर्ड)',
+    titleEn: '3-Min Islamic Nasihat Stories',
+    arabicSubtitle: 'قِصَصٌ وَنَصَائِحُ إِسْلَامِيَّةٌ',
+    descUr: '12 روزانہ 3 منٹ کی مکمل سین بائی سین اسلامی کہانیاں مع خوبصورت تصاویر، آڈیو بیان اور پرنٹ / PDF۔',
+    descHi: '12 रोज़ाना 3 मिनट की पूरी सीन-बाय-सीन इस्लामी कहानियाँ, चित्र, ऑडियो नैरेशन व प्रिंट/PDF सहित।',
+    descEn: '12 daily 3-minute animated storyboard scripts with traditional illustrations, audio narration & PDF export.',
+    metaUr: '12 روزانہ کہانیاں · 72 مناظر · آڈیو و PDF',
+    metaHi: '12 रोज़ाना कहानियाँ · 72 दृश्य · ऑडियो व PDF',
+    metaEn: '12 Daily Stories · 72 Scenes · Audio & PDF',
   },
 ];
 
@@ -326,10 +350,10 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
           <div className="text-center mb-1.5 sm:mb-2">
             <p className="text-[11px] sm:text-xs font-bold text-[#064E3B] tracking-tight leading-snug">
               {isUrdu
-                ? '7 مستند اسلامی کتب و دیوان · گول میز فہرست'
+                ? '8 مستند اسلامی کتب، دیوان و نصیحت کہانیاں · گول میز فہرست'
                 : isHindi
-                  ? '7 प्रमुख इस्लामी किताबें व दीवान · गोल मेज़ फ़ेहरिस्त'
-                  : '7 Authentic Islamic Books & Poetry · Round Table Library'}
+                  ? '8 प्रमुख इस्लामी किताबें, दीवान व नसीहत कहानियाँ · गोल मेज़ फ़ेहरिस्त'
+                  : '8 Authentic Islamic Books, Poetry & Stories · Round Table Library'}
             </p>
           </div>
 
@@ -465,7 +489,7 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
                     setActiveBookId(book.id);
                     onOpenBook(book.id);
                   }}
-                  className={`group absolute -translate-x-1/2 -translate-y-1/2 z-20 ${book.positionClass} w-[66px] h-[66px] sm:w-[88px] sm:h-[88px] lg:w-[92px] lg:h-[92px] xl:w-[96px] xl:h-[96px] rounded-full flex flex-col items-center justify-center text-center px-1 sm:px-1.5 transition-transform duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B] focus-visible:ring-offset-2 ${
+                  className={`group absolute -translate-x-1/2 -translate-y-1/2 z-20 ${book.positionClass} w-[60px] h-[60px] sm:w-[82px] sm:h-[82px] lg:w-[86px] lg:h-[86px] xl:w-[90px] xl:h-[90px] rounded-full flex flex-col items-center justify-center text-center px-1 sm:px-1.5 transition-transform duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B] focus-visible:ring-offset-2 ${
                     isSelected
                       ? 'bg-[#FFFDF9] border-2 border-[#064E3B] shadow-[0_10px_22px_-10px_rgba(6,78,59,0.4)] scale-[1.04]'
                       : 'bg-[#FFFDF9] border border-[#C9B794] hover:border-[#064E3B] shadow-xs hover:shadow-md hover:scale-[1.04]'

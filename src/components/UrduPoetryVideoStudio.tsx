@@ -32,12 +32,15 @@ import {
   type PoetryVideoItem,
 } from '../lib/urduPoetryVideoCatalog';
 import {
+  buildBrowserSpeechTimeline,
   ensureNastaleeqFontLoaded,
   exportPoetryVideo,
   getCanvasDimensions,
   preparePoetryVideo,
   renderPoetryVideoFrame,
+  selectBestBrowserUrduVoice,
   triggerVideoDownload,
+  VIDEO_INTRO_SEC,
   type PreparedPoetryVideo,
   type VideoExportProgress,
 } from '../lib/urduPoetryVideoEngine';
@@ -105,14 +108,18 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<VideoExportProgress | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const [isQuotaBlocked, setIsQuotaBlocked] = useState(false);
+  const [activeVoiceSource, setActiveVoiceSource] = useState<'studio' | 'browser'>('studio');
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerTopRef = useRef<HTMLDivElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const gainRef = useRef<GainNode | null>(null);
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const preparedRef = useRef<PreparedPoetryVideo | null>(null);
   const playbackStartCtxTimeRef = useRef(0);
+  const browserStartWallRef = useRef(0);
   const pausedOffsetSecRef = useRef(0);
   const rafRef = useRef<number | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
@@ -204,6 +211,13 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       }
     }
     sourcesRef.current = [];
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore cancel failures
+      }
+    }
   }, []);
 
   const teardownPlayback = useCallback(
@@ -216,6 +230,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       stopAudioNodes();
       if (clearPrepared) {
         preparedRef.current = null;
+        setActiveVoiceSource('studio');
       }
       pausedOffsetSecRef.current = 0;
       setCurrentSec(0);
@@ -289,35 +304,145 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     };
   }, [activeVideo, aspect, audioStyle, isExporting, paintStaticPreview, status]);
 
-  const scheduleFromOffset = useCallback(
+  const ensureAudioContext = useCallback(async () => {
+    if (!audioCtxRef.current) {
+      const ctx = new AudioContext();
+      const gain = ctx.createGain();
+      gain.gain.value = 1.0;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 128;
+      gain.connect(analyser);
+      analyser.connect(ctx.destination);
+      audioCtxRef.current = ctx;
+      gainRef.current = gain;
+      analyserRef.current = analyser;
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      await audioCtxRef.current.resume().catch(() => {});
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const startBrowserVoiceFromOffset = useCallback(
     (prepared: PreparedPoetryVideo, offsetSec: number) => {
-      const ctx = audioCtxRef.current;
+      stopAudioNodes();
+      stopRaf();
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setErrorMsg(
+          isUrdu
+            ? 'اس براؤزر میں اسپیکر آواز دستیاب نہیں ہے۔'
+            : isHindi
+              ? 'इस ब्राउज़र में स्पीच आवाज़ उपलब्ध नहीं है।'
+              : 'Browser speech synthesis is unavailable.'
+        );
+        setStatus('idle');
+        return;
+      }
+
+      const voice = selectBestBrowserUrduVoice();
+      browserStartWallRef.current = performance.now() - offsetSec * 1000;
+      setTotalSec(prepared.totalDurationSec);
+      setActiveVoiceSource('browser');
+      setStatus('playing');
+
+      // Queue each remaining 2-line couplet cleanly through SpeechSynthesis
+      for (const seg of prepared.segments) {
+        if (seg.speechEndSec <= offsetSec) continue;
+        const utter = new SpeechSynthesisUtterance(`${seg.stanzaLines[0]}۔ ${seg.stanzaLines[1]}۔`);
+        utter.lang = voice?.lang || 'ur-PK';
+        if (voice) utter.voice = voice;
+        utter.rate = audioStyle === 'tarannum' ? 0.78 : 0.84;
+        utter.pitch = audioStyle === 'tarannum' ? 0.92 : 0.88;
+        utter.volume = 1;
+        window.speechSynthesis.speak(utter);
+      }
+
+      const loop = () => {
+        if (!preparedRef.current) return;
+        const elapsed = Math.max(0, (performance.now() - browserStartWallRef.current) / 1000);
+        const speaking = window.speechSynthesis.speaking;
+
+        const canvas = canvasRef.current;
+        if (canvas) {
+          const { width, height } = getCanvasDimensions(aspect);
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+          }
+          const cctx = canvas.getContext('2d');
+          if (cctx) {
+            renderPoetryVideoFrame({
+              ctx: cctx,
+              width,
+              height,
+              aspect,
+              video: activeVideo,
+              prepared,
+              currentSec: Math.min(elapsed, prepared.totalDurationSec),
+              totalSec: prepared.totalDurationSec,
+              audioLevel: speaking ? 0.42 + Math.abs(Math.sin(elapsed * 7.2)) * 0.3 : 0,
+              style: audioStyle,
+            });
+          }
+        }
+
+        setCurrentSec(Math.min(elapsed, prepared.totalDurationSec));
+        pausedOffsetSecRef.current = Math.min(elapsed, prepared.totalDurationSec);
+
+        if (elapsed >= prepared.totalDurationSec) {
+          stopAudioNodes();
+          stopRaf();
+          pausedOffsetSecRef.current = 0;
+          setCurrentSec(0);
+          setStatus('idle');
+          return;
+        }
+        rafRef.current = requestAnimationFrame(loop);
+      };
+      rafRef.current = requestAnimationFrame(loop);
+    },
+    [activeVideo, aspect, audioStyle, isHindi, isUrdu, stopAudioNodes, stopRaf]
+  );
+
+  const scheduleFromOffset = useCallback(
+    async (prepared: PreparedPoetryVideo, offsetSec: number) => {
+      if (prepared.sourceMode === 'browser' || !prepared.fullAudioBuffer) {
+        startBrowserVoiceFromOffset(prepared, offsetSec);
+        return;
+      }
+
+      const ctx = await ensureAudioContext();
+      const gain = gainRef.current;
       const analyser = analyserRef.current;
-      if (!ctx || !analyser) return;
+      if (!ctx || !gain || !analyser) return;
 
       stopAudioNodes();
       stopRaf();
 
-      const startAt = ctx.currentTime + 0.05;
+      if (ctx.state === 'suspended') {
+        await ctx.resume().catch(() => {});
+      }
+
+      const startAt = ctx.currentTime + 0.06;
       playbackStartCtxTimeRef.current = startAt - offsetSec;
 
-      for (const seg of prepared.segments) {
-        if (seg.speechEndSec <= offsetSec) continue;
+      const audioBuffer = prepared.fullAudioBuffer;
+      const audioEndSec = VIDEO_INTRO_SEC + audioBuffer.duration;
+      if (offsetSec < audioEndSec) {
         const src = ctx.createBufferSource();
-        src.buffer = seg.audioBuffer;
-        src.connect(analyser);
-
-        if (seg.speechStartSec >= offsetSec) {
-          src.start(startAt + (seg.speechStartSec - offsetSec));
+        src.buffer = audioBuffer;
+        src.connect(gain);
+        if (offsetSec <= VIDEO_INTRO_SEC) {
+          src.start(startAt + (VIDEO_INTRO_SEC - offsetSec));
         } else {
-          const skipInside = offsetSec - seg.speechStartSec;
-          src.start(startAt, skipInside);
+          src.start(startAt, offsetSec - VIDEO_INTRO_SEC);
         }
         sourcesRef.current.push(src);
       }
 
       const freqData = new Uint8Array(analyser.frequencyBinCount);
       setTotalSec(prepared.totalDurationSec);
+      setActiveVoiceSource('studio');
       setStatus('playing');
 
       const loop = () => {
@@ -370,23 +495,19 @@ export const UrduPoetryVideoStudio: React.FC = () => {
 
       rafRef.current = requestAnimationFrame(loop);
     },
-    [activeVideo, aspect, audioStyle, stopAudioNodes, stopRaf]
+    [activeVideo, aspect, audioStyle, ensureAudioContext, startBrowserVoiceFromOffset, stopAudioNodes, stopRaf]
   );
 
-  const ensureAudioContext = useCallback(async () => {
-    if (!audioCtxRef.current) {
-      const ctx = new AudioContext();
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 128;
-      analyser.connect(ctx.destination);
-      audioCtxRef.current = ctx;
-      analyserRef.current = analyser;
-    }
-    if (audioCtxRef.current.state === 'suspended') {
-      await audioCtxRef.current.resume();
-    }
-    return audioCtxRef.current;
-  }, []);
+  const handlePlayBrowserBackup = useCallback(async () => {
+    if (isExporting) return;
+    setErrorMsg(null);
+    setExportNotice(null);
+    await ensureNastaleeqFontLoaded();
+    const timeline = buildBrowserSpeechTimeline(activeVideo, audioStyle);
+    preparedRef.current = timeline;
+    pausedOffsetSecRef.current = 0;
+    startBrowserVoiceFromOffset(timeline, 0);
+  }, [activeVideo, audioStyle, isExporting, startBrowserVoiceFromOffset]);
 
   const handlePlayOrToggle = useCallback(async () => {
     if (isExporting) return;
@@ -406,8 +527,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       preparedRef.current.video.id === activeVideo.id &&
       preparedRef.current.style === audioStyle
     ) {
-      await ensureAudioContext();
-      scheduleFromOffset(preparedRef.current, pausedOffsetSecRef.current);
+      void scheduleFromOffset(preparedRef.current, pausedOffsetSecRef.current);
       return;
     }
 
@@ -417,7 +537,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       preparedRef.current.video.id === activeVideo.id &&
       preparedRef.current.style === audioStyle
     ) {
-      scheduleFromOffset(preparedRef.current, 0);
+      void scheduleFromOffset(preparedRef.current, 0);
       return;
     }
 
@@ -426,25 +546,35 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     fetchAbortRef.current = controller;
 
     setStatus('loading');
-    setLoadProgress({ done: 0, total: activeVideo.stanzas.length });
+    setIsQuotaBlocked(false);
+    setLoadProgress({ done: 0, total: 1 });
 
     try {
       const prepared = await preparePoetryVideo(activeVideo, audioStyle, ctx, {
         signal: controller.signal,
-        onSegmentReady: (done, total) => {
-          setLoadProgress({ done, total });
+        onSegmentReady: () => {
+          setLoadProgress({ done: 1, total: 1 });
         },
       });
       if (controller.signal.aborted) return;
       preparedRef.current = prepared;
       pausedOffsetSecRef.current = 0;
       setLoadProgress(null);
-      scheduleFromOffset(prepared, 0);
+      void scheduleFromOffset(prepared, 0);
     } catch (err) {
       if (controller.signal.aborted) return;
       const code = err instanceof Error ? err.message : 'ERROR';
+      const upper = code.toUpperCase();
       setStatus('idle');
       setLoadProgress(null);
+      if (
+        upper.includes('FREE_TIER_DAILY_QUOTA') ||
+        upper.includes('QUOTA_COOLDOWN') ||
+        upper.includes('RATE_LIMITED') ||
+        upper.includes('429')
+      ) {
+        setIsQuotaBlocked(true);
+      }
       setErrorMsg(getPoetryTtsErrorMessage(code, language));
     }
   }, [
@@ -465,7 +595,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     pausedOffsetSecRef.current = clamped;
     setCurrentSec(clamped);
     if (status === 'playing') {
-      scheduleFromOffset(preparedRef.current, clamped);
+      void scheduleFromOffset(preparedRef.current, clamped);
     } else {
       paintStaticPreview(clamped);
     }
@@ -720,10 +850,10 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                 <Loader2 className="w-8 h-8 text-[#E5C168] animate-spin" />
                 <div className="text-sm font-bold text-[#F7DF8D]">
                   {isUrdu
-                    ? `روحانی آواز اور ہم آہنگی تیار ہو رہی ہے (${loadProgress?.done || 0}/${loadProgress?.total || activeVideo.stanzas.length})`
+                    ? 'روحانی آواز اور ہم آہنگی تیار ہو رہی ہے...'
                     : isHindi
-                      ? `रूहानी आवाज़ व सिंक तैयार हो रहा है (${loadProgress?.done || 0}/${loadProgress?.total || activeVideo.stanzas.length})`
-                      : `Preparing soulful voice & sync (${loadProgress?.done || 0}/${loadProgress?.total || activeVideo.stanzas.length})`}
+                      ? 'रूहानी आवाज़ व सिंक तैयार हो रहा है...'
+                      : 'Preparing soulful voice & word sync...'}
                 </div>
               </div>
             )}
@@ -742,8 +872,10 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                     ? activeVideo.moodBadgeHi
                     : activeVideo.moodBadgeEn}{' '}
                 · {activeVideo.totalVerses} {isUrdu ? 'اشعار' : isHindi ? 'शेर' : 'couplets'} ·{' '}
-                {isUrdu ? 'درد بھری روحانی آواز' : isHindi ? 'दर्द-भरी रूहानी आवाज़' : 'Soulful Voice'} · ~
-                {formatVideoDuration(totalSec)}
+                {isUrdu ? 'درد بھری روحانی آواز' : isHindi ? 'दर्द-भरी रूहानी आवाज़' : 'Soulful Voice'} ·{' '}
+                {activeVoiceSource === 'browser' &&
+                  (isUrdu ? 'براؤزر بیک اپ · ' : isHindi ? 'ब्राउज़र बैकअप · ' : 'Browser Backup · ')}
+                ~{formatVideoDuration(totalSec)}
               </div>
               <h3
                 className={`font-bold text-[#F8FAFC] truncate ${
@@ -904,15 +1036,33 @@ export const UrduPoetryVideoStudio: React.FC = () => {
           </div>
 
           {errorMsg && (
-            <div className="p-3 rounded-xl bg-rose-950/80 border border-rose-500/50 text-rose-100 text-xs sm:text-sm font-semibold flex flex-wrap items-center justify-between gap-2">
-              <span>{errorMsg}</span>
-              <button
-                type="button"
-                onClick={() => void handlePlayOrToggle()}
-                className="min-h-[34px] px-3 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs font-bold cursor-pointer"
-              >
-                {isUrdu ? 'دوبارہ کوشش' : isHindi ? 'फिर कोशिश' : 'Retry'}
-              </button>
+            <div className="p-3 rounded-xl bg-rose-950/85 border border-rose-500/50 text-rose-100 text-xs sm:text-sm font-semibold space-y-2.5">
+              <div>{errorMsg}</div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handlePlayBrowserBackup()}
+                  className="min-h-[36px] px-3.5 rounded-lg bg-[#E5C168] hover:bg-[#F3DDA0] text-[#031F16] text-xs font-black cursor-pointer inline-flex items-center gap-1.5"
+                >
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>
+                    {isUrdu
+                      ? 'براؤزر اُردو آواز میں ابھی چلائیں'
+                      : isHindi
+                        ? 'ब्राउज़र उर्दू आवाज़ में अभी चलाएँ'
+                        : 'Play with Browser Urdu Voice'}
+                  </span>
+                </button>
+                {!isQuotaBlocked && (
+                  <button
+                    type="button"
+                    onClick={() => void handlePlayOrToggle()}
+                    className="min-h-[36px] px-3 rounded-lg bg-rose-700 hover:bg-rose-600 text-white text-xs font-bold cursor-pointer"
+                  >
+                    {isUrdu ? 'دوبارہ کوشش' : isHindi ? 'फिर कोशिश' : 'Retry'}
+                  </button>
+                )}
+              </div>
             </div>
           )}
 

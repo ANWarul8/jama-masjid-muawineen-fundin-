@@ -29,6 +29,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Feather,
+  Film,
   Loader2,
   Printer,
   ScrollText,
@@ -56,6 +57,10 @@ const KhutbatShaheedView = lazy(() =>
 
 const UrduPoetryView = lazy(() =>
   import('./UrduPoetryView').then((m) => ({ default: m.UrduPoetryView }))
+);
+
+const NasihatStoriesView = lazy(() =>
+  import('./NasihatStoriesView').then((m) => ({ default: m.NasihatStoriesView }))
 );
 
 type HadithFontSize = ReadingFontSize;
@@ -154,6 +159,15 @@ const BOOK_PAGE_META: Record<
     subUr: `${URDU_POETRY_TOTAL_COUNT} اشعار، ${URDU_POETRY_MULTILINE_COUNT} رباعیات و نظمیں مع تحت اللفظ و ترنم آڈیو`,
     subHi: `${URDU_POETRY_TOTAL_COUNT} शेर व ${URDU_POETRY_MULTILINE_COUNT} लंबी रुबाई-नज़्में · हिंदी-रोमन व मुशायरा ऑडियो`,
     subEn: `${URDU_POETRY_TOTAL_COUNT} Urdu couplets & ${URDU_POETRY_MULTILINE_COUNT} multi-line poems with Mushaira audio`,
+  },
+  nasihat_stories: {
+    icon: Film,
+    ur: '3 منٹ کی اسلامی نصیحتیں (اسٹوری بورڈ)',
+    hi: '3 मिनट की इस्लामी नसीहतें (स्टोरीबोर्ड)',
+    en: '3-Min Islamic Nasihat Stories',
+    subUr: '12 روزانہ کہانیاں · 72 مناظر · آڈیو بیان و پرنٹ PDF',
+    subHi: '12 रोज़ाना कहानियाँ · 72 दृश्य · ऑडियो नैरेशन व प्रिंट/PDF',
+    subEn: '12 daily 3-minute storyboard scripts · audio narration & PDF',
   },
 };
 
@@ -769,8 +783,11 @@ export const HadithCollectionView: React.FC<HadithCollectionViewProps> = ({
               })}
             </div>
 
-            {/* Print / Save PDF Book Page Button (Taqreer, Khutbat-e-Shaheed & Urdu Poetry manage their own print toolbar) */}
-            {activeBook !== 'taqreer' && activeBook !== 'khutbat_shaheed' && activeBook !== 'urdu_poetry' && (
+            {/* Print / Save PDF Book Page Button (Taqreer, Khutbat-e-Shaheed, Urdu Poetry & Nasihat Stories manage their own print toolbar) */}
+            {activeBook !== 'taqreer' &&
+              activeBook !== 'khutbat_shaheed' &&
+              activeBook !== 'urdu_poetry' &&
+              activeBook !== 'nasihat_stories' && (
               <button
                 type="button"
                 onClick={handlePrintCurrentBook}
@@ -924,6 +941,26 @@ export const HadithCollectionView: React.FC<HadithCollectionViewProps> = ({
           }
         >
           <UrduPoetryView fontSize={fontSize} />
+        </Suspense>
+      )}
+
+      {/* Book 8: 12 Daily 3-Minute Islamic Nasihat Animated Storyboards */}
+      {activeBook === 'nasihat_stories' && (
+        <Suspense
+          fallback={
+            <div className="max-w-4xl mx-auto bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-10 flex items-center justify-center gap-3 text-[#064E3B]">
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span className="text-sm font-bold">
+                {isUrdu
+                  ? 'اسلامی نصیحت اسٹوری بورڈ لوڈ ہو رہا ہے...'
+                  : isHindi
+                    ? 'इस्लामी नसीहत स्टोरीबोर्ड खुल रहा है...'
+                    : 'Loading 3-Minute Nasihat Storyboard...'}
+              </span>
+            </div>
+          }
+        >
+          <NasihatStoriesView />
         </Suspense>
       )}
 
