@@ -7,6 +7,10 @@ import {
   HADITH_CYCLE_LENGTH,
 } from '../lib/dailyHadiths';
 import { NamazAlertKey } from '../lib/prayerTimes';
+import {
+  URDU_POETRY_MULTILINE_COUNT,
+  URDU_POETRY_TOTAL_COUNT,
+} from '../lib/urduPoetryTypes';
 import { PRAYER_FAZILAT_VIRTUES } from '../lib/prayerVirtues';
 import {
   prewarmHadithVoices,
@@ -24,6 +28,7 @@ import {
   BookOpenText,
   ChevronLeft,
   ChevronRight,
+  Feather,
   Loader2,
   Printer,
   ScrollText,
@@ -47,6 +52,10 @@ const TwelveMonthsTaqreerView = lazy(() =>
 
 const KhutbatShaheedView = lazy(() =>
   import('./KhutbatShaheedView').then((m) => ({ default: m.KhutbatShaheedView }))
+);
+
+const UrduPoetryView = lazy(() =>
+  import('./UrduPoetryView').then((m) => ({ default: m.UrduPoetryView }))
 );
 
 type HadithFontSize = ReadingFontSize;
@@ -136,6 +145,15 @@ const BOOK_PAGE_META: Record<
     subUr: 'اصل مجموعہ خطبِ شہید کے خالص عربی خطبات مع اعراب و مکمل ابواب',
     subHi: 'मूल ख़ुत्बाते शहीद PDF का हूबहू शुद्ध अरबी पाठ व सभी मौक़ों के ख़ुत्बे',
     subEn: 'Authentic pure-Arabic Khutbahs from Majmu’a Khutab-e-Shaheed',
+  },
+  urdu_poetry: {
+    icon: Feather,
+    ur: 'اُردو شاعری (منتخب دیوان)',
+    hi: 'उर्दू शायरी (चुनिंदा दीवान)',
+    en: 'Urdu Poetry',
+    subUr: `${URDU_POETRY_TOTAL_COUNT} اشعار، ${URDU_POETRY_MULTILINE_COUNT} رباعیات و نظمیں مع تحت اللفظ و ترنم آڈیو`,
+    subHi: `${URDU_POETRY_TOTAL_COUNT} शेर व ${URDU_POETRY_MULTILINE_COUNT} लंबी रुबाई-नज़्में · हिंदी-रोमन व मुशायरा ऑडियो`,
+    subEn: `${URDU_POETRY_TOTAL_COUNT} Urdu couplets & ${URDU_POETRY_MULTILINE_COUNT} multi-line poems with Mushaira audio`,
   },
 };
 
@@ -751,8 +769,8 @@ export const HadithCollectionView: React.FC<HadithCollectionViewProps> = ({
               })}
             </div>
 
-            {/* Print / Save PDF Book Page Button (Taqreer and Khutbat-e-Shaheed manage their own print toolbar) */}
-            {activeBook !== 'taqreer' && activeBook !== 'khutbat_shaheed' && (
+            {/* Print / Save PDF Book Page Button (Taqreer, Khutbat-e-Shaheed & Urdu Poetry manage their own print toolbar) */}
+            {activeBook !== 'taqreer' && activeBook !== 'khutbat_shaheed' && activeBook !== 'urdu_poetry' && (
               <button
                 type="button"
                 onClick={handlePrintCurrentBook}
@@ -886,6 +904,26 @@ export const HadithCollectionView: React.FC<HadithCollectionViewProps> = ({
             registerInnerBack={registerInnerBack}
             onPushHistory={onPushHistory}
           />
+        </Suspense>
+      )}
+
+      {/* Book 7: Urdu Poetry Anthology with Mushaira Taht-ul-Lafz & Tarannum Audio */}
+      {activeBook === 'urdu_poetry' && (
+        <Suspense
+          fallback={
+            <div className="max-w-4xl mx-auto bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-10 flex items-center justify-center gap-3 text-[#064E3B]">
+              <Loader2 className="w-5 h-5 animate-spin" />
+              <span className="text-sm font-bold">
+                {isUrdu
+                  ? 'اُردو شاعری کا دیوان لوڈ ہو رہا ہے...'
+                  : isHindi
+                    ? 'उर्दू शायरी दीवान लोड हो रहा है...'
+                    : 'Loading Urdu Poetry Anthology...'}
+              </span>
+            </div>
+          }
+        >
+          <UrduPoetryView fontSize={fontSize} />
         </Suspense>
       )}
 

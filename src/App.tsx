@@ -533,6 +533,7 @@ export const App: React.FC = () => {
               : activeLibraryBook === 'hadith' ||
                   activeLibraryBook === 'fazail' ||
                   activeLibraryBook === 'khutbat_shaheed' ||
+                  activeLibraryBook === 'urdu_poetry' ||
                   activeTab === 'public_masjid'
                 ? 'islamic'
                 : 'all');

@@ -114,6 +114,305 @@ function putRamAudioCache(key: string, wav: Buffer): void {
 let geminiClient: GoogleGenAI | null = null;
 let geminiInteractionsClient: GoogleGenAI | null = null;
 
+// Dedicated v1beta audio client required by Gemini 3.8 TTS models (SDK 3.0+ defaults to v1).
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY || '',
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
+type KhutbahVoicePreset = 'haram_imam' | 'calm_teaching';
+
+const KHUTBAH_VOICE_PRESETS: Record<
+  KhutbahVoicePreset,
+  { voice: string; style: string }
+> = {
+  haram_imam: {
+    voice: 'Charon',
+    style:
+      'Recite this classical Arabic Khutbah from the Mimbar with the majestic, reverent, resonant baritone voice and solemn tone of a Haram/Kaaba Imam in Makkah. Use authentic classical Fusha Arabic pronunciation honoring all Harkat diacritics precisely. Begin praises (Alhamdulillah, Innal Hamda Lillah) with commanding dignity and warmth; give reverent elongation (Madd) and serene pauses on Qur’anic verses and Durood (Sallallahu Alaihi Wasallam); maintain steady measured gravitas throughout; deliver closing supplications (Dua) with heartfelt humility and tenderness. Never rush, never flat, never robotic.',
+  },
+  calm_teaching: {
+    voice: 'Fenrir',
+    style:
+      'Recite this classical Arabic Khutbah calmly, gently, and with crystal-clear scholarly articulation suitable for learning, reflection, and memorization. Honor every Arabic consonant, elongation, and Harkat diacritic cleanly at a steady, unhurried pace with clear breathing pauses between clauses and respectful pauses after Qur’anic verses and Durood. Warm, composed, deeply respectful human voice—never robotic.',
+  },
+};
+
+async function generateKhutbahImamWav(
+  cacheKey: string,
+  arabicText: string,
+  preset: KhutbahVoicePreset
+): Promise<Buffer> {
+  const safeKey = sanitizeCacheKey(cacheKey);
+  const cached = audioCache.get(safeKey);
+  if (cached) return cached;
+
+  const existingPromise = inflightGenerations.get(safeKey);
+  if (existingPromise) return existingPromise;
+
+  const presetConfig = KHUTBAH_VOICE_PRESETS[preset] || KHUTBAH_VOICE_PRESETS.haram_imam;
+
+  const task = (async () => {
+    const diskCached = await readDiskCache(safeKey);
+    if (diskCached) {
+      putRamAudioCache(safeKey, diskCached);
+      return diskCached;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+    }
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}_TIMEOUT_${ms}MS`)), ms)
+        ),
+      ]);
+
+    const modelOrder: Array<{ model: string; timeoutMs: number }> = [
+      // Primary: Flagship Gemini 3.8 Flash TTS for custom Haram/Kaaba Imam voice design
+      { model: 'gemini-3.8-flash-tts', timeoutMs: 28000 },
+      // Secondary fallback: High-throughput Gemini 3.8 Flash-Lite TTS
+      { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 24000 },
+    ];
+
+    let wavBuffer: Buffer | null = null;
+    let lastError: unknown = null;
+    let allModelsCoolingDown = true;
+
+    for (const candidate of modelOrder) {
+      const cooldownKey = `khutbah:${candidate.model}`;
+      const cooldownEnd = modelCooldownUntil.get(cooldownKey) || 0;
+      if (Date.now() < cooldownEnd) {
+        continue;
+      }
+      allModelsCoolingDown = false;
+
+      try {
+        const interaction = await withTimeout(
+          audioAi.interactions.create({
+            model: candidate.model,
+            input: [
+              {
+                type: 'text',
+                text: arabicText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: presetConfig.style,
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: 'ar-SA',
+                  voice: presetConfig.voice,
+                },
+              ],
+            },
+            store: false,
+          }),
+          candidate.timeoutMs,
+          candidate.model.toUpperCase()
+        );
+
+        const base64Audio = interaction.output_audio?.data;
+        if (base64Audio) {
+          const decoded = Buffer.from(base64Audio, 'base64');
+          if (decoded.length > 44) {
+            wavBuffer = decoded;
+            break;
+          }
+        }
+      } catch (err) {
+        lastError = err;
+        if (isQuotaOrRateError(err)) {
+          const msg = err instanceof Error ? err.message : String(err || '');
+          const isDaily = msg.includes('PerDay') || msg.includes('RPD');
+          modelCooldownUntil.set(
+            cooldownKey,
+            Date.now() + (isDaily ? 5 * 60 * 1000 : 45 * 1000)
+          );
+          continue;
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+
+    if (!wavBuffer || wavBuffer.length <= 44) {
+      if (allModelsCoolingDown) {
+        throw new Error('QUOTA_COOLDOWN');
+      }
+      throw lastError instanceof Error ? lastError : new Error('EMPTY_AUDIO_RESPONSE');
+    }
+
+    putRamAudioCache(safeKey, wavBuffer);
+    void writeDiskCache(safeKey, wavBuffer);
+    return wavBuffer;
+  })();
+
+  inflightGenerations.set(safeKey, task);
+  try {
+    return await task;
+  } finally {
+    inflightGenerations.delete(safeKey);
+  }
+}
+
+type PoetryVoicePreset = 'taht_ul_lafz' | 'tarannum';
+
+const POETRY_VOICE_PRESETS: Record<
+  PoetryVoicePreset,
+  { voice: string; style: string }
+> = {
+  taht_ul_lafz: {
+    voice: 'Charon',
+    style:
+      'Recite this Urdu poetry (a couplet/Sher or multi-line Rubai, Qit’a, or Nazm stanza) live at an intimate literary Mushaira in expressive Taht-ul-Lafz (spoken poetic recital). Speak with the warm, dignified, resonant baritone voice of a seasoned South Asian male Urdu poet. Honor pure Urdu pronunciation (kh, gh, q, z, izafat vowels, nasalized noon-ghunna). Deliver each verse line with rising and falling emotional cadence, take a natural dramatic waqfa pause at line breaks and a slightly fuller breath between stanzas, and land each closing rhyme (Qafiya and Radif) with deep soulful weight. No background music, no rushing, never flat or robotic.',
+  },
+  tarannum: {
+    voice: 'Fenrir',
+    style:
+      'Recite this Urdu poetry (a couplet/Sher or multi-line Rubai, Qit’a, or Nazm stanza) in soulful, traditional unaccompanied Tarannum (gentle melodic Mushaira recitation, strictly voice only with zero musical instruments). Use a warm, tender, contemplative South Asian male poet voice honoring classical Urdu pronunciation (kh, gh, q, z, izafat, noon-ghunna). Follow the poetic meter (Beher) with delicate melodic pitch rise and fall, lyrical vowel elongation on rhyme syllables, heartfelt breathing pauses between lines and stanzas, and soft emotional resolution on the final phrase. Deeply moving, authentic Mushaira atmosphere—never rushed, never robotic.',
+  },
+};
+
+async function generateUrduPoetryWav(
+  cacheKey: string,
+  poetryText: string,
+  preset: PoetryVoicePreset
+): Promise<Buffer> {
+  const safeKey = sanitizeCacheKey(cacheKey);
+  const cached = audioCache.get(safeKey);
+  if (cached) return cached;
+
+  const existingPromise = inflightGenerations.get(safeKey);
+  if (existingPromise) return existingPromise;
+
+  const presetConfig = POETRY_VOICE_PRESETS[preset] || POETRY_VOICE_PRESETS.taht_ul_lafz;
+
+  const task = (async () => {
+    const diskCached = await readDiskCache(safeKey);
+    if (diskCached) {
+      putRamAudioCache(safeKey, diskCached);
+      return diskCached;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+    }
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}_TIMEOUT_${ms}MS`)), ms)
+        ),
+      ]);
+
+    const modelOrder: Array<{ model: string; timeoutMs: number }> = [
+      { model: 'gemini-3.8-flash-tts', timeoutMs: 28000 },
+      { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 24000 },
+    ];
+
+    let wavBuffer: Buffer | null = null;
+    let lastError: unknown = null;
+    let allModelsCoolingDown = true;
+
+    for (const candidate of modelOrder) {
+      const cooldownKey = `poetry:${candidate.model}`;
+      const cooldownEnd = modelCooldownUntil.get(cooldownKey) || 0;
+      if (Date.now() < cooldownEnd) {
+        continue;
+      }
+      allModelsCoolingDown = false;
+
+      try {
+        const interaction = await withTimeout(
+          audioAi.interactions.create({
+            model: candidate.model,
+            input: [
+              {
+                type: 'text',
+                text: poetryText,
+                annotations: [
+                  {
+                    type: 'speech_metadata',
+                    style: presetConfig.style,
+                  },
+                ],
+              },
+            ],
+            response_format: { type: 'audio' },
+            generation_config: {
+              speech_config: [
+                {
+                  language: 'ur-PK',
+                  voice: presetConfig.voice,
+                },
+              ],
+            },
+            store: false,
+          }),
+          candidate.timeoutMs,
+          candidate.model.toUpperCase()
+        );
+
+        const base64Audio = interaction.output_audio?.data;
+        if (base64Audio) {
+          const decoded = Buffer.from(base64Audio, 'base64');
+          if (decoded.length > 44) {
+            wavBuffer = decoded;
+            break;
+          }
+        }
+      } catch (err) {
+        lastError = err;
+        if (isQuotaOrRateError(err)) {
+          const msg = err instanceof Error ? err.message : String(err || '');
+          const isDaily = msg.includes('PerDay') || msg.includes('RPD');
+          modelCooldownUntil.set(
+            cooldownKey,
+            Date.now() + (isDaily ? 5 * 60 * 1000 : 45 * 1000)
+          );
+          continue;
+        }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+
+    if (!wavBuffer || wavBuffer.length <= 44) {
+      if (allModelsCoolingDown) {
+        throw new Error('QUOTA_COOLDOWN');
+      }
+      throw lastError instanceof Error ? lastError : new Error('EMPTY_AUDIO_RESPONSE');
+    }
+
+    putRamAudioCache(safeKey, wavBuffer);
+    void writeDiskCache(safeKey, wavBuffer);
+    return wavBuffer;
+  })();
+
+  inflightGenerations.set(safeKey, task);
+  try {
+    return await task;
+  } finally {
+    inflightGenerations.delete(safeKey);
+  }
+}
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -2656,6 +2955,123 @@ async function startServer() {
         return;
       }
       res.status(502).json({ error: errMsg, fallback: true });
+    }
+  });
+
+  // ── KHUTBAT-E-SHAHEED ARABIC TTS (Kaaba/Haram Imam & Calm Teaching Presets · v1beta Interactions API) ──
+  app.post('/api/khutbah-tts', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkUrduTtsRateLimit(clientIp)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const rawPreset = typeof req.body?.preset === 'string' ? req.body.preset.trim().toLowerCase() : 'haram_imam';
+      const preset: KhutbahVoicePreset = rawPreset === 'calm_teaching' ? 'calm_teaching' : 'haram_imam';
+
+      const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+      const cleanText = rawText
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .replace(/ﷺ/g, ' صَلَّى اللَّهُ عَلَيْهِ وَسَلَّمَ ')
+        .replace(/[۞═─]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 1400);
+
+      if (!cleanText || cleanText.length < 2) {
+        res.status(400).json({ error: 'Arabic Khutbah text is required for synthesis.' });
+        return;
+      }
+
+      const hash = crypto
+        .createHash('sha256')
+        .update(`khutbah_v1:${preset}:${cleanText}`)
+        .digest('hex')
+        .slice(0, 28);
+      const cacheKey = `khutbah_v1_${preset}_${hash}`;
+
+      const wavBuffer = await generateKhutbahImamWav(cacheKey, cleanText, preset);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'Khutbah audio synthesis failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN' });
+        return;
+      }
+      if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED') || errMsg.includes('403')) {
+        res.status(403).json({ error: 'API_KEY_INVALID' });
+        return;
+      }
+      res.status(502).json({ error: errMsg });
+    }
+  });
+
+  // ── URDU POETRY MUSHAIRA TTS (Taht-ul-Lafz & Tarannum Presets · v1beta Interactions API) ──
+  app.post('/api/poetry-tts', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkUrduTtsRateLimit(clientIp)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const rawPreset = typeof req.body?.preset === 'string' ? req.body.preset.trim().toLowerCase() : 'taht_ul_lafz';
+      const preset: PoetryVoicePreset = rawPreset === 'tarannum' ? 'tarannum' : 'taht_ul_lafz';
+
+      const rawText = typeof req.body?.text === 'string' ? req.body.text : '';
+      const cleanText = rawText
+        .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, ' ')
+        .replace(/ﷺ/g, ' صلی اللہ علیہ وسلم ')
+        .replace(/[۞═─]+/g, ' ')
+        .replace(/[ \t]+/g, ' ')
+        .replace(/\n{2,}/g, '\n')
+        .trim()
+        .slice(0, 2800);
+
+      if (!cleanText || cleanText.length < 2) {
+        res.status(400).json({ error: 'Urdu poetry text is required for synthesis.' });
+        return;
+      }
+
+      const hash = crypto
+        .createHash('sha256')
+        .update(`poetry_v1:${preset}:${cleanText}`)
+        .digest('hex')
+        .slice(0, 28);
+      const cacheKey = `poetry_v1_${preset}_${hash}`;
+
+      const wavBuffer = await generateUrduPoetryWav(cacheKey, cleanText, preset);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'Poetry audio synthesis failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN' });
+        return;
+      }
+      if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED') || errMsg.includes('403')) {
+        res.status(403).json({ error: 'API_KEY_INVALID' });
+        return;
+      }
+      res.status(502).json({ error: errMsg });
     }
   });
 

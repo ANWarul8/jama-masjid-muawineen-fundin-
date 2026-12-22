@@ -2,6 +2,10 @@ import React, { useState } from 'react';
 import { useMosque } from '../context/MosqueContext';
 import { HADITH_CYCLE_LENGTH } from '../lib/dailyHadiths';
 import {
+  URDU_POETRY_MULTILINE_COUNT,
+  URDU_POETRY_TOTAL_COUNT,
+} from '../lib/urduPoetryTypes';
+import {
   ArrowRight,
   BookA,
   BookMarked,
@@ -9,6 +13,7 @@ import {
   BookOpenText,
   ChevronLeft,
   ChevronRight,
+  Feather,
   ScrollText,
   Users,
 } from 'lucide-react';
@@ -21,7 +26,8 @@ export type LibraryBookId =
   | 'fazail'
   | 'names'
   | 'lughat'
-  | 'khutbat_shaheed';
+  | 'khutbat_shaheed'
+  | 'urdu_poetry';
 
 interface LibraryHomeShowcaseProps {
   onOpenBook: (bookId: LibraryBookId) => void;
@@ -54,7 +60,7 @@ interface BookShowcaseItem {
 }
 
 /**
- * 6 books placed on a true 6-point hexagon orbit (radius 36%, 60deg intervals starting at -90deg top)
+ * 7 books placed on a true 7-point heptagon orbit (radius 37.5%, ~51.43deg intervals starting at -90deg top)
  * around the central Islamic Round Table hub so every circular medallion has generous clearance
  * on both 360px smartphones and 1440px desktops.
  */
@@ -62,9 +68,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'hadith',
     number: '01',
-    positionClass: 'left-[50%] top-[14%]',
+    positionClass: 'left-[50%] top-[12.5%]',
     spokeX: 50,
-    spokeY: 14,
+    spokeY: 12.5,
     icon: BookOpenText,
     accentBg: 'bg-emerald-950',
     accentText: 'text-amber-300',
@@ -85,9 +91,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'taqreer',
     number: '02',
-    positionClass: 'left-[81.18%] top-[32%]',
-    spokeX: 81.18,
-    spokeY: 32,
+    positionClass: 'left-[79.32%] top-[26.62%]',
+    spokeX: 79.32,
+    spokeY: 26.62,
     icon: ScrollText,
     accentBg: 'bg-[#114232]',
     accentText: 'text-amber-300',
@@ -108,9 +114,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'fazail',
     number: '03',
-    positionClass: 'left-[81.18%] top-[68%]',
-    spokeX: 81.18,
-    spokeY: 68,
+    positionClass: 'left-[86.56%] top-[58.34%]',
+    spokeX: 86.56,
+    spokeY: 58.34,
     icon: BookOpen,
     accentBg: 'bg-stone-900',
     accentText: 'text-amber-300',
@@ -131,9 +137,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'names',
     number: '04',
-    positionClass: 'left-[50%] top-[86%]',
-    spokeX: 50,
-    spokeY: 86,
+    positionClass: 'left-[66.27%] top-[83.79%]',
+    spokeX: 66.27,
+    spokeY: 83.79,
     icon: Users,
     accentBg: 'bg-amber-900',
     accentText: 'text-amber-200',
@@ -154,9 +160,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'lughat',
     number: '05',
-    positionClass: 'left-[18.82%] top-[68%]',
-    spokeX: 18.82,
-    spokeY: 68,
+    positionClass: 'left-[33.73%] top-[83.79%]',
+    spokeX: 33.73,
+    spokeY: 83.79,
     icon: BookA,
     accentBg: 'bg-teal-900',
     accentText: 'text-amber-200',
@@ -177,9 +183,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'khutbat_shaheed',
     number: '06',
-    positionClass: 'left-[18.82%] top-[32%]',
-    spokeX: 18.82,
-    spokeY: 32,
+    positionClass: 'left-[13.44%] top-[58.34%]',
+    spokeX: 13.44,
+    spokeY: 58.34,
     icon: BookMarked,
     accentBg: 'bg-zinc-900',
     accentText: 'text-amber-200',
@@ -196,6 +202,29 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
     metaUr: '27 مکمل عربی خطبات · اعراب و تلفظ · سفید کتاب و PDF',
     metaHi: '27 मुकम्मल अरबी ख़ुत्बे · हरकात व उच्चारण · सफेद प्रिंट/PDF',
     metaEn: '27 Arabic Sermons · Full Harkat & Pronunciation · White Print/PDF',
+  },
+  {
+    id: 'urdu_poetry',
+    number: '07',
+    positionClass: 'left-[20.68%] top-[26.62%]',
+    spokeX: 20.68,
+    spokeY: 26.62,
+    icon: Feather,
+    accentBg: 'bg-[#78350F]',
+    accentText: 'text-amber-200',
+    shortTitleUr: 'اُردو شاعری',
+    shortTitleHi: 'उर्दू शायरी',
+    shortTitleEn: 'Urdu Poetry',
+    titleUr: 'اُردو شاعری (منتخب دیوان)',
+    titleHi: 'उर्दू शायरी (चुनिंदा दीवान)',
+    titleEn: 'Urdu Poetry Anthology',
+    arabicSubtitle: 'مُخْتَارَاتُ الشِّعْرِ الْأُرْدِيِّ',
+    descUr: `حمد، نعت، اقبال، غالب اور مشہور شعراء کے ${URDU_POETRY_TOTAL_COUNT} اشعار، رباعیات، قطعات اور نظمیں مع تحت اللفظ و ترنم آڈیو۔`,
+    descHi: `हम्द, नात, इक़बाल, ग़ालिब व मशहूर शायरों के ${URDU_POETRY_TOTAL_COUNT} शेर, रुबाई व नज़्में — मुशायरा ऑडियो सहित।`,
+    descEn: `${URDU_POETRY_TOTAL_COUNT} classic Urdu couplets & ${URDU_POETRY_MULTILINE_COUNT} Rubaiyat, Qit’at & Nazm poems with Mushaira audio.`,
+    metaUr: `${URDU_POETRY_TOTAL_COUNT} اشعار و نظمیں · ${URDU_POETRY_MULTILINE_COUNT} طویل کلام · تحت اللفظ و ترنم`,
+    metaHi: `${URDU_POETRY_TOTAL_COUNT} शेर व नज़्में · ${URDU_POETRY_MULTILINE_COUNT} लंबी रचनाएँ · मुशायरा ऑडियो`,
+    metaEn: `${URDU_POETRY_TOTAL_COUNT} Works · ${URDU_POETRY_MULTILINE_COUNT} Multi-line Poems · Mushaira Audio`,
   },
 ];
 
@@ -291,16 +320,16 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
           )}
         </div>
 
-        {/* Right Column: Circular 6-Book Round Table Library Stage */}
+        {/* Right Column: Circular 7-Book Round Table Library Stage */}
         <div className="lg:col-span-7 min-w-0 rounded-2xl bg-[#FBF6EC] border border-[#D8C9AA] px-2.5 py-2.5 sm:px-4 sm:py-3 flex flex-col justify-between">
           {/* Compact Editorial Caption */}
           <div className="text-center mb-1.5 sm:mb-2">
             <p className="text-[11px] sm:text-xs font-bold text-[#064E3B] tracking-tight leading-snug">
               {isUrdu
-                ? '6 مستند اسلامی کتب · گول میز فہرست'
+                ? '7 مستند اسلامی کتب و دیوان · گول میز فہرست'
                 : isHindi
-                  ? '6 प्रमुख इस्लामी किताबें · गोल मेज़ फ़ेहरिस्त'
-                  : '6 Authentic Islamic Books · Round Table Library'}
+                  ? '7 प्रमुख इस्लामी किताबें व दीवान · गोल मेज़ फ़ेहरिस्त'
+                  : '7 Authentic Islamic Books & Poetry · Round Table Library'}
             </p>
           </div>
 
@@ -337,7 +366,7 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
               <circle
                 cx="50"
                 cy="50"
-                r="36"
+                r="37.5"
                 fill="none"
                 stroke="#C9B794"
                 strokeWidth="0.45"
@@ -373,7 +402,7 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
             {/* Center Round Table Hub */}
             <div
               dir={dir}
-              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-[98px] h-[98px] sm:w-[136px] sm:h-[136px] lg:w-[144px] lg:h-[144px] xl:w-[152px] xl:h-[152px] rounded-full bg-[#FBF6EC] border-2 border-[#064E3B] ring-1 ring-[#B45309]/50 ring-offset-2 ring-offset-[#FBF6EC] shadow-[0_10px_24px_-12px_rgba(6,78,59,0.35)] flex flex-col items-center justify-center text-center px-2 sm:px-3 py-1.5 sm:py-2 transition-colors"
+              className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-10 w-[94px] h-[94px] sm:w-[130px] sm:h-[130px] lg:w-[136px] lg:h-[136px] xl:w-[144px] xl:h-[144px] rounded-full bg-[#FBF6EC] border-2 border-[#064E3B] ring-1 ring-[#B45309]/50 ring-offset-2 ring-offset-[#FBF6EC] shadow-[0_10px_24px_-12px_rgba(6,78,59,0.35)] flex flex-col items-center justify-center text-center px-2 sm:px-3 py-1.5 sm:py-2 transition-colors"
             >
               <IslamicStarCrest className="w-4 h-4 sm:w-5 sm:h-5 shrink-0 mb-0.5" />
 
@@ -413,7 +442,7 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
               </button>
             </div>
 
-            {/* 6 Circular Book Folder Medallions evenly orbiting the Round Table */}
+            {/* 7 Circular Book Folder Medallions evenly orbiting the Round Table */}
             {LIBRARY_BOOKS.map((book) => {
               const Icon = book.icon;
               const isSelected = book.id === activeBook.id;
@@ -436,7 +465,7 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
                     setActiveBookId(book.id);
                     onOpenBook(book.id);
                   }}
-                  className={`group absolute -translate-x-1/2 -translate-y-1/2 z-20 ${book.positionClass} w-[74px] h-[74px] sm:w-[96px] sm:h-[96px] lg:w-[100px] lg:h-[100px] xl:w-[106px] xl:h-[106px] rounded-full flex flex-col items-center justify-center text-center px-1 sm:px-2 transition-transform duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B] focus-visible:ring-offset-2 ${
+                  className={`group absolute -translate-x-1/2 -translate-y-1/2 z-20 ${book.positionClass} w-[66px] h-[66px] sm:w-[88px] sm:h-[88px] lg:w-[92px] lg:h-[92px] xl:w-[96px] xl:h-[96px] rounded-full flex flex-col items-center justify-center text-center px-1 sm:px-1.5 transition-transform duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#064E3B] focus-visible:ring-offset-2 ${
                     isSelected
                       ? 'bg-[#FFFDF9] border-2 border-[#064E3B] shadow-[0_10px_22px_-10px_rgba(6,78,59,0.4)] scale-[1.04]'
                       : 'bg-[#FFFDF9] border border-[#C9B794] hover:border-[#064E3B] shadow-xs hover:shadow-md hover:scale-[1.04]'
@@ -523,7 +552,7 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
         </div>
       </div>
 
-      {/* Mobile / Tablet Section Previews directly beneath the 6-book wheel */}
+      {/* Mobile / Tablet Section Previews directly beneath the 7-book wheel */}
       {sectionPreviews && (
         <div className="lg:hidden mt-2.5 no-print">{sectionPreviews}</div>
       )}
