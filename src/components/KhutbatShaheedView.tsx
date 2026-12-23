@@ -15,7 +15,6 @@ import {
 import { useMosque } from '../context/MosqueContext';
 import { ReadingFontSize } from './FazailAmaalReader';
 import { IslamicBookPage, triggerBookPagePrint } from './IslamicBookPage';
-import { KhutbahAudioPlayer } from './KhutbahAudioPlayer';
 import {
   ALL_KHUTBAT_SHAHEED,
   KHUTBAH_SEGMENT_HEADINGS,
@@ -394,14 +393,6 @@ export const KhutbatShaheedView: React.FC<KhutbatShaheedViewProps> = ({
             })}
           </div>
         )}
-
-        {/* Kaaba/Haram Imam Style Audio Player (Non-Printing) */}
-        <KhutbahAudioPlayer
-          entry={activeEntry}
-          activeSegment={effectiveSegment}
-          hasSecondSegment={hasSecondSegment}
-          onActiveSegmentSync={(seg) => setActiveSegment(seg)}
-        />
 
         {/* Classic White Book Sheet — Renders Active Segment on Screen, Both Segments on Print */}
         <IslamicBookPage

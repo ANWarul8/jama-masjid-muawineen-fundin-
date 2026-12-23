@@ -14,6 +14,7 @@ import {
   SkipBack,
   SkipForward,
   Smartphone,
+  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -44,6 +45,14 @@ import {
   type PreparedPoetryVideo,
   type VideoExportProgress,
 } from '../lib/urduPoetryVideoEngine';
+import {
+  buildMushairaVoiceChain,
+  detectSpeechWindows,
+  loadMushairaWarmthPref,
+  saveMushairaWarmthPref,
+  startMehfilAmbienceBed,
+  type MushairaMasteringGraph,
+} from '../lib/urduPoetryMastering';
 
 const VIDEO_BOOKMARKS_KEY = 'urdu_poetry_video_bookmarks_v2';
 const VIDEO_DOWNLOADED_KEY = 'urdu_poetry_video_downloaded_v2';
@@ -94,6 +103,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   const [activeVideoId, setActiveVideoId] = useState<string>(ALL_POETRY_VIDEOS[0]?.id || 'vp-001');
   const [aspect, setAspect] = useState<PoetryVideoAspectRatio>(loadAspect);
   const [audioStyle, setAudioStyle] = useState<PoetryAudioStyle>(loadStyle);
+  const [mushairaWarmth, setMushairaWarmth] = useState<boolean>(loadMushairaWarmthPref);
   const [bookmarks, setBookmarks] = useState<string[]>(() => loadStringArray(VIDEO_BOOKMARKS_KEY));
   const [downloadedIds, setDownloadedIds] = useState<string[]>(() =>
     loadStringArray(VIDEO_DOWNLOADED_KEY)
@@ -116,6 +126,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const gainRef = useRef<GainNode | null>(null);
+  const masteringRef = useRef<MushairaMasteringGraph | null>(null);
   const sourcesRef = useRef<AudioBufferSourceNode[]>([]);
   const preparedRef = useRef<PreparedPoetryVideo | null>(null);
   const playbackStartCtxTimeRef = useRef(0);
@@ -124,6 +135,8 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   const rafRef = useRef<number | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
   const exportAbortRef = useRef<AbortController | null>(null);
+  const mushairaWarmthRef = useRef<boolean>(mushairaWarmth);
+  mushairaWarmthRef.current = mushairaWarmth;
 
   useEffect(() => {
     try {
@@ -156,6 +169,10 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       // ignore storage errors
     }
   }, [audioStyle]);
+
+  useEffect(() => {
+    saveMushairaWarmthPref(mushairaWarmth);
+  }, [mushairaWarmth]);
 
   const activeVideo: PoetryVideoItem = useMemo(
     () => ALL_POETRY_VIDEOS.find((v) => v.id === activeVideoId) || ALL_POETRY_VIDEOS[0],
@@ -211,6 +228,10 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       }
     }
     sourcesRef.current = [];
+    if (masteringRef.current) {
+      masteringRef.current.dispose();
+      masteringRef.current = null;
+    }
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -426,18 +447,40 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       const startAt = ctx.currentTime + 0.06;
       playbackStartCtxTimeRef.current = startAt - offsetSec;
 
+      const useWarmth = mushairaWarmthRef.current;
+      const mastering = buildMushairaVoiceChain(ctx, gain, useWarmth);
+      masteringRef.current = mastering;
+
       const audioBuffer = prepared.fullAudioBuffer;
       const audioEndSec = VIDEO_INTRO_SEC + audioBuffer.duration;
       if (offsetSec < audioEndSec) {
         const src = ctx.createBufferSource();
         src.buffer = audioBuffer;
-        src.connect(gain);
+        src.connect(mastering.input);
         if (offsetSec <= VIDEO_INTRO_SEC) {
           src.start(startAt + (VIDEO_INTRO_SEC - offsetSec));
         } else {
           src.start(startAt, offsetSec - VIDEO_INTRO_SEC);
         }
         sourcesRef.current.push(src);
+      }
+
+      // Subtle auto-ducked mehfil hall ambience bed across remaining video timeline
+      const remainingDur = Math.max(0.2, prepared.totalDurationSec - offsetSec);
+      const speechWindows = detectSpeechWindows(audioBuffer, VIDEO_INTRO_SEC)
+        .filter((w) => w.endSec > offsetSec)
+        .map((w) => ({
+          startSec: Math.max(0, w.startSec - offsetSec),
+          endSec: Math.max(0, w.endSec - offsetSec),
+        }));
+      const ambSrc = startMehfilAmbienceBed(ctx, mastering.output, {
+        startAtCtxTime: startAt,
+        durationSec: remainingDur,
+        speechWindows,
+        warmthEnabled: useWarmth,
+      });
+      if (ambSrc) {
+        sourcesRef.current.push(ambSrc);
       }
 
       const freqData = new Uint8Array(analyser.frequencyBinCount);
@@ -628,6 +671,16 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     setAudioStyle(nextStyle);
   };
 
+  const handleToggleMushairaWarmth = () => {
+    if (isExporting) return;
+    const nextVal = !mushairaWarmth;
+    mushairaWarmthRef.current = nextVal;
+    setMushairaWarmth(nextVal);
+    if (status === 'playing' && preparedRef.current && preparedRef.current.sourceMode === 'studio') {
+      void scheduleFromOffset(preparedRef.current, pausedOffsetSecRef.current);
+    }
+  };
+
   const handleExportVideo = async () => {
     if (isExporting) return;
     teardownPlayback(false);
@@ -658,6 +711,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
         video: activeVideo,
         style: audioStyle,
         aspect,
+        mushairaWarmth,
         prepared: preparedForExport,
         previewCanvas: canvasRef.current,
         signal: controller.signal,
@@ -798,36 +852,66 @@ export const UrduPoetryVideoStudio: React.FC = () => {
             </button>
           </div>
 
-          {/* Soulful Voice Style Toggle */}
-          <div className="inline-flex items-center p-1 rounded-xl bg-black/35 border border-[#E5C168]/25">
+          {/* Soulful Voice Style + Mushaira Warmth Toggle */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex items-center p-1 rounded-xl bg-black/35 border border-[#E5C168]/25">
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => handleSwitchStyle('taht_ul_lafz')}
+                className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                  audioStyle === 'taht_ul_lafz'
+                    ? 'bg-[#E5C168] text-[#031F16]'
+                    : 'text-[#F3DDA0]/80 hover:text-white'
+                }`}
+              >
+                <Mic className="w-3.5 h-3.5" />
+                <span className={isUrdu ? 'font-nastaleeq text-sm leading-none' : ''}>
+                  {isUrdu ? 'تحت اللفظ' : isHindi ? 'तहत-उल-लफ़्ज़' : 'Taht-ul-Lafz'}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={isExporting}
+                onClick={() => handleSwitchStyle('tarannum')}
+                className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
+                  audioStyle === 'tarannum'
+                    ? 'bg-[#E5C168] text-[#031F16]'
+                    : 'text-[#F3DDA0]/80 hover:text-white'
+                }`}
+              >
+                <Music2 className="w-3.5 h-3.5" />
+                <span className={isUrdu ? 'font-nastaleeq text-sm leading-none' : ''}>
+                  {isUrdu ? 'ترنم' : isHindi ? 'तरन्नुम' : 'Tarannum'}
+                </span>
+              </button>
+            </div>
+
             <button
               type="button"
               disabled={isExporting}
-              onClick={() => handleSwitchStyle('taht_ul_lafz')}
-              className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
-                audioStyle === 'taht_ul_lafz'
-                  ? 'bg-[#E5C168] text-[#031F16]'
-                  : 'text-[#F3DDA0]/80 hover:text-white'
+              aria-pressed={mushairaWarmth}
+              onClick={handleToggleMushairaWarmth}
+              title={
+                isUrdu
+                  ? 'ہال کی ہلکی گرماہٹ اور محفل مشاعرہ ماحول'
+                  : isHindi
+                    ? 'हॉल की हल्की गर्माहट व महफ़िल माहौल'
+                    : 'Subtle Mushaira hall warmth & mehfil ambience'
+              }
+              className={`min-h-[40px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 border ${
+                mushairaWarmth
+                  ? 'bg-[#E5C168]/20 border-[#E5C168] text-[#F7DF8D]'
+                  : 'bg-black/30 border-[#E5C168]/25 text-[#CBD5E1] hover:text-white'
               }`}
             >
-              <Mic className="w-3.5 h-3.5" />
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
               <span className={isUrdu ? 'font-nastaleeq text-sm leading-none' : ''}>
-                {isUrdu ? 'تحت اللفظ' : isHindi ? 'तहत-उल-लफ़्ज़' : 'Taht-ul-Lafz'}
-              </span>
-            </button>
-            <button
-              type="button"
-              disabled={isExporting}
-              onClick={() => handleSwitchStyle('tarannum')}
-              className={`min-h-[38px] px-3 rounded-lg inline-flex items-center gap-1.5 text-xs font-bold transition-colors cursor-pointer disabled:opacity-50 ${
-                audioStyle === 'tarannum'
-                  ? 'bg-[#E5C168] text-[#031F16]'
-                  : 'text-[#F3DDA0]/80 hover:text-white'
-              }`}
-            >
-              <Music2 className="w-3.5 h-3.5" />
-              <span className={isUrdu ? 'font-nastaleeq text-sm leading-none' : ''}>
-                {isUrdu ? 'ترنم' : isHindi ? 'तरन्नुम' : 'Tarannum'}
+                {isUrdu
+                  ? 'محفل کی گرماہٹ'
+                  : isHindi
+                    ? 'महफ़िल वार्मथ'
+                    : 'Mushaira Warmth'}
               </span>
             </button>
           </div>

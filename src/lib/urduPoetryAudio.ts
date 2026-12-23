@@ -1,15 +1,15 @@
 import { getEntryLinesUr } from './urduPoetryData';
 import type { PoetryAudioStyle, UrduPoetryEntry } from './urduPoetryTypes';
-import { stitchWavBuffers } from './khutbahAudioEngine';
+import { masterPoetryWavBuffer } from './urduPoetryMastering';
 
 const MAX_CACHE_ENTRIES = 80;
 const SINGLE_CALL_CHAR_LIMIT = 680;
-const STANZA_PAUSE_MS = 550;
+const STANZA_PAUSE_MS = 650;
 
 const clientWavCache = new Map<string, ArrayBuffer>();
 
 function getCacheKey(entryId: string, style: PoetryAudioStyle): string {
-  return `${entryId}:${style}`;
+  return `v3_mushaira:${entryId}:${style}`;
 }
 
 function setCachedWav(key: string, buf: ArrayBuffer): void {
@@ -21,6 +21,152 @@ function setCachedWav(key: string, buf: ArrayBuffer): void {
     const oldestKey = clientWavCache.keys().next().value;
     if (oldestKey) clientWavCache.delete(oldestKey);
   }
+}
+
+interface WavPcmData {
+  sampleRate: number;
+  numChannels: number;
+  bitsPerSample: number;
+  pcmBytes: Uint8Array;
+}
+
+/**
+ * Safely extracts PCM format metadata and raw sample bytes from a RIFF/WAVE file.
+ */
+function parseWavPcm(arrayBuffer: ArrayBuffer): WavPcmData {
+  const view = new DataView(arrayBuffer);
+  const bytes = new Uint8Array(arrayBuffer);
+
+  const readFourCC = (offset: number) =>
+    String.fromCharCode(
+      bytes[offset],
+      bytes[offset + 1],
+      bytes[offset + 2],
+      bytes[offset + 3]
+    );
+
+  if (
+    arrayBuffer.byteLength < 44 ||
+    readFourCC(0) !== 'RIFF' ||
+    readFourCC(8) !== 'WAVE'
+  ) {
+    throw new Error('INVALID_WAV_FORMAT');
+  }
+
+  let sampleRate = 24000;
+  let numChannels = 1;
+  let bitsPerSample = 16;
+  let dataOffset = -1;
+  let dataSize = 0;
+
+  let offset = 12;
+  while (offset + 8 <= arrayBuffer.byteLength) {
+    const chunkId = readFourCC(offset);
+    const chunkSize = view.getUint32(offset + 4, true);
+    const payloadStart = offset + 8;
+
+    if (chunkId === 'fmt ' && chunkSize >= 16 && payloadStart + 16 <= arrayBuffer.byteLength) {
+      numChannels = view.getUint16(payloadStart + 2, true);
+      sampleRate = view.getUint32(payloadStart + 4, true);
+      bitsPerSample = view.getUint16(payloadStart + 14, true);
+    } else if (chunkId === 'data') {
+      dataOffset = payloadStart;
+      dataSize = Math.min(chunkSize, arrayBuffer.byteLength - payloadStart);
+      break;
+    }
+
+    offset = payloadStart + chunkSize + (chunkSize % 2);
+  }
+
+  if (dataOffset < 0 || dataSize <= 0) {
+    throw new Error('INVALID_WAV_DATA_CHUNK');
+  }
+
+  return {
+    sampleRate,
+    numChannels,
+    bitsPerSample,
+    pcmBytes: bytes.slice(dataOffset, dataOffset + dataSize),
+  };
+}
+
+/**
+ * Stitches multiple WAV buffers into one continuous RIFF/WAVE file, inserting
+ * natural silent waqfa padding between stanzas for long poems.
+ */
+function stitchWavBuffers(
+  items: Array<{ buffer: ArrayBuffer; pauseAfterMs: number }>
+): Blob {
+  if (items.length === 0) {
+    throw new Error('NO_AUDIO_CHUNKS');
+  }
+  if (items.length === 1) {
+    return new Blob([items[0].buffer], { type: 'audio/wav' });
+  }
+
+  const parsed = items.map((item) => ({
+    ...parseWavPcm(item.buffer),
+    pauseAfterMs: Math.max(0, item.pauseAfterMs),
+  }));
+
+  const { sampleRate, numChannels, bitsPerSample } = parsed[0];
+  const bytesPerSampleFrame = Math.max(1, numChannels * (bitsPerSample / 8));
+  const byteRate = sampleRate * bytesPerSampleFrame;
+
+  const parts: Uint8Array[] = [];
+  let totalPcmBytes = 0;
+
+  for (let i = 0; i < parsed.length; i += 1) {
+    const part = parsed[i];
+    if (
+      part.sampleRate !== sampleRate ||
+      part.numChannels !== numChannels ||
+      part.bitsPerSample !== bitsPerSample
+    ) {
+      throw new Error('WAV_FORMAT_MISMATCH');
+    }
+
+    parts.push(part.pcmBytes);
+    totalPcmBytes += part.pcmBytes.byteLength;
+
+    if (i < parsed.length - 1 && part.pauseAfterMs > 0) {
+      const pauseFrames = Math.round((sampleRate * part.pauseAfterMs) / 1000);
+      const silenceLen = pauseFrames * bytesPerSampleFrame;
+      parts.push(new Uint8Array(silenceLen));
+      totalPcmBytes += silenceLen;
+    }
+  }
+
+  const out = new Uint8Array(44 + totalPcmBytes);
+  const view = new DataView(out.buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i += 1) {
+      out[offset + i] = str.charCodeAt(i);
+    }
+  };
+
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + totalPcmBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, numChannels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, byteRate, true);
+  view.setUint16(32, bytesPerSampleFrame, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeStr(36, 'data');
+  view.setUint32(40, totalPcmBytes, true);
+
+  let writeOffset = 44;
+  for (const part of parts) {
+    out.set(part, writeOffset);
+    writeOffset += part.byteLength;
+  }
+
+  return new Blob([out.buffer], { type: 'audio/wav' });
 }
 
 export function formatPoetryForSpeech(entry: UrduPoetryEntry): string {
@@ -52,7 +198,6 @@ function splitPoetryIntoStanzaChunks(entry: UrduPoetryEntry): string[] {
     const coupletText = couplet.join('\n');
     const addition = coupletText.length + (current.length > 0 ? 1 : 0);
 
-    // Keep 2–4 lines per stanza chunk (or start a fresh chunk if over limit)
     if (current.length >= 4 || (currentLen + addition > SINGLE_CALL_CHAR_LIMIT && current.length > 0)) {
       chunks.push(current.join('\n'));
       current = [...couplet];
@@ -151,12 +296,14 @@ export function triggerWavDownload(buffer: ArrayBuffer, filename: string): void 
 export async function downloadPoetryWav(
   entry: UrduPoetryEntry,
   style: PoetryAudioStyle,
+  warmthEnabled = true,
   signal?: AbortSignal
 ): Promise<void> {
-  const wavBuffer = await fetchPoetryWav(entry, style, signal);
+  const rawWav = await fetchPoetryWav(entry, style, signal);
+  const finalWav = await masterPoetryWavBuffer(rawWav, warmthEnabled);
   const safePoet = entry.poetEn.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
   const styleLabel = style === 'tarannum' ? 'tarannum' : 'taht-ul-lafz';
-  triggerWavDownload(wavBuffer, `${safePoet || 'urdu-kalam'}-${entry.id}-${styleLabel}.wav`);
+  triggerWavDownload(finalWav, `${safePoet || 'urdu-kalam'}-${entry.id}-${styleLabel}.wav`);
 }
 
 export function getPoetryTtsErrorMessage(

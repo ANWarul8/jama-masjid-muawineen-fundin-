@@ -16,6 +16,7 @@ import {
   Search,
   SkipBack,
   SkipForward,
+  Sparkles,
   Square,
   X,
 } from 'lucide-react';
@@ -42,6 +43,14 @@ import {
   fetchPoetryWav,
   getPoetryTtsErrorMessage,
 } from '../lib/urduPoetryAudio';
+import {
+  buildMushairaVoiceChain,
+  detectSpeechWindows,
+  loadMushairaWarmthPref,
+  saveMushairaWarmthPref,
+  startMehfilAmbienceBed,
+  type MushairaMasteringGraph,
+} from '../lib/urduPoetryMastering';
 import type { ReadingFontSize } from './FazailAmaalReader';
 import { IslamicBookPage, triggerBookPagePrint } from './IslamicBookPage';
 import { UrduPoetryVideoStudio } from './UrduPoetryVideoStudio';
@@ -132,6 +141,7 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [scriptMode, setScriptMode] = useState<PoetryScriptMode>(loadScriptMode);
   const [audioStyle, setAudioStyle] = useState<PoetryAudioStyle>(loadAudioStyle);
+  const [mushairaWarmth, setMushairaWarmth] = useState<boolean>(loadMushairaWarmthPref);
   const [bookmarks, setBookmarks] = useState<string[]>(loadBookmarks);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -142,11 +152,18 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
   const [isMushairaQueue, setIsMushairaQueue] = useState<boolean>(false);
   const [audioError, setAudioError] = useState<string | null>(null);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const objectUrlRef = useRef<string | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const voiceSrcRef = useRef<AudioBufferSourceNode | null>(null);
+  const ambienceSrcRef = useRef<AudioBufferSourceNode | null>(null);
+  const masteringRef = useRef<MushairaMasteringGraph | null>(null);
+  const currentDecodedRef = useRef<{ entry: UrduPoetryEntry; buffer: AudioBuffer } | null>(null);
+  const startCtxTimeRef = useRef<number>(0);
+  const pausedOffsetSecRef = useRef<number>(0);
   const abortRef = useRef<AbortController | null>(null);
   const queueTimerRef = useRef<number | null>(null);
   const activeRunIdRef = useRef<number>(0);
+  const mushairaWarmthRef = useRef<boolean>(mushairaWarmth);
+  mushairaWarmthRef.current = mushairaWarmth;
 
   const bookmarkSet = useMemo(() => new Set(bookmarks), [bookmarks]);
   const allPoets = useMemo(() => getUniquePoets(ALL_URDU_POETRY), []);
@@ -217,32 +234,53 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
     [activeEntryId]
   );
 
-  const cleanupPlayback = useCallback((resetQueue = false) => {
-    activeRunIdRef.current += 1;
-    if (queueTimerRef.current !== null) {
-      window.clearTimeout(queueTimerRef.current);
-      queueTimerRef.current = null;
+  const stopActiveAudioNodes = useCallback(() => {
+    if (voiceSrcRef.current) {
+      try {
+        voiceSrcRef.current.onended = null;
+        voiceSrcRef.current.stop();
+        voiceSrcRef.current.disconnect();
+      } catch {
+        // already stopped
+      }
+      voiceSrcRef.current = null;
     }
-    if (abortRef.current) {
-      abortRef.current.abort();
-      abortRef.current = null;
+    if (ambienceSrcRef.current) {
+      try {
+        ambienceSrcRef.current.stop();
+        ambienceSrcRef.current.disconnect();
+      } catch {
+        // already stopped
+      }
+      ambienceSrcRef.current = null;
     }
-    if (audioRef.current) {
-      audioRef.current.onended = null;
-      audioRef.current.onerror = null;
-      audioRef.current.pause();
-      audioRef.current.src = '';
-      audioRef.current = null;
-    }
-    if (objectUrlRef.current) {
-      URL.revokeObjectURL(objectUrlRef.current);
-      objectUrlRef.current = null;
-    }
-    setPlaybackState('idle');
-    if (resetQueue) {
-      setIsMushairaQueue(false);
+    if (masteringRef.current) {
+      masteringRef.current.dispose();
+      masteringRef.current = null;
     }
   }, []);
+
+  const cleanupPlayback = useCallback(
+    (resetQueue = false) => {
+      activeRunIdRef.current += 1;
+      if (queueTimerRef.current !== null) {
+        window.clearTimeout(queueTimerRef.current);
+        queueTimerRef.current = null;
+      }
+      if (abortRef.current) {
+        abortRef.current.abort();
+        abortRef.current = null;
+      }
+      stopActiveAudioNodes();
+      currentDecodedRef.current = null;
+      pausedOffsetSecRef.current = 0;
+      setPlaybackState('idle');
+      if (resetQueue) {
+        setIsMushairaQueue(false);
+      }
+    },
+    [stopActiveAudioNodes]
+  );
 
   useEffect(() => {
     try {
@@ -269,10 +307,106 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
   }, [bookmarks]);
 
   useEffect(() => {
+    saveMushairaWarmthPref(mushairaWarmth);
+  }, [mushairaWarmth]);
+
+  useEffect(() => {
     return () => {
       cleanupPlayback(true);
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close().catch(() => {});
+        audioCtxRef.current = null;
+      }
     };
   }, [cleanupPlayback]);
+
+  const ensureAudioContext = useCallback(async () => {
+    if (!audioCtxRef.current) {
+      const Ctor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      audioCtxRef.current = new Ctor();
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      await audioCtxRef.current.resume().catch(() => {});
+    }
+    return audioCtxRef.current;
+  }, []);
+
+  const startBufferFromOffset = useCallback(
+    async (
+      entry: UrduPoetryEntry,
+      audioBuffer: AudioBuffer,
+      offsetSec: number,
+      runId: number,
+      warmthOverride?: boolean
+    ) => {
+      const ctx = await ensureAudioContext();
+      if (runId !== activeRunIdRef.current) return;
+
+      stopActiveAudioNodes();
+
+      const useWarmth = warmthOverride ?? mushairaWarmthRef.current;
+      const tailSec = useWarmth ? 0.72 : 0.05;
+      const remainingDur = Math.max(0.1, audioBuffer.duration - offsetSec);
+      const totalBedDur = remainingDur + tailSec;
+      const startAt = ctx.currentTime + 0.04;
+
+      const chain = buildMushairaVoiceChain(ctx, ctx.destination, useWarmth);
+      masteringRef.current = chain;
+
+      const voiceSrc = ctx.createBufferSource();
+      voiceSrc.buffer = audioBuffer;
+      voiceSrc.connect(chain.input);
+      voiceSrc.start(startAt, offsetSec);
+      voiceSrcRef.current = voiceSrc;
+
+      // Subtle auto-ducked mehfil hall ambience bed
+      const speechWindows = detectSpeechWindows(audioBuffer, 0)
+        .filter((w) => w.endSec > offsetSec)
+        .map((w) => ({
+          startSec: Math.max(0, w.startSec - offsetSec),
+          endSec: Math.max(0, w.endSec - offsetSec),
+        }));
+      ambienceSrcRef.current = startMehfilAmbienceBed(ctx, chain.output, {
+        startAtCtxTime: startAt,
+        durationSec: totalBedDur,
+        speechWindows,
+        warmthEnabled: useWarmth,
+      });
+
+      currentDecodedRef.current = { entry, buffer: audioBuffer };
+      startCtxTimeRef.current = startAt - offsetSec;
+      pausedOffsetSecRef.current = offsetSec;
+      setPlaybackState('playing');
+
+      voiceSrc.onended = () => {
+        if (runId !== activeRunIdRef.current) return;
+        if (isMushairaQueueRef.current) {
+          const list = filteredEntriesRef.current;
+          const currentIdx = list.findIndex((item) => item.id === entry.id);
+          if (currentIdx >= 0 && currentIdx < list.length - 1) {
+            const nextEntry = list[currentIdx + 1];
+            setPlaybackState('loading');
+            queueTimerRef.current = window.setTimeout(() => {
+              if (runId !== activeRunIdRef.current) return;
+              void playEntryRef.current(nextEntry, { queue: true });
+            }, 950);
+            return;
+          }
+        }
+        cleanupPlayback(true);
+      };
+    },
+    [cleanupPlayback, ensureAudioContext, stopActiveAudioNodes]
+  );
+
+  const playEntryRef = useRef<
+    (
+      entry: UrduPoetryEntry,
+      options?: { queue?: boolean; styleOverride?: PoetryAudioStyle }
+    ) => Promise<void>
+  >(async () => {});
 
   const playEntry = useCallback(
     async (
@@ -294,43 +428,14 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
       abortRef.current = controller;
 
       try {
+        const ctx = await ensureAudioContext();
         const wavBuffer = await fetchPoetryWav(entry, styleToUse, controller.signal);
         if (runId !== activeRunIdRef.current) return;
 
-        const blob = new Blob([wavBuffer], { type: 'audio/wav' });
-        const objectUrl = URL.createObjectURL(blob);
-        objectUrlRef.current = objectUrl;
-
-        const audio = new Audio(objectUrl);
-        audioRef.current = audio;
-
-        audio.onended = () => {
-          if (runId !== activeRunIdRef.current) return;
-          if (isMushairaQueueRef.current) {
-            const list = filteredEntriesRef.current;
-            const currentIdx = list.findIndex((item) => item.id === entry.id);
-            if (currentIdx >= 0 && currentIdx < list.length - 1) {
-              const nextEntry = list[currentIdx + 1];
-              setPlaybackState('loading');
-              queueTimerRef.current = window.setTimeout(() => {
-                if (runId !== activeRunIdRef.current) return;
-                void playEntry(nextEntry, { queue: true });
-              }, 900);
-              return;
-            }
-          }
-          cleanupPlayback(true);
-        };
-
-        audio.onerror = () => {
-          if (runId !== activeRunIdRef.current) return;
-          setAudioError(getPoetryTtsErrorMessage('AUDIO_PLAYBACK_ERROR', language));
-          cleanupPlayback(true);
-        };
-
-        await audio.play();
+        const decoded = await ctx.decodeAudioData(wavBuffer.slice(0));
         if (runId !== activeRunIdRef.current) return;
-        setPlaybackState('playing');
+
+        await startBufferFromOffset(entry, decoded, 0, runId);
 
         // Softly prefetch next compact entry in Mushaira queue mode
         if (shouldQueue) {
@@ -354,18 +459,43 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
         setIsMushairaQueue(false);
       }
     },
-    [cleanupPlayback, language]
+    [cleanupPlayback, ensureAudioContext, language, startBufferFromOffset]
   );
+
+  playEntryRef.current = playEntry;
+
+  const pauseCurrentPlayback = useCallback(() => {
+    if (!audioCtxRef.current || !currentDecodedRef.current) return;
+    const elapsed = Math.max(0, audioCtxRef.current.currentTime - startCtxTimeRef.current);
+    pausedOffsetSecRef.current = Math.min(
+      Math.max(0, currentDecodedRef.current.buffer.duration - 0.05),
+      elapsed
+    );
+    activeRunIdRef.current += 1;
+    stopActiveAudioNodes();
+    setPlaybackState('paused');
+  }, [stopActiveAudioNodes]);
+
+  const resumeCurrentPlayback = useCallback(() => {
+    if (!currentDecodedRef.current) return;
+    activeRunIdRef.current += 1;
+    const runId = activeRunIdRef.current;
+    void startBufferFromOffset(
+      currentDecodedRef.current.entry,
+      currentDecodedRef.current.buffer,
+      pausedOffsetSecRef.current,
+      runId
+    );
+  }, [startBufferFromOffset]);
 
   const handleTogglePlayEntry = (entry: UrduPoetryEntry) => {
     if (activeEntryId === entry.id) {
-      if (playbackState === 'playing' && audioRef.current) {
-        audioRef.current.pause();
-        setPlaybackState('paused');
+      if (playbackState === 'playing') {
+        pauseCurrentPlayback();
         return;
       }
-      if (playbackState === 'paused' && audioRef.current) {
-        void audioRef.current.play().then(() => setPlaybackState('playing'));
+      if (playbackState === 'paused') {
+        resumeCurrentPlayback();
         return;
       }
       if (playbackState === 'loading') {
@@ -378,13 +508,12 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
 
   const handleStartMushaira = () => {
     if (filteredEntries.length === 0) return;
-    if (isMushairaQueue && playbackState === 'playing' && audioRef.current) {
-      audioRef.current.pause();
-      setPlaybackState('paused');
+    if (isMushairaQueue && playbackState === 'playing') {
+      pauseCurrentPlayback();
       return;
     }
-    if (isMushairaQueue && playbackState === 'paused' && audioRef.current) {
-      void audioRef.current.play().then(() => setPlaybackState('playing'));
+    if (isMushairaQueue && playbackState === 'paused') {
+      resumeCurrentPlayback();
       return;
     }
     const existingIdx = filteredEntries.findIndex((item) => item.id === activeEntryId);
@@ -412,6 +541,27 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
       });
     } else if (playbackState === 'paused') {
       cleanupPlayback(false);
+    }
+  };
+
+  const handleToggleMushairaWarmth = () => {
+    const nextVal = !mushairaWarmth;
+    setMushairaWarmth(nextVal);
+    if (playbackState === 'playing' && currentDecodedRef.current && audioCtxRef.current) {
+      const elapsed = Math.max(0, audioCtxRef.current.currentTime - startCtxTimeRef.current);
+      const offset = Math.min(
+        Math.max(0, currentDecodedRef.current.buffer.duration - 0.05),
+        elapsed
+      );
+      activeRunIdRef.current += 1;
+      const runId = activeRunIdRef.current;
+      void startBufferFromOffset(
+        currentDecodedRef.current.entry,
+        currentDecodedRef.current.buffer,
+        offset,
+        runId,
+        nextVal
+      );
     }
   };
 
@@ -454,7 +604,7 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
     setDownloadingId(entry.id);
     setAudioError(null);
     try {
-      await downloadPoetryWav(entry, audioStyle);
+      await downloadPoetryWav(entry, audioStyle, mushairaWarmth);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'ERROR';
       setAudioError(getPoetryTtsErrorMessage(msg, language));
@@ -613,6 +763,34 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
                 </span>
               </button>
             </div>
+
+            {/* Mushaira Warmth & Subtle Mehfil Ambience Toggle */}
+            <button
+              type="button"
+              onClick={handleToggleMushairaWarmth}
+              aria-pressed={mushairaWarmth}
+              title={
+                isUrdu
+                  ? 'ہال کی ہلکی گرماہٹ اور محفل مشاعرہ ماحول'
+                  : isHindi
+                    ? 'हॉल की हल्की गर्माहट व महफ़िल माहौल'
+                    : 'Subtle Mushaira hall warmth & mehfil ambience'
+              }
+              className={`min-h-[42px] px-3 rounded-xl inline-flex items-center gap-1.5 text-xs sm:text-[13px] font-black transition-colors cursor-pointer whitespace-nowrap border ${
+                mushairaWarmth
+                  ? 'bg-[#78350F]/10 border-[#B45309] text-[#78350F]'
+                  : 'bg-white border-[#D8C9AA] text-[#574936] hover:bg-[#F5ECD9]'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span className={isUrdu ? 'font-nastaleeq text-sm leading-none' : ''}>
+                {isUrdu
+                  ? 'محفل کی گرماہٹ'
+                  : isHindi
+                    ? 'महफ़िल वार्मथ'
+                    : 'Mushaira Warmth'}
+              </span>
+            </button>
 
             {/* Continuous Mushaira Auto-Play Controls */}
             <div className="inline-flex items-center gap-1.5">

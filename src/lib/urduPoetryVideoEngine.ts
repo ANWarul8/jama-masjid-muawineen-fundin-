@@ -5,6 +5,11 @@ import {
   drawVideoCornerLogo,
   preloadBrandLogoImage,
 } from './brandWatermark';
+import {
+  buildMushairaVoiceChain,
+  detectSpeechWindows,
+  startMehfilAmbienceBed,
+} from './urduPoetryMastering';
 
 export interface WordTiming {
   word: string;
@@ -68,7 +73,7 @@ const MAX_POEM_CACHE_ENTRIES = 60;
 const poemWavCache = new Map<string, ArrayBuffer>();
 
 function getPoemCacheKey(videoId: string, style: PoetryAudioStyle): string {
-  return `v2_ruhani_full:${videoId}:${style}`;
+  return `v3_mushaira_full:${videoId}:${style}`;
 }
 
 function setCachedPoemWav(key: string, buf: ArrayBuffer): void {
@@ -944,12 +949,13 @@ export async function exportPoetryVideo(options: {
   video: PoetryVideoItem;
   style: PoetryAudioStyle;
   aspect: PoetryVideoAspectRatio;
+  mushairaWarmth?: boolean;
   prepared?: PreparedPoetryVideo | null;
   previewCanvas?: HTMLCanvasElement | null;
   signal?: AbortSignal;
   onProgress?: (progress: VideoExportProgress) => void;
 }): Promise<VideoExportResult> {
-  const { video, style, aspect, signal, onProgress } = options;
+  const { video, style, aspect, mushairaWarmth = true, signal, onProgress } = options;
 
   if (typeof MediaRecorder === 'undefined') {
     throw new Error('VIDEO_EXPORT_UNSUPPORTED');
@@ -1022,16 +1028,29 @@ export async function exportPoetryVideo(options: {
       recorder.onerror = () => reject(new Error('RECORDER_ERROR'));
     });
 
+    const totalSec = prepared.totalDurationSec;
     const audioStartAt = audioCtx.currentTime + 0.12;
+    const mastering = buildMushairaVoiceChain(audioCtx, analyser, mushairaWarmth);
+
     const src = audioCtx.createBufferSource();
     src.buffer = prepared.fullAudioBuffer;
-    src.connect(analyser);
+    src.connect(mastering.input);
     src.start(audioStartAt + VIDEO_INTRO_SEC);
     const activeSources: AudioBufferSourceNode[] = [src];
 
-    recorder.start(250);
+    // Subtle organic mehfil hall ambience with automatic speech ducking matching live preview
+    const speechWindows = detectSpeechWindows(prepared.fullAudioBuffer, VIDEO_INTRO_SEC);
+    const ambSrc = startMehfilAmbienceBed(audioCtx, mastering.output, {
+      startAtCtxTime: audioStartAt,
+      durationSec: totalSec,
+      speechWindows,
+      warmthEnabled: mushairaWarmth,
+    });
+    if (ambSrc) {
+      activeSources.push(ambSrc);
+    }
 
-    const totalSec = prepared.totalDurationSec;
+    recorder.start(250);
     await new Promise<void>((resolve, reject) => {
       const abortHandler = () => {
         try {

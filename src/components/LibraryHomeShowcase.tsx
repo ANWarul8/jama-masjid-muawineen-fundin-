@@ -14,7 +14,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Feather,
-  Film,
   ScrollText,
   Users,
 } from 'lucide-react';
@@ -28,8 +27,7 @@ export type LibraryBookId =
   | 'names'
   | 'lughat'
   | 'khutbat_shaheed'
-  | 'urdu_poetry'
-  | 'nasihat_stories';
+  | 'urdu_poetry';
 
 interface LibraryHomeShowcaseProps {
   onOpenBook: (bookId: LibraryBookId) => void;
@@ -62,8 +60,8 @@ interface BookShowcaseItem {
 }
 
 /**
- * 8 books placed on a true 8-point octagon orbit (radius 38.5%, 45deg intervals starting at -90deg top)
- * around the central Islamic Round Table hub echoing classic 8-point Islamic geometric symmetry.
+ * 7 books placed evenly on a true 7-point circular orbit (radius 38.5%, 360°/7 ≈ 51.43° intervals
+ * starting at -90° top) around the central Islamic Round Table hub.
  */
 const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
@@ -92,9 +90,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'taqreer',
     number: '02',
-    positionClass: 'left-[77.22%] top-[22.78%]',
-    spokeX: 77.22,
-    spokeY: 22.78,
+    positionClass: 'left-[80.10%] top-[26.00%]',
+    spokeX: 80.1,
+    spokeY: 26,
     icon: ScrollText,
     accentBg: 'bg-[#114232]',
     accentText: 'text-amber-300',
@@ -115,9 +113,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'fazail',
     number: '03',
-    positionClass: 'left-[88.5%] top-[50%]',
-    spokeX: 88.5,
-    spokeY: 50,
+    positionClass: 'left-[87.53%] top-[58.57%]',
+    spokeX: 87.53,
+    spokeY: 58.57,
     icon: BookOpen,
     accentBg: 'bg-stone-900',
     accentText: 'text-amber-300',
@@ -138,9 +136,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'names',
     number: '04',
-    positionClass: 'left-[77.22%] top-[77.22%]',
-    spokeX: 77.22,
-    spokeY: 77.22,
+    positionClass: 'left-[66.70%] top-[84.69%]',
+    spokeX: 66.7,
+    spokeY: 84.69,
     icon: Users,
     accentBg: 'bg-amber-900',
     accentText: 'text-amber-200',
@@ -161,9 +159,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'lughat',
     number: '05',
-    positionClass: 'left-[50%] top-[88.5%]',
-    spokeX: 50,
-    spokeY: 88.5,
+    positionClass: 'left-[33.30%] top-[84.69%]',
+    spokeX: 33.3,
+    spokeY: 84.69,
     icon: BookA,
     accentBg: 'bg-teal-900',
     accentText: 'text-amber-200',
@@ -184,9 +182,9 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
   {
     id: 'khutbat_shaheed',
     number: '06',
-    positionClass: 'left-[22.78%] top-[77.22%]',
-    spokeX: 22.78,
-    spokeY: 77.22,
+    positionClass: 'left-[12.47%] top-[58.57%]',
+    spokeX: 12.47,
+    spokeY: 58.57,
     icon: BookMarked,
     accentBg: 'bg-zinc-900',
     accentText: 'text-amber-200',
@@ -197,19 +195,19 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
     titleHi: 'ख़ुत्बाते शहीद (मुकम्मल अरबी किताब)',
     titleEn: 'Khutbat-e-Shaheed (Complete Arabic)',
     arabicSubtitle: 'خُطُبَاتُ الشَّهِيدِ',
-    descUr: 'جمعہ، عیدین، نکاح اور 12 اسلامی مہینوں کے مکمل عربی خطبات مع اعراب، صاف تلفظ، بُک مارک اور سفید کتاب پرنٹ۔',
-    descHi: 'जुमा, ईदैन, निकाह और 12 इस्लामी महीनों के मुकम्मल अरबी ख़ुत्बे (हरकात व साफ़ उच्चारण), बुकमार्क व सफेद प्रिंट/PDF।',
-    descEn: 'Complete Arabic Khutbahs with full Harkat & pronunciation for Jumu’ah, Eidain, Nikah & all 12 Hijri months.',
-    metaUr: '27 مکمل عربی خطبات · اعراب و تلفظ · سفید کتاب و PDF',
-    metaHi: '27 मुकम्मल अरबी ख़ुत्बे · हरकात व उच्चारण · सफेद प्रिंट/PDF',
-    metaEn: '27 Arabic Sermons · Full Harkat & Pronunciation · White Print/PDF',
+    descUr: 'جمعہ، عیدین، نکاح اور 12 اسلامی مہینوں کے مکمل عربی خطبات مع اعراب، بُک مارک اور سفید کتاب پرنٹ۔',
+    descHi: 'जुमा, ईदैन, निकाह और 12 इस्लामी महीनों के मुकम्मल अरबी ख़ुत्बे (हरकात सहित), बुकमार्क व सफेद प्रिंट/PDF।',
+    descEn: 'Complete Arabic Khutbahs with full Harkat for Jumu’ah, Eidain, Nikah & all 12 Hijri months.',
+    metaUr: '27 مکمل عربی خطبات · اعراب و مطالعہ · سفید کتاب و PDF',
+    metaHi: '27 मुकम्मल अरबी ख़ुत्बे · हरकात व पठन · सफेद प्रिंट/PDF',
+    metaEn: '27 Arabic Sermons · Full Harkat Reading · White Print/PDF',
   },
   {
     id: 'urdu_poetry',
     number: '07',
-    positionClass: 'left-[11.5%] top-[50%]',
-    spokeX: 11.5,
-    spokeY: 50,
+    positionClass: 'left-[19.90%] top-[26.00%]',
+    spokeX: 19.9,
+    spokeY: 26,
     icon: Feather,
     accentBg: 'bg-[#78350F]',
     accentText: 'text-amber-200',
@@ -220,35 +218,12 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
     titleHi: 'उर्दू शायरी (चुनिंदा दीवान)',
     titleEn: 'Urdu Poetry Anthology',
     arabicSubtitle: 'مُخْتَارَاتُ الشِّعْرِ الْأُرْدِيِّ',
-    descUr: `حمد، نعت، اقبال، غالب اور مشہور شعراء کے ${URDU_POETRY_TOTAL_COUNT} اشعار، رباعیات، قطعات اور نظمیں مع تحت اللفظ و ترنم آڈیو۔`,
-    descHi: `हम्द, नात, इक़बाल, ग़ालिब व मशहूर शायरों के ${URDU_POETRY_TOTAL_COUNT} शेर, रुबाई व नज़्में — मुशायरा ऑडियो सहित।`,
-    descEn: `${URDU_POETRY_TOTAL_COUNT} classic Urdu couplets & ${URDU_POETRY_MULTILINE_COUNT} Rubaiyat, Qit’at & Nazm poems with Mushaira audio.`,
-    metaUr: `${URDU_POETRY_TOTAL_COUNT} اشعار و نظمیں · ${URDU_POETRY_MULTILINE_COUNT} طویل کلام · تحت اللفظ و ترنم`,
-    metaHi: `${URDU_POETRY_TOTAL_COUNT} शेर व नज़्में · ${URDU_POETRY_MULTILINE_COUNT} लंबी रचनाएँ · मुशायरा ऑडियो`,
-    metaEn: `${URDU_POETRY_TOTAL_COUNT} Works · ${URDU_POETRY_MULTILINE_COUNT} Multi-line Poems · Mushaira Audio`,
-  },
-  {
-    id: 'nasihat_stories',
-    number: '08',
-    positionClass: 'left-[22.78%] top-[22.78%]',
-    spokeX: 22.78,
-    spokeY: 22.78,
-    icon: Film,
-    accentBg: 'bg-[#0F4C3A]',
-    accentText: 'text-[#F3DDA0]',
-    shortTitleUr: 'نصیحت کہانیاں',
-    shortTitleHi: 'नसीहत कहानियाँ',
-    shortTitleEn: 'Nasihat Stories',
-    titleUr: '3 منٹ کی اسلامی نصیحتیں (اسٹوری بورڈ)',
-    titleHi: '3 मिनट की इस्लामी नसीहतें (स्टोरीबोर्ड)',
-    titleEn: '3-Min Islamic Nasihat Stories',
-    arabicSubtitle: 'قِصَصٌ وَنَصَائِحُ إِسْلَامِيَّةٌ',
-    descUr: '12 روزانہ 3 منٹ کی مکمل سین بائی سین اسلامی کہانیاں مع خوبصورت تصاویر، آڈیو بیان اور پرنٹ / PDF۔',
-    descHi: '12 रोज़ाना 3 मिनट की पूरी सीन-बाय-सीन इस्लामी कहानियाँ, चित्र, ऑडियो नैरेशन व प्रिंट/PDF सहित।',
-    descEn: '12 daily 3-minute animated storyboard scripts with traditional illustrations, audio narration & PDF export.',
-    metaUr: '12 روزانہ کہانیاں · 72 مناظر · آڈیو و PDF',
-    metaHi: '12 रोज़ाना कहानियाँ · 72 दृश्य · ऑडियो व PDF',
-    metaEn: '12 Daily Stories · 72 Scenes · Audio & PDF',
+    descUr: `حمد، نعت، اقبال، غالب اور مشہور شعراء کے ${URDU_POETRY_TOTAL_COUNT} اشعار، رباعیات، قطعات اور نظمیں مع حقیقی مشاعرہ آواز۔`,
+    descHi: `हम्द, नात, इक़बाल, ग़ालिब व मशहूर शायरों के ${URDU_POETRY_TOTAL_COUNT} शेर, रुबाई व नज़्में — असली मुशायरा आवाज़ सहित।`,
+    descEn: `${URDU_POETRY_TOTAL_COUNT} classic Urdu couplets & ${URDU_POETRY_MULTILINE_COUNT} Rubaiyat, Qit’at & Nazm poems with warm Mushaira recitation.`,
+    metaUr: `${URDU_POETRY_TOTAL_COUNT} اشعار و نظمیں · ${URDU_POETRY_MULTILINE_COUNT} طویل کلام · محفل مشاعرہ آواز`,
+    metaHi: `${URDU_POETRY_TOTAL_COUNT} शेर व नज़्में · ${URDU_POETRY_MULTILINE_COUNT} लंबी रचनाएँ · महफ़िल मुशायरा आवाज़`,
+    metaEn: `${URDU_POETRY_TOTAL_COUNT} Works · ${URDU_POETRY_MULTILINE_COUNT} Multi-line Poems · Warm Mushaira Audio`,
   },
 ];
 
@@ -350,10 +325,10 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
           <div className="text-center mb-1.5 sm:mb-2">
             <p className="text-[11px] sm:text-xs font-bold text-[#064E3B] tracking-tight leading-snug">
               {isUrdu
-                ? '8 مستند اسلامی کتب، دیوان و نصیحت کہانیاں · گول میز فہرست'
+                ? '7 مستند اسلامی کتب و دیوانِ شاعری · گول میز فہرست'
                 : isHindi
-                  ? '8 प्रमुख इस्लामी किताबें, दीवान व नसीहत कहानियाँ · गोल मेज़ फ़ेहरिस्त'
-                  : '8 Authentic Islamic Books, Poetry & Stories · Round Table Library'}
+                  ? '7 प्रमुख इस्लामी किताबें व उर्दू शायरी · गोल मेज़ फ़ेहरिस्त'
+                  : '7 Authentic Islamic Books & Urdu Poetry · Round Table Library'}
             </p>
           </div>
 
