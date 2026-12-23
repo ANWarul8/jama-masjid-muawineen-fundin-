@@ -563,6 +563,383 @@ async function generateNasihatNarrationWav(
   }
 }
 
+// ── MULTI-VOICE STUDIO FILM PCM HELPERS (24kHz · 16-bit Mono) ──
+const NASIHAT_ALLOWED_VOICES = new Set([
+  'Charon',
+  'Puck',
+  'Kore',
+  'Fenrir',
+  'Zephyr',
+  'Orus',
+  'Sulafat',
+]);
+const NASIHAT_SAMPLE_RATE = 24000;
+const NASIHAT_BYTES_PER_SEC = NASIHAT_SAMPLE_RATE * 2; // 16-bit mono = 48,000 bytes/sec
+
+function makeSilencePcm(ms: number): Buffer {
+  const rawBytes = Math.max(0, Math.round((NASIHAT_BYTES_PER_SEC * ms) / 1000));
+  const alignedBytes = rawBytes - (rawBytes % 2);
+  return Buffer.alloc(alignedBytes);
+}
+
+function stripWavHeaderIfNeeded(buf: Buffer): Buffer {
+  if (
+    buf.length > 44 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    // Walk chunks to find exact 'data' chunk offset safely
+    let offset = 12;
+    while (offset + 8 <= buf.length) {
+      const chunkId = buf.subarray(offset, offset + 4).toString('ascii');
+      const chunkSize = buf.readUInt32LE(offset + 4);
+      if (chunkId === 'data') {
+        const start = offset + 8;
+        const end = Math.min(buf.length, start + chunkSize);
+        const pcm = buf.subarray(start, end);
+        return pcm.length % 2 === 0 ? pcm : pcm.subarray(0, pcm.length - 1);
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+    const fallback = buf.subarray(44);
+    return fallback.length % 2 === 0 ? fallback : fallback.subarray(0, fallback.length - 1);
+  }
+  return buf.length % 2 === 0 ? buf : buf.subarray(0, buf.length - 1);
+}
+
+function wrapPcm24kMonoWav(pcm: Buffer): Buffer {
+  const aligned = pcm.length % 2 === 0 ? pcm : pcm.subarray(0, pcm.length - 1);
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + aligned.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16); // PCM chunk size
+  header.writeUInt16LE(1, 20); // PCM format
+  header.writeUInt16LE(1, 22); // Mono
+  header.writeUInt32LE(NASIHAT_SAMPLE_RATE, 24);
+  header.writeUInt32LE(NASIHAT_BYTES_PER_SEC, 28);
+  header.writeUInt16LE(2, 32); // Block align
+  header.writeUInt16LE(16, 34); // Bits per sample
+  header.write('data', 36);
+  header.writeUInt32LE(aligned.length, 40);
+  return Buffer.concat([header, aligned]);
+}
+
+async function synthesizeCharacterLinePcm(
+  cacheKey: string,
+  text: string,
+  voiceName: string,
+  style: string,
+  bcpLang: string
+): Promise<{ pcm: Buffer; fromCache: boolean }> {
+  const safeKey = sanitizeCacheKey(cacheKey);
+  const ramCached = audioCache.get(safeKey);
+  if (ramCached) {
+    return { pcm: stripWavHeaderIfNeeded(ramCached), fromCache: true };
+  }
+
+  const diskCached = await readDiskCache(safeKey);
+  if (diskCached) {
+    const cleanPcm = stripWavHeaderIfNeeded(diskCached);
+    putRamAudioCache(safeKey, cleanPcm);
+    return { pcm: cleanPcm, fromCache: true };
+  }
+
+  const existingPromise = inflightGenerations.get(safeKey);
+  if (existingPromise) {
+    const buf = await existingPromise;
+    return { pcm: stripWavHeaderIfNeeded(buf), fromCache: true };
+  }
+
+  const task = (async () => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+    }
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}_TIMEOUT_${ms}MS`)), ms)
+        ),
+      ]);
+
+    const safeVoice = NASIHAT_ALLOWED_VOICES.has(voiceName) ? voiceName : 'Charon';
+    const modelOrder: Array<{ model: string; timeoutMs: number }> = [
+      { model: 'gemini-3.8-flash-tts', timeoutMs: 32000 },
+      { model: 'gemini-3.8-flash-lite-tts', timeoutMs: 28000 },
+    ];
+
+    let pcmBuffer: Buffer | null = null;
+    let lastError: unknown = null;
+    let allModelsCoolingDown = true;
+    let sawDailyQuota = false;
+
+    for (const candidate of modelOrder) {
+      const cooldownKey = `nasihat_mv:${candidate.model}`;
+      const cooldownEnd = modelCooldownUntil.get(cooldownKey) || 0;
+      if (Date.now() < cooldownEnd) {
+        if (cooldownEnd - Date.now() > 60 * 1000) sawDailyQuota = true;
+        continue;
+      }
+      allModelsCoolingDown = false;
+
+      try {
+        const interaction = await withTimeout(
+          audioAi.interactions.create(
+            {
+              model: candidate.model,
+              input: [
+                {
+                  type: 'text',
+                  text,
+                  annotations: [
+                    {
+                      type: 'speech_metadata',
+                      style,
+                    },
+                  ],
+                },
+              ],
+              response_format: {
+                type: 'audio',
+                mime_type: 'audio/l16',
+                sample_rate: NASIHAT_SAMPLE_RATE,
+              },
+              generation_config: {
+                speech_config: [
+                  {
+                    language: bcpLang,
+                    voice: safeVoice,
+                  },
+                ],
+              },
+              store: false,
+            },
+            { maxRetries: 0 } as Record<string, unknown>
+          ),
+          candidate.timeoutMs,
+          candidate.model.toUpperCase()
+        );
+
+        const base64Audio = interaction.output_audio?.data;
+        if (base64Audio) {
+          const decoded = Buffer.from(base64Audio, 'base64');
+          const cleanPcm = stripWavHeaderIfNeeded(decoded);
+          if (cleanPcm.length > 200) {
+            pcmBuffer = cleanPcm;
+            break;
+          }
+        }
+      } catch (err) {
+        lastError = err;
+        if (isQuotaOrRateError(err)) {
+          const isDaily = isDailyQuotaError(err);
+          if (isDaily) sawDailyQuota = true;
+          modelCooldownUntil.set(
+            cooldownKey,
+            Date.now() + (isDaily ? 10 * 60 * 1000 : 45 * 1000)
+          );
+          continue;
+        }
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+
+    if (!pcmBuffer || pcmBuffer.length <= 200) {
+      if (sawDailyQuota) {
+        throw new Error('FREE_TIER_DAILY_QUOTA');
+      }
+      if (allModelsCoolingDown) {
+        throw new Error('QUOTA_COOLDOWN');
+      }
+      throw lastError instanceof Error ? lastError : new Error('EMPTY_AUDIO_RESPONSE');
+    }
+
+    putRamAudioCache(safeKey, pcmBuffer);
+    void writeDiskCache(safeKey, pcmBuffer);
+    return pcmBuffer;
+  })();
+
+  inflightGenerations.set(safeKey, task);
+  try {
+    const pcm = await task;
+    return { pcm, fromCache: false };
+  } finally {
+    inflightGenerations.delete(safeKey);
+  }
+}
+
+interface ScreenplayLineInput {
+  lineIndex: number;
+  speakerId: string;
+  speakerName: string;
+  voiceName: string;
+  style: string;
+  text: string;
+}
+
+/**
+ * Renders an entire multi-character scene in ONE flagship gemini-3.8-flash-tts
+ * screenplay interaction so actors react naturally with real breathing, warmth,
+ * and conversational cadence instead of sounding stitched from isolated clips.
+ */
+async function synthesizeScreenplayScenePcm(
+  cacheKey: string,
+  lines: ScreenplayLineInput[],
+  bcpLang: string
+): Promise<{ pcm: Buffer; fromCache: boolean }> {
+  if (lines.length === 1) {
+    const only = lines[0];
+    return synthesizeCharacterLinePcm(cacheKey, only.text, only.voiceName, only.style, bcpLang);
+  }
+
+  const safeKey = sanitizeCacheKey(cacheKey);
+  const ramCached = audioCache.get(safeKey);
+  if (ramCached) {
+    return { pcm: stripWavHeaderIfNeeded(ramCached), fromCache: true };
+  }
+  const diskCached = await readDiskCache(safeKey);
+  if (diskCached) {
+    const cleanPcm = stripWavHeaderIfNeeded(diskCached);
+    putRamAudioCache(safeKey, cleanPcm);
+    return { pcm: cleanPcm, fromCache: true };
+  }
+  const existingPromise = inflightGenerations.get(safeKey);
+  if (existingPromise) {
+    const buf = await existingPromise;
+    return { pcm: stripWavHeaderIfNeeded(buf), fromCache: true };
+  }
+
+  const task = (async () => {
+    const apiKey = process.env.GEMINI_API_KEY;
+    if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+      throw new Error('GEMINI_API_KEY_NOT_CONFIGURED');
+    }
+
+    const withTimeout = <T,>(promise: Promise<T>, ms: number, label: string): Promise<T> =>
+      Promise.race([
+        promise,
+        new Promise<T>((_, reject) =>
+          setTimeout(() => reject(new Error(`${label}_TIMEOUT_${ms}MS`)), ms)
+        ),
+      ]);
+
+    // Build unique speaker roster for this scene (safe ASCII keys)
+    const speakerVoiceMap = new Map<string, string>();
+    const speakerTagMap = new Map<string, string>();
+    lines.forEach((ln, idx) => {
+      const safeTag = `sp_${ln.speakerId.replace(/[^a-zA-Z0-9_]/g, '') || idx}`;
+      if (!speakerTagMap.has(ln.speakerId)) {
+        speakerTagMap.set(ln.speakerId, safeTag);
+        speakerVoiceMap.set(safeTag, NASIHAT_ALLOWED_VOICES.has(ln.voiceName) ? ln.voiceName : 'Charon');
+      }
+    });
+
+    const inputBlocks = lines.map((ln, idx) => {
+      const tag = speakerTagMap.get(ln.speakerId) || `sp_${idx}`;
+      // Add subtle natural breath cue on longer reflective lines for human realism
+      const textWithBreath =
+        ln.text.length > 55 && !ln.text.includes('<breath>')
+          ? `<breath> ${ln.text}`
+          : ln.text;
+      const naturalStyle = `${ln.style} Speak like a genuine human voice actor in an intimate radio drama, never robotic or rushed. Add micro-pauses at punctuation. Language: ${bcpLang}.`.slice(
+        0,
+        280
+      );
+      return {
+        type: 'text',
+        text: `${tag}: ${textWithBreath}`,
+        annotations: [
+          {
+            type: 'speech_metadata',
+            speaker: tag,
+            style: naturalStyle,
+          },
+        ],
+      };
+    });
+
+    const speakersConfig = Array.from(speakerVoiceMap.entries()).map(([speaker, voice]) => ({
+      speaker,
+      voice,
+    }));
+
+    const cooldownKey = 'nasihat_sp:gemini-3.8-flash-tts';
+    const cooldownEnd = modelCooldownUntil.get(cooldownKey) || 0;
+    if (Date.now() < cooldownEnd) {
+      throw new Error(
+        cooldownEnd - Date.now() > 60 * 1000 ? 'FREE_TIER_DAILY_QUOTA' : 'QUOTA_COOLDOWN'
+      );
+    }
+
+    try {
+      const interaction = (await withTimeout(
+        audioAi.interactions.create(
+          {
+            model: 'gemini-3.8-flash-tts',
+            input: inputBlocks.map((b) => ({
+              type: 'text' as const,
+              text: b.text,
+              annotations: b.annotations.map((a) => ({
+                type: 'speech_metadata' as const,
+                speaker: a.speaker,
+                style: a.style,
+              })),
+            })),
+            response_format: {
+              type: 'audio',
+              mime_type: 'audio/l16',
+              sample_rate: NASIHAT_SAMPLE_RATE,
+            },
+            generation_config: {
+              speech_config: {
+                speakers: speakersConfig,
+              } as never,
+            },
+            store: false,
+          },
+          { maxRetries: 0 } as Record<string, unknown>
+        ),
+        45000,
+        'GEMINI-3.8-FLASH-TTS-SCREENPLAY'
+      )) as { output_audio?: { data?: string } };
+
+      const base64Audio = interaction.output_audio?.data;
+      if (base64Audio) {
+        const decoded = Buffer.from(base64Audio, 'base64');
+        const cleanPcm = stripWavHeaderIfNeeded(decoded);
+        if (cleanPcm.length > 400) {
+          putRamAudioCache(safeKey, cleanPcm);
+          void writeDiskCache(safeKey, cleanPcm);
+          return cleanPcm;
+        }
+      }
+      throw new Error('EMPTY_SCREENPLAY_AUDIO');
+    } catch (err) {
+      if (isQuotaOrRateError(err)) {
+        const isDaily = isDailyQuotaError(err);
+        modelCooldownUntil.set(
+          cooldownKey,
+          Date.now() + (isDaily ? 10 * 60 * 1000 : 45 * 1000)
+        );
+        throw new Error(isDaily ? 'FREE_TIER_DAILY_QUOTA' : 'QUOTA_COOLDOWN');
+      }
+      throw err;
+    }
+  })();
+
+  inflightGenerations.set(safeKey, task);
+  try {
+    const pcm = await task;
+    return { pcm, fromCache: false };
+  } finally {
+    inflightGenerations.delete(safeKey);
+  }
+}
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -3299,6 +3676,629 @@ async function startServer() {
       }
       if (errMsg.includes('API_KEY_INVALID') || errMsg.includes('PERMISSION_DENIED') || errMsg.includes('403')) {
         res.status(403).json({ error: 'API_KEY_INVALID' });
+        return;
+      }
+      res.status(502).json({ error: errMsg });
+    }
+  });
+
+  // ── MULTI-VOICE STUDIO FILM AUDIO SERVING (Binary WAV from RAM/Disk Cache) ──
+  app.get('/api/nasihat-multivoice/audio/:key', async (req: Request, res: Response) => {
+    try {
+      const rawKey = typeof req.params.key === 'string' ? req.params.key : '';
+      const safeKey = sanitizeCacheKey(rawKey);
+      if (!safeKey || safeKey.length < 6 || !safeKey.startsWith('nasihat_mv_')) {
+        res.status(404).json({ error: 'Audio track not found.' });
+        return;
+      }
+      let wavBuffer = audioCache.get(safeKey);
+      if (!wavBuffer) {
+        const diskBuf = await readDiskCache(safeKey);
+        if (diskBuf && diskBuf.length > 44) {
+          wavBuffer = diskBuf;
+          putRamAudioCache(safeKey, diskBuf);
+        }
+      }
+      if (!wavBuffer || wavBuffer.length <= 44) {
+        res.status(404).json({ error: 'Audio track not found.' });
+        return;
+      }
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch {
+      res.status(500).json({ error: 'Failed to serve audio track.' });
+    }
+  });
+
+  // ── MULTI-VOICE STUDIO FILM PCM STITCHER (Exact Cue Timeline + Permanent Cache) ──
+  app.post('/api/nasihat-multivoice', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkUrduTtsRateLimit(clientIp)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const rawStoryId = typeof req.body?.storyId === 'string' ? req.body.storyId.trim() : '';
+      const storyId = rawStoryId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+      const rawLang = typeof req.body?.lang === 'string' ? req.body.lang.trim().toLowerCase() : 'hi';
+      const lang: 'hi' | 'ur' | 'en' =
+        rawLang === 'ur' ? 'ur' : rawLang === 'en' ? 'en' : 'hi';
+      const rawLines = Array.isArray(req.body?.lines) ? req.body.lines : [];
+
+      if (!storyId || rawLines.length === 0) {
+        res.status(400).json({ error: 'storyId and non-empty lines array are required.' });
+        return;
+      }
+      if (rawLines.length > 24) {
+        res.status(400).json({ error: 'Too many dialogue lines (max 24).' });
+        return;
+      }
+
+      const sanitizedLines: Array<{
+        sceneIndex: number;
+        lineIndex: number;
+        speakerId: string;
+        voiceName: string;
+        style: string;
+        text: string;
+      }> = [];
+
+      for (const item of rawLines) {
+        const text = String(item?.text ?? '')
+          .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, ' ')
+          .replace(/ﷺ/g, lang === 'ur' ? ' صلی اللہ علیہ وسلم ' : ' सल्लल्लाहु अलैहि वसल्लम ')
+          .replace(/[ \t]+/g, ' ')
+          .trim()
+          .slice(0, 500);
+        if (!text || text.length < 2) {
+          res.status(400).json({ error: 'Every line must contain non-empty text.' });
+          return;
+        }
+        const voiceName = String(item?.voiceName ?? 'Charon').trim();
+        if (!NASIHAT_ALLOWED_VOICES.has(voiceName)) {
+          res.status(400).json({ error: `Unsupported voiceName: ${voiceName}` });
+          return;
+        }
+        sanitizedLines.push({
+          sceneIndex: Math.max(0, Math.min(10, Number(item?.sceneIndex ?? 0))),
+          lineIndex: Math.max(0, Math.min(20, Number(item?.lineIndex ?? 0))),
+          speakerId: String(item?.speakerId ?? 'narrator')
+            .replace(/[^a-zA-Z0-9_-]/g, '')
+            .slice(0, 24),
+          voiceName,
+          style: String(item?.style ?? 'Warm natural cinematic storytelling voice.')
+            .replace(/[\u0000-\u001F\u007F]/g, ' ')
+            .trim()
+            .slice(0, 220),
+          text,
+        });
+      }
+
+      const bcpLang = lang === 'ur' ? 'ur-PK' : lang === 'en' ? 'en-IN' : 'hi-IN';
+      const manifestHash = crypto
+        .createHash('sha256')
+        .update(`nasihat_mv_v1:${storyId}:${lang}:${JSON.stringify(sanitizedLines)}`)
+        .digest('hex')
+        .slice(0, 24);
+      const stitchedKey = sanitizeCacheKey(`nasihat_mv_${storyId}_${lang}_${manifestHash}`);
+      const cuesMetaKey = `${stitchedKey}_cues`;
+
+      const existingWav = audioCache.get(stitchedKey) || (await readDiskCache(stitchedKey));
+      const existingCuesRaw = await readDiskCache(cuesMetaKey);
+      if (existingWav && existingWav.length > 44 && existingCuesRaw) {
+        try {
+          const parsedMeta = JSON.parse(existingCuesRaw.toString('utf8'));
+          putRamAudioCache(stitchedKey, existingWav);
+          res.json({
+            audioUrl: `/api/nasihat-multivoice/audio/${stitchedKey}`,
+            totalDurationSec: parsedMeta.totalDurationSec,
+            cues: parsedMeta.cues,
+            cachedCount: sanitizedLines.length,
+            generatedCount: 0,
+            fromFullCache: true,
+          });
+          return;
+        } catch {
+          // Rebuild metadata below if corrupt
+        }
+      }
+
+      const pcmParts: Buffer[] = [];
+      const leadPad = makeSilencePcm(300);
+      pcmParts.push(leadPad);
+      let cursorBytes = leadPad.length;
+
+      const cues: Array<{
+        sceneIndex: number;
+        lineIndex: number;
+        speakerId: string;
+        startSec: number;
+        endSec: number;
+      }> = [];
+
+      let cachedCount = 0;
+      let generatedCount = 0;
+      let prevSceneIndex: number | null = null;
+
+      for (const line of sanitizedLines) {
+        if (prevSceneIndex !== null) {
+          const gapMs = line.sceneIndex !== prevSceneIndex ? 1100 : 400;
+          const gapBuf = makeSilencePcm(gapMs);
+          pcmParts.push(gapBuf);
+          cursorBytes += gapBuf.length;
+        }
+
+        const lineHash = crypto
+          .createHash('sha256')
+          .update(`nasihat_line_v1:${bcpLang}:${line.voiceName}:${line.style}:${line.text}`)
+          .digest('hex')
+          .slice(0, 24);
+        const lineKey = `nasihat_line_${lang}_${line.voiceName}_${lineHash}`;
+
+        let lineResult: { pcm: Buffer; fromCache: boolean };
+        try {
+          lineResult = await synthesizeCharacterLinePcm(
+            lineKey,
+            line.text,
+            line.voiceName,
+            line.style,
+            bcpLang
+          );
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'LINE_SYNTH_FAILED';
+          if (msg === 'FREE_TIER_DAILY_QUOTA' || isDailyQuotaError(err)) {
+            res.status(429).json({
+              error: 'FREE_TIER_DAILY_QUOTA',
+              partialCached: cachedCount,
+              generatedBeforeLimit: generatedCount,
+              totalLines: sanitizedLines.length,
+            });
+            return;
+          }
+          if (msg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(err)) {
+            res.status(429).json({
+              error: 'QUOTA_COOLDOWN',
+              partialCached: cachedCount,
+              generatedBeforeLimit: generatedCount,
+              totalLines: sanitizedLines.length,
+            });
+            return;
+          }
+          throw err;
+        }
+
+        if (lineResult.fromCache) cachedCount += 1;
+        else generatedCount += 1;
+
+        const startSec = Number((cursorBytes / NASIHAT_BYTES_PER_SEC).toFixed(3));
+        pcmParts.push(lineResult.pcm);
+        cursorBytes += lineResult.pcm.length;
+        const endSec = Number((cursorBytes / NASIHAT_BYTES_PER_SEC).toFixed(3));
+
+        cues.push({
+          sceneIndex: line.sceneIndex,
+          lineIndex: line.lineIndex,
+          speakerId: line.speakerId,
+          startSec,
+          endSec,
+        });
+
+        prevSceneIndex = line.sceneIndex;
+      }
+
+      const tailPad = makeSilencePcm(650);
+      pcmParts.push(tailPad);
+      cursorBytes += tailPad.length;
+
+      const finalPcm = Buffer.concat(pcmParts);
+      const finalWav = wrapPcm24kMonoWav(finalPcm);
+      const totalDurationSec = Number((cursorBytes / NASIHAT_BYTES_PER_SEC).toFixed(3));
+
+      putRamAudioCache(stitchedKey, finalWav);
+      void writeDiskCache(stitchedKey, finalWav);
+      void writeDiskCache(
+        cuesMetaKey,
+        Buffer.from(JSON.stringify({ totalDurationSec, cues }), 'utf8')
+      );
+
+      res.json({
+        audioUrl: `/api/nasihat-multivoice/audio/${stitchedKey}`,
+        totalDurationSec,
+        cues,
+        cachedCount,
+        generatedCount,
+        fromFullCache: false,
+      });
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'Multi-voice synthesis failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg });
+        return;
+      }
+      if (errMsg === 'FREE_TIER_DAILY_QUOTA' || isDailyQuotaError(error)) {
+        res.status(429).json({ error: 'FREE_TIER_DAILY_QUOTA' });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN' });
+        return;
+      }
+      if (
+        errMsg.includes('API_KEY_INVALID') ||
+        errMsg.includes('PERMISSION_DENIED') ||
+        errMsg.includes('403')
+      ) {
+        res.status(403).json({ error: 'API_KEY_INVALID' });
+        return;
+      }
+      res.status(502).json({ error: errMsg });
+    }
+  });
+
+  // ── CHARACTER VOICE SAMPLE PREVIEW (Disk Cached Single Line) ──
+  app.post('/api/nasihat-voice-sample', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkUrduTtsRateLimit(clientIp)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const rawLang = typeof req.body?.lang === 'string' ? req.body.lang.trim().toLowerCase() : 'hi';
+      const lang: 'hi' | 'ur' | 'en' =
+        rawLang === 'ur' ? 'ur' : rawLang === 'en' ? 'en' : 'hi';
+      const voiceName = typeof req.body?.voiceName === 'string' ? req.body.voiceName.trim() : '';
+      const style = String(req.body?.style ?? 'Warm natural character voice.')
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .trim()
+        .slice(0, 220);
+      const text = String(req.body?.text ?? '')
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .trim()
+        .slice(0, 240);
+
+      if (!text || text.length < 3 || !NASIHAT_ALLOWED_VOICES.has(voiceName)) {
+        res.status(400).json({ error: 'Valid text and supported voiceName are required.' });
+        return;
+      }
+
+      const bcpLang = lang === 'ur' ? 'ur-PK' : lang === 'en' ? 'en-IN' : 'hi-IN';
+      const hash = crypto
+        .createHash('sha256')
+        .update(`nasihat_sample_v1:${bcpLang}:${voiceName}:${style}:${text}`)
+        .digest('hex')
+        .slice(0, 24);
+      const sampleKey = `nasihat_sample_${lang}_${voiceName}_${hash}`;
+
+      const result = await synthesizeCharacterLinePcm(sampleKey, text, voiceName, style, bcpLang);
+      const wavBuffer = wrapPcm24kMonoWav(result.pcm);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'Voice sample failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg });
+        return;
+      }
+      if (errMsg === 'FREE_TIER_DAILY_QUOTA' || isDailyQuotaError(error)) {
+        res.status(429).json({ error: 'FREE_TIER_DAILY_QUOTA' });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN' });
+        return;
+      }
+      res.status(502).json({ error: errMsg });
+    }
+  });
+
+  // ── SCREENPLAY MULTI-SPEAKER FILM SYNTHESIS (1 Call/Scene · Ultra-Natural Pacing) ──
+  app.post('/api/nasihat-screenplay', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkUrduTtsRateLimit(clientIp)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const rawStoryId = typeof req.body?.storyId === 'string' ? req.body.storyId.trim() : '';
+      const storyId = rawStoryId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 40);
+      const rawLang = typeof req.body?.lang === 'string' ? req.body.lang.trim().toLowerCase() : 'hi';
+      const lang: 'hi' | 'ur' | 'en' =
+        rawLang === 'ur' ? 'ur' : rawLang === 'en' ? 'en' : 'hi';
+      const rawScenes = Array.isArray(req.body?.scenes) ? req.body.scenes : [];
+
+      if (!storyId || rawScenes.length === 0 || rawScenes.length > 8) {
+        res.status(400).json({ error: 'storyId and 1–8 scenes are required.' });
+        return;
+      }
+
+      const sanitizedScenes: Array<{ sceneIndex: number; lines: ScreenplayLineInput[] }> = [];
+      for (const sc of rawScenes) {
+        const rawLines = Array.isArray(sc?.lines) ? sc.lines : [];
+        if (rawLines.length === 0 || rawLines.length > 8) {
+          res.status(400).json({ error: 'Each scene must have 1–8 dialogue lines.' });
+          return;
+        }
+        const cleanLines: ScreenplayLineInput[] = [];
+        for (const item of rawLines) {
+          const text = String(item?.text ?? '')
+            .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, ' ')
+            .replace(/ﷺ/g, lang === 'ur' ? ' صلی اللہ علیہ وسلم ' : ' सल्लल्लाहु अलैहि वसल्लम ')
+            .replace(/[ \t]+/g, ' ')
+            .trim()
+            .slice(0, 500);
+          if (!text || text.length < 2) {
+            res.status(400).json({ error: 'Every dialogue line must contain non-empty text.' });
+            return;
+          }
+          const voiceName = String(item?.voiceName ?? 'Charon').trim();
+          if (!NASIHAT_ALLOWED_VOICES.has(voiceName)) {
+            res.status(400).json({ error: `Unsupported voiceName: ${voiceName}` });
+            return;
+          }
+          cleanLines.push({
+            lineIndex: Math.max(0, Math.min(12, Number(item?.lineIndex ?? 0))),
+            speakerId: String(item?.speakerId ?? 'narrator')
+              .replace(/[^a-zA-Z0-9_-]/g, '')
+              .slice(0, 24),
+            speakerName: String(item?.speakerName ?? 'Narrator')
+              .replace(/[\u0000-\u001F\u007F]/g, ' ')
+              .trim()
+              .slice(0, 40),
+            voiceName,
+            style: String(item?.style ?? 'Warm heartfelt storytelling voice.')
+              .replace(/[\u0000-\u001F\u007F]/g, ' ')
+              .trim()
+              .slice(0, 220),
+            text,
+          });
+        }
+        sanitizedScenes.push({
+          sceneIndex: Math.max(0, Math.min(10, Number(sc?.sceneIndex ?? 0))),
+          lines: cleanLines,
+        });
+      }
+
+      const bcpLang = lang === 'ur' ? 'ur-PK' : lang === 'en' ? 'en-IN' : 'hi-IN';
+      const manifestHash = crypto
+        .createHash('sha256')
+        .update(`nasihat_sp_v1:${storyId}:${lang}:${JSON.stringify(sanitizedScenes)}`)
+        .digest('hex')
+        .slice(0, 24);
+      const stitchedKey = sanitizeCacheKey(`nasihat_mv_sp_${storyId}_${lang}_${manifestHash}`);
+      const cuesMetaKey = `${stitchedKey}_cues`;
+
+      const existingWav = audioCache.get(stitchedKey) || (await readDiskCache(stitchedKey));
+      const existingMetaRaw = await readDiskCache(cuesMetaKey);
+      if (existingWav && existingWav.length > 44 && existingMetaRaw) {
+        try {
+          const parsedMeta = JSON.parse(existingMetaRaw.toString('utf8'));
+          putRamAudioCache(stitchedKey, existingWav);
+          res.json({
+            audioUrl: `/api/nasihat-multivoice/audio/${stitchedKey}`,
+            totalDurationSec: parsedMeta.totalDurationSec,
+            cues: parsedMeta.cues,
+            cachedScenes: sanitizedScenes.length,
+            generatedScenes: 0,
+            mode: 'screenplay',
+            fromFullCache: true,
+          });
+          return;
+        } catch {
+          // Rebuild metadata if corrupt
+        }
+      }
+
+      const pcmParts: Buffer[] = [];
+      const leadPad = makeSilencePcm(350);
+      pcmParts.push(leadPad);
+      let cursorBytes = leadPad.length;
+
+      const cues: Array<{
+        sceneIndex: number;
+        lineIndex: number;
+        speakerId: string;
+        startSec: number;
+        endSec: number;
+      }> = [];
+
+      let cachedScenes = 0;
+      let generatedScenes = 0;
+
+      for (let i = 0; i < sanitizedScenes.length; i += 1) {
+        const sc = sanitizedScenes[i];
+        if (i > 0) {
+          const sceneGap = makeSilencePcm(1050);
+          pcmParts.push(sceneGap);
+          cursorBytes += sceneGap.length;
+        }
+
+        const sceneHash = crypto
+          .createHash('sha256')
+          .update(`nasihat_sp_scene_v1:${bcpLang}:${JSON.stringify(sc.lines)}`)
+          .digest('hex')
+          .slice(0, 24);
+        const sceneKey = `nasihat_sp_scene_${lang}_s${sc.sceneIndex}_${sceneHash}`;
+
+        let sceneRes: { pcm: Buffer; fromCache: boolean };
+        try {
+          sceneRes = await synthesizeScreenplayScenePcm(sceneKey, sc.lines, bcpLang);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'SCREENPLAY_FAILED';
+          if (msg === 'FREE_TIER_DAILY_QUOTA' || isDailyQuotaError(err)) {
+            res.status(429).json({
+              error: 'FREE_TIER_DAILY_QUOTA',
+              cachedScenes,
+              generatedBeforeLimit: generatedScenes,
+              totalScenes: sanitizedScenes.length,
+            });
+            return;
+          }
+          if (msg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(err)) {
+            res.status(429).json({
+              error: 'QUOTA_COOLDOWN',
+              cachedScenes,
+              generatedBeforeLimit: generatedScenes,
+              totalScenes: sanitizedScenes.length,
+            });
+            return;
+          }
+          // Fall back gracefully to per-line synthesis if screenplay format fails
+          const fallbackParts: Buffer[] = [];
+          let lineCachedAll = true;
+          for (let li = 0; li < sc.lines.length; li += 1) {
+            if (li > 0) fallbackParts.push(makeSilencePcm(380));
+            const ln = sc.lines[li];
+            const lh = crypto
+              .createHash('sha256')
+              .update(`nasihat_line_v1:${bcpLang}:${ln.voiceName}:${ln.style}:${ln.text}`)
+              .digest('hex')
+              .slice(0, 24);
+            const lk = `nasihat_line_${lang}_${ln.voiceName}_${lh}`;
+            const lr = await synthesizeCharacterLinePcm(lk, ln.text, ln.voiceName, ln.style, bcpLang);
+            if (!lr.fromCache) lineCachedAll = false;
+            fallbackParts.push(lr.pcm);
+          }
+          sceneRes = { pcm: Buffer.concat(fallbackParts), fromCache: lineCachedAll };
+        }
+
+        if (sceneRes.fromCache) cachedScenes += 1;
+        else generatedScenes += 1;
+
+        const sceneStartSec = cursorBytes / NASIHAT_BYTES_PER_SEC;
+        const sceneDurationSec = sceneRes.pcm.length / NASIHAT_BYTES_PER_SEC;
+        pcmParts.push(sceneRes.pcm);
+        cursorBytes += sceneRes.pcm.length;
+
+        // Allocate cue timings inside this scene proportionally to spoken text weight
+        const weights = sc.lines.map((ln) => Math.max(8, ln.text.length + 10));
+        const totalWeight = weights.reduce((a, b) => a + b, 0);
+        let localCursor = sceneStartSec;
+        sc.lines.forEach((ln, idx) => {
+          const share = (weights[idx] / totalWeight) * sceneDurationSec;
+          const end = idx === sc.lines.length - 1 ? sceneStartSec + sceneDurationSec : localCursor + share;
+          cues.push({
+            sceneIndex: sc.sceneIndex,
+            lineIndex: ln.lineIndex,
+            speakerId: ln.speakerId,
+            startSec: Number(localCursor.toFixed(3)),
+            endSec: Number(end.toFixed(3)),
+          });
+          localCursor = end;
+        });
+      }
+
+      const tailPad = makeSilencePcm(900);
+      pcmParts.push(tailPad);
+      cursorBytes += tailPad.length;
+
+      const finalWav = wrapPcm24kMonoWav(Buffer.concat(pcmParts));
+      const totalDurationSec = Number((cursorBytes / NASIHAT_BYTES_PER_SEC).toFixed(3));
+
+      putRamAudioCache(stitchedKey, finalWav);
+      void writeDiskCache(stitchedKey, finalWav);
+      void writeDiskCache(
+        cuesMetaKey,
+        Buffer.from(JSON.stringify({ totalDurationSec, cues }), 'utf8')
+      );
+
+      res.json({
+        audioUrl: `/api/nasihat-multivoice/audio/${stitchedKey}`,
+        totalDurationSec,
+        cues,
+        cachedScenes,
+        generatedScenes,
+        mode: 'screenplay',
+        fromFullCache: false,
+      });
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'Screenplay synthesis failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg });
+        return;
+      }
+      if (errMsg === 'FREE_TIER_DAILY_QUOTA' || isDailyQuotaError(error)) {
+        res.status(429).json({ error: 'FREE_TIER_DAILY_QUOTA' });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN' });
+        return;
+      }
+      res.status(502).json({ error: errMsg });
+    }
+  });
+
+  // ── SINGLE-LINE HYBRID TTS (For Mixing Studio Voices With User Recorded Lines) ──
+  app.post('/api/nasihat-line-tts', async (req: Request, res: Response) => {
+    try {
+      const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+        .split(',')[0]
+        .trim();
+      if (!checkUrduTtsRateLimit(clientIp)) {
+        res.status(429).json({ error: 'RATE_LIMITED' });
+        return;
+      }
+
+      const rawLang = typeof req.body?.lang === 'string' ? req.body.lang.trim().toLowerCase() : 'hi';
+      const lang: 'hi' | 'ur' | 'en' =
+        rawLang === 'ur' ? 'ur' : rawLang === 'en' ? 'en' : 'hi';
+      const voiceName = typeof req.body?.voiceName === 'string' ? req.body.voiceName.trim() : '';
+      const style = String(req.body?.style ?? 'Warm natural cinematic voice actor.')
+        .replace(/[\u0000-\u001F\u007F]/g, ' ')
+        .trim()
+        .slice(0, 220);
+      const text = String(req.body?.text ?? '')
+        .replace(/[\u0000-\u0009\u000B-\u001F\u007F]/g, ' ')
+        .replace(/ﷺ/g, lang === 'ur' ? ' صلی اللہ علیہ وسلم ' : ' सल्लल्लाहु अलैहि वसल्लम ')
+        .trim()
+        .slice(0, 500);
+
+      if (!text || text.length < 2 || !NASIHAT_ALLOWED_VOICES.has(voiceName)) {
+        res.status(400).json({ error: 'Valid text and supported voiceName are required.' });
+        return;
+      }
+
+      const bcpLang = lang === 'ur' ? 'ur-PK' : lang === 'en' ? 'en-IN' : 'hi-IN';
+      const hash = crypto
+        .createHash('sha256')
+        .update(`nasihat_line_v1:${bcpLang}:${voiceName}:${style}:${text}`)
+        .digest('hex')
+        .slice(0, 24);
+      const lineKey = `nasihat_line_${lang}_${voiceName}_${hash}`;
+
+      const result = await synthesizeCharacterLinePcm(lineKey, text, voiceName, style, bcpLang);
+      const wavBuffer = wrapPcm24kMonoWav(result.pcm);
+      res.setHeader('Content-Type', 'audio/wav');
+      res.setHeader('X-Audio-Cached', result.fromCache ? '1' : '0');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('Content-Length', String(wavBuffer.length));
+      res.send(wavBuffer);
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : 'Line synthesis failed';
+      if (errMsg === 'GEMINI_API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({ error: errMsg });
+        return;
+      }
+      if (errMsg === 'FREE_TIER_DAILY_QUOTA' || isDailyQuotaError(error)) {
+        res.status(429).json({ error: 'FREE_TIER_DAILY_QUOTA' });
+        return;
+      }
+      if (errMsg === 'QUOTA_COOLDOWN' || isQuotaOrRateError(error)) {
+        res.status(429).json({ error: 'QUOTA_COOLDOWN' });
         return;
       }
       res.status(502).json({ error: errMsg });

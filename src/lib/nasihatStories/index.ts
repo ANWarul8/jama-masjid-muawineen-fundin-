@@ -20,6 +20,12 @@ export const NASIHAT_ART_URLS: Record<NasihatArtKey, string> = {
   madrasa_group: '/src/assets/images/nasihat_madrasa_courtyard_1797965953539.jpg',
   dusk_path: '/src/assets/images/nasihat_dusk_crescent_path_1797965954064.jpg',
   lantern_reflection: '/src/assets/images/nasihat_lantern_reflection_1797965954116.jpg',
+  tarazu_scene1_bazaar: '/src/assets/images/tarazu_scene1_bazaar_1797968604587.jpg',
+  tarazu_scene2_scale: '/src/assets/images/tarazu_scene2_scale_1797968602608.jpg',
+  tarazu_scene3_dada_pota: '/src/assets/images/tarazu_scene3_dada_pota_1797968605576.jpg',
+  tarazu_scene4_honesty: '/src/assets/images/tarazu_scene4_honesty_1797968606161.jpg',
+  tarazu_scene5_mother_home: '/src/assets/images/tarazu_scene5_mother_home_1797968606815.jpg',
+  tarazu_scene6_lantern_moral: '/src/assets/images/tarazu_scene6_lantern_moral_1797968606336.jpg',
 };
 
 export const NASIHAT_THEMES: NasihatThemeMeta[] = [

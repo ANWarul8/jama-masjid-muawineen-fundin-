@@ -12,7 +12,13 @@ export type NasihatArtKey =
   | 'home_mother'
   | 'madrasa_group'
   | 'dusk_path'
-  | 'lantern_reflection';
+  | 'lantern_reflection'
+  | 'tarazu_scene1_bazaar'
+  | 'tarazu_scene2_scale'
+  | 'tarazu_scene3_dada_pota'
+  | 'tarazu_scene4_honesty'
+  | 'tarazu_scene5_mother_home'
+  | 'tarazu_scene6_lantern_moral';
 
 export type NasihatMotionPreset =
   | 'slow_zoom_in'
@@ -23,6 +29,8 @@ export type NasihatMotionPreset =
   | 'lantern_drift';
 
 export type NasihatLang = 'hi' | 'ur' | 'en';
+
+export type NasihatVoiceTone = 'elder' | 'youth' | 'mother' | 'child' | 'narrator' | 'friend';
 
 export interface TrilingualText {
   hi: string;
@@ -35,7 +43,10 @@ export interface NasihatCharacter {
   name: TrilingualText;
   role: TrilingualText;
   appearance: TrilingualText;
-  voiceTone: 'elder' | 'youth' | 'mother' | 'child' | 'narrator' | 'friend';
+  voiceTone: NasihatVoiceTone;
+  studioVoice?: 'Charon' | 'Puck' | 'Kore' | 'Fenrir' | 'Zephyr' | 'Orus' | 'Sulafat';
+  roleColor?: string;
+  sampleLine?: TrilingualText;
 }
 
 export interface NasihatDialogueLine {
@@ -61,6 +72,7 @@ export interface NasihatScene {
 export interface NasihatStory {
   id: string;
   episodeNumber: number;
+  isFlagshipFilm?: boolean;
   theme: NasihatThemeId;
   setting: NasihatSettingId;
   durationSec: 180;

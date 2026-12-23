@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  Download,
   Film,
   Loader2,
   Maximize2,
@@ -18,15 +19,9 @@ import {
   X,
 } from 'lucide-react';
 import { useMosque } from '../context/MosqueContext';
-import {
-  BRAND_LOGO_SRC,
-  BRAND_WATERMARK_TEXT_UPPER,
-  VIDEO_WATERMARK_OPACITY,
-  WATERMARK_ANGLE_DEG,
-} from '../lib/brandWatermark';
+import { preloadBrandLogoImage } from '../lib/brandWatermark';
 import {
   ALL_NASIHAT_STORIES,
-  buildFullStoryNarrationText,
   formatStoryTimestamp,
   getDailyNasihatStory,
   getNasihatSettingMeta,
@@ -34,19 +29,42 @@ import {
   NASIHAT_SETTINGS,
   NASIHAT_THEMES,
   NasihatArtKey,
+  NasihatCharacter,
   NasihatLang,
-  NasihatMotionPreset,
   NasihatSettingId,
   NasihatStory,
   NasihatThemeId,
 } from '../lib/nasihatStories';
+import { buildScreenplayPayload } from '../lib/nasihatAudioStudio';
+import {
+  buildMultiVoicePayload,
+  getRoleAudioProfile,
+  getRoleColorForCharacter,
+  getStudioVoiceForCharacter,
+  getVoiceDirectionStyle,
+  loadArtImagesMap,
+  NasihatAspect,
+  NasihatCueTiming,
+  NasihatExportProgress,
+  pickBrowserVoiceForRole,
+  renderNasihatFilmFrame,
+} from '../lib/nasihatVideoEngine';
 import { IslamicBookPage, triggerBookPagePrint } from './IslamicBookPage';
+import { NasihatDownloadStudioModal } from './NasihatDownloadStudioModal';
+
 import villageMosqueArt from '../assets/images/nasihat_village_mosque_1797965950915.jpg';
 import bazaarFriendsArt from '../assets/images/nasihat_islamic_bazaar_1797965952495.jpg';
 import homeMotherArt from '../assets/images/nasihat_mother_home_1797965952663.jpg';
 import madrasaGroupArt from '../assets/images/nasihat_madrasa_courtyard_1797965953539.jpg';
 import duskPathArt from '../assets/images/nasihat_dusk_crescent_path_1797965954064.jpg';
 import lanternReflectionArt from '../assets/images/nasihat_lantern_reflection_1797965954116.jpg';
+
+import tarazuScene1Art from '../assets/images/tarazu_scene1_bazaar_1797968604587.jpg';
+import tarazuScene2Art from '../assets/images/tarazu_scene2_scale_1797968602608.jpg';
+import tarazuScene3Art from '../assets/images/tarazu_scene3_dada_pota_1797968605576.jpg';
+import tarazuScene4Art from '../assets/images/tarazu_scene4_honesty_1797968606161.jpg';
+import tarazuScene5Art from '../assets/images/tarazu_scene5_mother_home_1797968606815.jpg';
+import tarazuScene6Art from '../assets/images/tarazu_scene6_lantern_moral_1797968606336.jpg';
 
 const BUNDLED_NASIHAT_ART: Record<NasihatArtKey, string> = {
   village_mosque: villageMosqueArt,
@@ -55,12 +73,21 @@ const BUNDLED_NASIHAT_ART: Record<NasihatArtKey, string> = {
   madrasa_group: madrasaGroupArt,
   dusk_path: duskPathArt,
   lantern_reflection: lanternReflectionArt,
+  tarazu_scene1_bazaar: tarazuScene1Art,
+  tarazu_scene2_scale: tarazuScene2Art,
+  tarazu_scene3_dada_pota: tarazuScene3Art,
+  tarazu_scene4_honesty: tarazuScene4Art,
+  tarazu_scene5_mother_home: tarazuScene5Art,
+  tarazu_scene6_lantern_moral: tarazuScene6Art,
 };
 
-type AspectMode = '16:9' | '9:16';
-type VoiceMode = 'browser' | 'studio';
+type VoiceMode = 'studio' | 'browser';
 
-type LightingMood = 'dawn' | 'amber' | 'courtyard' | 'dusk' | 'night' | 'lantern';
+interface MultiVoiceCacheEntry {
+  audioUrl: string;
+  totalDurationSec: number;
+  cues: NasihatCueTiming[];
+}
 
 const BOOKMARKS_KEY = 'muawineen_nasihat_bookmarks_v1';
 
@@ -73,80 +100,6 @@ function loadBookmarks(): string[] {
   } catch {
     return [];
   }
-}
-
-function getLightingOverlayClass(mood: LightingMood): string {
-  switch (mood) {
-    case 'dawn':
-      return 'bg-gradient-to-tr from-[#031F16]/45 via-amber-200/5 to-amber-100/15';
-    case 'amber':
-      return 'bg-gradient-to-tr from-[#3B1D06]/35 via-amber-400/8 to-orange-200/12';
-    case 'courtyard':
-      return 'bg-gradient-to-tr from-[#05291E]/30 via-transparent to-sky-100/10';
-    case 'dusk':
-      return 'bg-gradient-to-tr from-[#09152B]/45 via-indigo-900/10 to-amber-300/12';
-    case 'night':
-      return 'bg-gradient-to-tr from-[#030D19]/60 via-slate-900/25 to-amber-500/8';
-    case 'lantern':
-    default:
-      return 'bg-gradient-to-tr from-[#0E130B]/45 via-amber-500/10 to-yellow-200/15';
-  }
-}
-
-function getKenBurnsTransform(preset: NasihatMotionPreset, progressed: boolean): string {
-  if (!progressed) {
-    switch (preset) {
-      case 'slow_zoom_out':
-        return 'scale(1.12) translate3d(0%, 0%, 0)';
-      case 'pan_left':
-        return 'scale(1.1) translate3d(2.8%, 0%, 0)';
-      case 'pan_right':
-        return 'scale(1.1) translate3d(-2.8%, 0%, 0)';
-      case 'gentle_rise':
-        return 'scale(1.1) translate3d(0%, 2.5%, 0)';
-      case 'lantern_drift':
-        return 'scale(1.06) translate3d(-1.2%, 1.2%, 0)';
-      case 'slow_zoom_in':
-      default:
-        return 'scale(1.0) translate3d(0%, 0%, 0)';
-    }
-  }
-  switch (preset) {
-    case 'slow_zoom_out':
-      return 'scale(1.0) translate3d(0%, 0%, 0)';
-    case 'pan_left':
-      return 'scale(1.1) translate3d(-2.8%, 0%, 0)';
-    case 'pan_right':
-      return 'scale(1.1) translate3d(2.8%, 0%, 0)';
-    case 'gentle_rise':
-      return 'scale(1.1) translate3d(0%, -2.5%, 0)';
-    case 'lantern_drift':
-      return 'scale(1.11) translate3d(1.4%, -1.1%, 0)';
-    case 'slow_zoom_in':
-    default:
-      return 'scale(1.11) translate3d(0%, -0.8%, 0)';
-  }
-}
-
-function pickBestSpeechVoice(lang: NasihatLang): SpeechSynthesisVoice | null {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
-  const voices = window.speechSynthesis.getVoices() || [];
-  if (voices.length === 0) return null;
-
-  const preferences =
-    lang === 'ur'
-      ? ['ur-pk', 'ur-in', 'ur', 'hi-in', 'hi']
-      : lang === 'hi'
-        ? ['hi-in', 'hi', 'ur-in', 'ur-pk']
-        : ['en-in', 'en-gb', 'en-us', 'en'];
-
-  for (const pref of preferences) {
-    const exact = voices.find((v) => v.lang.toLowerCase() === pref);
-    if (exact) return exact;
-    const prefix = voices.find((v) => v.lang.toLowerCase().startsWith(pref));
-    if (prefix) return prefix;
-  }
-  return voices[0] || null;
 }
 
 const EMOTION_LABEL: Record<string, { hi: string; ur: string; en: string }> = {
@@ -174,7 +127,6 @@ export const NasihatStoriesView: React.FC = () => {
     language === 'ur' ? 'ur' : language === 'en' ? 'en' : 'hi'
   );
 
-  // Sync script language if the user switches app language
   useEffect(() => {
     setScriptLang(language === 'ur' ? 'ur' : language === 'en' ? 'en' : 'hi');
   }, [language]);
@@ -185,10 +137,11 @@ export const NasihatStoriesView: React.FC = () => {
   const fontClass = isUrdu ? 'font-nastaleeq' : isHindi ? 'font-hindi' : 'font-sans';
 
   const dailyPick = useMemo(() => getDailyNasihatStory(new Date()), []);
-  const [selectedStoryId, setSelectedStoryId] = useState<string>(dailyPick.story.id);
+  // Open the upgraded flagship original multi-voice film (Episode 1) by default
+  const [selectedStoryId, setSelectedStoryId] = useState<string>('nasihat-01');
   const activeStory: NasihatStory = useMemo(
-    () => ALL_NASIHAT_STORIES.find((s) => s.id === selectedStoryId) || dailyPick.story,
-    [selectedStoryId, dailyPick.story]
+    () => ALL_NASIHAT_STORIES.find((s) => s.id === selectedStoryId) || ALL_NASIHAT_STORIES[0],
+    [selectedStoryId]
   );
 
   // Archive filters
@@ -198,45 +151,108 @@ export const NasihatStoriesView: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [bookmarks, setBookmarks] = useState<string[]>(loadBookmarks);
 
-  // Player state
-  const [aspectMode, setAspectMode] = useState<AspectMode>('16:9');
-  const [voiceMode, setVoiceMode] = useState<VoiceMode>('browser');
+  // Theater & playback state
+  const [aspectMode, setAspectMode] = useState<NasihatAspect>('16:9');
+  const [voiceMode, setVoiceMode] = useState<VoiceMode>('studio');
   const [isPlaying, setIsPlaying] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(0);
-  const [kenBurnsProgressed, setKenBurnsProgressed] = useState(false);
-  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [activeSceneIdx, setActiveSceneIdx] = useState(0);
   const [activeDialogueIdx, setActiveDialogueIdx] = useState(0);
+  const [failedImages, setFailedImages] = useState<Record<string, boolean>>({});
+  const [artLoaded, setArtLoaded] = useState(false);
 
-  // Studio TTS state
+  // Studio multi-voice & preview state
   const [studioLoading, setStudioLoading] = useState(false);
   const [studioQuotaNotice, setStudioQuotaNotice] = useState<string | null>(null);
-  const studioAudioRef = useRef<HTMLAudioElement | null>(null);
-  const studioUrlCacheRef = useRef<Map<string, string>>(new Map());
-  const playbackTimerRef = useRef<number | null>(null);
-  const browserSpeakingRef = useRef(false);
-  const activeStoryRef = useRef(activeStory);
-  activeStoryRef.current = activeStory;
-  const scriptLangRef = useRef(scriptLang);
-  scriptLangRef.current = scriptLang;
-  const isMutedRef = useRef(isMuted);
-  isMutedRef.current = isMuted;
+  const [previewingCharId, setPreviewingCharId] = useState<string | null>(null);
+  const [activeTrackDuration, setActiveTrackDuration] = useState<number>(180);
+  const [activeCues, setActiveCues] = useState<NasihatCueTiming[] | null>(null);
 
-  const currentSceneIndex = Math.min(5, Math.max(0, Math.floor(elapsedSec / 30)));
-  const currentScene = activeStory.scenes[currentSceneIndex];
+  // HD Video export / Download Studio state
+  const [downloadStudioOpen, setDownloadStudioOpen] = useState(false);
+  const [exportProgress, setExportProgress] = useState<NasihatExportProgress | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
+  const exportAbortRef = useRef<AbortController | null>(null);
+
+  // Canvas & audio refs
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imagesMapRef = useRef<Partial<Record<NasihatArtKey, HTMLImageElement>>>({});
+  const studioAudioRef = useRef<HTMLAudioElement | null>(null);
+  const sampleAudioRef = useRef<HTMLAudioElement | null>(null);
+  const multiVoiceCacheRef = useRef<Map<string, MultiVoiceCacheEntry>>(new Map());
+  const sampleUrlCacheRef = useRef<Map<string, string>>(new Map());
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const analyserRef = useRef<AnalyserNode | null>(null);
+  const freqDataRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const browserSpeakingRef = useRef(false);
+  const roleVoiceMapRef = useRef<Map<string, string>>(new Map());
+  const prevSceneRef = useRef<number | null>(null);
+  const lastSceneRef = useRef<number>(0);
+  const sceneChangedAtRef = useRef<number>(0);
+
+  // Mirror live state into refs for smooth 30fps canvas loop
+  const stateRef = useRef({
+    story: activeStory,
+    lang: scriptLang,
+    aspect: aspectMode,
+    isPlaying,
+    isMuted,
+    elapsedSec,
+    activeSceneIdx,
+    activeDialogueIdx,
+    voiceMode,
+    totalDurationSec: activeTrackDuration,
+    cues: activeCues,
+  });
+  stateRef.current = {
+    story: activeStory,
+    lang: scriptLang,
+    aspect: aspectMode,
+    isPlaying,
+    isMuted,
+    elapsedSec,
+    activeSceneIdx,
+    activeDialogueIdx,
+    voiceMode,
+    totalDurationSec: activeTrackDuration,
+    cues: activeCues,
+  };
+
+  const currentScene = activeStory.scenes[Math.min(5, Math.max(0, activeSceneIdx))];
   const currentDialogue =
     currentScene.dialogues[Math.min(activeDialogueIdx, currentScene.dialogues.length - 1)] ||
     currentScene.dialogues[0];
 
-  // Trigger smooth Ken Burns transition whenever scene changes
+  // Preload official watermark logo and all bundled paintings once
   useEffect(() => {
-    setKenBurnsProgressed(false);
-    const raf = window.requestAnimationFrame(() => {
-      const t = window.setTimeout(() => setKenBurnsProgressed(true), 60);
-      return () => window.clearTimeout(t);
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [activeStory.id, currentSceneIndex, isPlaying]);
+    let active = true;
+    void Promise.all([preloadBrandLogoImage(), loadArtImagesMap(BUNDLED_NASIHAT_ART)]).then(
+      ([, map]) => {
+        if (!active) return;
+        imagesMapRef.current = map;
+        setArtLoaded(true);
+      }
+    );
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Preload browser speechSynthesis voices
+  useEffect(() => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.getVoices();
+      const onVoicesChanged = () => {
+        roleVoiceMapRef.current.clear();
+      };
+      window.speechSynthesis.addEventListener?.('voiceschanged', onVoicesChanged);
+      return () => {
+        window.speechSynthesis.removeEventListener?.('voiceschanged', onVoicesChanged);
+      };
+    }
+    return undefined;
+  }, []);
 
   // Persist bookmarks
   useEffect(() => {
@@ -251,11 +267,20 @@ export const NasihatStoriesView: React.FC = () => {
     setBookmarks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   };
 
-  const stopAllAudio = useCallback(() => {
-    if (playbackTimerRef.current !== null) {
-      window.clearInterval(playbackTimerRef.current);
-      playbackTimerRef.current = null;
+  const stopSampleAudio = useCallback(() => {
+    if (sampleAudioRef.current) {
+      try {
+        sampleAudioRef.current.pause();
+        sampleAudioRef.current.currentTime = 0;
+      } catch {
+        // ignore
+      }
     }
+    setPreviewingCharId(null);
+  }, []);
+
+  const stopAllAudio = useCallback(() => {
+    stopSampleAudio();
     if (studioAudioRef.current) {
       try {
         studioAudioRef.current.pause();
@@ -271,33 +296,54 @@ export const NasihatStoriesView: React.FC = () => {
       }
     }
     browserSpeakingRef.current = false;
-  }, []);
+  }, [stopSampleAudio]);
 
   const handleStop = useCallback(() => {
     stopAllAudio();
     setIsPlaying(false);
     setElapsedSec(0);
+    setActiveSceneIdx(0);
     setActiveDialogueIdx(0);
+    prevSceneRef.current = null;
+    lastSceneRef.current = 0;
+    sceneChangedAtRef.current = 0;
   }, [stopAllAudio]);
 
-  // Stop audio on unmount or story/language switch
+  // Cleanup on unmount
   useEffect(() => {
     return () => {
+      exportAbortRef.current?.abort();
       stopAllAudio();
-      studioUrlCacheRef.current.forEach((url) => {
+      sampleUrlCacheRef.current.forEach((url) => {
         try {
           URL.revokeObjectURL(url);
         } catch {
           // ignore
         }
       });
-      studioUrlCacheRef.current.clear();
+      sampleUrlCacheRef.current.clear();
+      try {
+        void audioCtxRef.current?.close();
+      } catch {
+        // ignore
+      }
     };
   }, [stopAllAudio]);
 
+  // Reset when story or script language changes
   useEffect(() => {
     handleStop();
     setStudioQuotaNotice(null);
+    setExportNotice(null);
+    roleVoiceMapRef.current.clear();
+    const cached = multiVoiceCacheRef.current.get(`${selectedStoryId}:${scriptLang}`);
+    if (cached) {
+      setActiveTrackDuration(cached.totalDurationSec);
+      setActiveCues(cached.cues);
+    } else {
+      setActiveTrackDuration(180);
+      setActiveCues(null);
+    }
   }, [selectedStoryId, scriptLang, handleStop]);
 
   // Keep studio audio mute synced
@@ -307,88 +353,240 @@ export const NasihatStoriesView: React.FC = () => {
     }
   }, [isMuted]);
 
-  const speakBrowserSceneFromLine = useCallback(
-    (sceneIdx: number, lineIdx: number) => {
-      if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-      const story = activeStoryRef.current;
-      const lang = scriptLangRef.current;
-      const scene = story.scenes[sceneIdx];
-      if (!scene) return;
-      if (isMutedRef.current) return;
+  // Track scene changes for smooth 1.1s crossfade on the canvas
+  useEffect(() => {
+    if (activeSceneIdx !== lastSceneRef.current) {
+      prevSceneRef.current = lastSceneRef.current;
+      lastSceneRef.current = activeSceneIdx;
+      sceneChangedAtRef.current = performance.now() / 1000;
+    }
+  }, [activeSceneIdx]);
 
-      const line = scene.dialogues[lineIdx];
-      if (!line) return;
+  // Real-time 30fps HTML5 Canvas Film Compositor
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
 
-      browserSpeakingRef.current = true;
-      setActiveDialogueIdx(lineIdx);
-      const speakerPrefix =
-        line.speakerId === 'narrator' ? '' : `${line.speakerName[lang]} — `;
-      const utter = new SpeechSynthesisUtterance(`${speakerPrefix}${line.text[lang]}`);
-      const voice = pickBestSpeechVoice(lang);
-      if (voice) {
-        utter.voice = voice;
-        utter.lang = voice.lang;
+    const isPortrait = aspectMode === '9:16';
+    const width = isPortrait ? 720 : 1280;
+    const height = isPortrait ? 1280 : 720;
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    }
+
+    let rafId = 0;
+    let lastDrawnAt = 0;
+    const frameInterval = 1000 / 30;
+
+    const drawLoop = (nowMs: number) => {
+      rafId = window.requestAnimationFrame(drawLoop);
+      if (nowMs - lastDrawnAt < frameInterval) return;
+      lastDrawnAt = nowMs;
+
+      const s = stateRef.current;
+      let currTime = s.elapsedSec;
+      let scIdx = s.activeSceneIdx;
+      let dlIdx = s.activeDialogueIdx;
+      let sceneProgress = 0.25;
+      let audioLevel = s.isPlaying ? 0.48 : 0.16;
+
+      // Sync directly to real HTMLAudioElement when Studio Multi-Voice is playing
+      if (s.voiceMode === 'studio' && studioAudioRef.current && s.isPlaying && !studioAudioRef.current.paused) {
+        const audio = studioAudioRef.current;
+        if (Number.isFinite(audio.currentTime)) {
+          currTime = audio.currentTime;
+        }
+        if (s.cues && s.cues.length > 0) {
+          let cue = s.cues[0];
+          for (const c of s.cues) {
+            if (currTime >= c.startSec - 0.12) cue = c;
+            else break;
+          }
+          scIdx = cue.sceneIndex;
+          dlIdx = cue.lineIndex;
+          const sceneCues = s.cues.filter((c) => c.sceneIndex === scIdx);
+          const scStart = sceneCues[0]?.startSec ?? 0;
+          const scEnd = Math.max(scStart + 1, sceneCues[sceneCues.length - 1]?.endSec ?? scStart + 10);
+          sceneProgress = Math.max(0, Math.min(1, (currTime - scStart) / (scEnd - scStart)));
+        }
+        if (analyserRef.current && freqDataRef.current) {
+          analyserRef.current.getByteFrequencyData(freqDataRef.current);
+          let sum = 0;
+          for (let i = 0; i < freqDataRef.current.length; i += 1) sum += freqDataRef.current[i];
+          audioLevel = Math.min(1, sum / (freqDataRef.current.length * 135));
+        }
       } else {
-        utter.lang = lang === 'ur' ? 'ur-PK' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+        const total = Math.max(1, s.totalDurationSec);
+        if (s.cues && s.cues.length > 0) {
+          const sceneCues = s.cues.filter((c) => c.sceneIndex === scIdx);
+          const scStart = sceneCues[0]?.startSec ?? 0;
+          const scEnd = Math.max(scStart + 1, sceneCues[sceneCues.length - 1]?.endSec ?? scStart + 10);
+          sceneProgress = Math.max(0, Math.min(1, (currTime - scStart) / (scEnd - scStart)));
+        } else {
+          const within = (currTime % 30) / 30;
+          sceneProgress = s.isPlaying ? Math.max(0, Math.min(1, within)) : 0.25;
+        }
+        if (s.isPlaying) {
+          audioLevel = 0.42 + 0.35 * Math.abs(Math.sin(nowMs / 170));
+        }
+        void total;
       }
-      utter.rate = lang === 'ur' ? 0.88 : 0.92;
-      utter.pitch =
-        line.speakerId === 'narrator'
-          ? 0.96
-          : story.characters.find((c) => c.id === line.speakerId)?.voiceTone === 'elder'
-            ? 0.88
-            : story.characters.find((c) => c.id === line.speakerId)?.voiceTone === 'child'
-              ? 1.12
-              : story.characters.find((c) => c.id === line.speakerId)?.voiceTone === 'mother'
-                ? 1.06
-                : 1.0;
 
-      utter.onend = () => {
+      const scene = s.story.scenes[Math.min(5, Math.max(0, scIdx))];
+      const dialogue =
+        scene.dialogues[Math.min(dlIdx, scene.dialogues.length - 1)] || scene.dialogues[0];
+      const character = s.story.characters.find((c) => c.id === dialogue.speakerId);
+
+      const nowSec = nowMs / 1000;
+      const crossfadeAlpha =
+        prevSceneRef.current !== null
+          ? Math.min(1, (nowSec - sceneChangedAtRef.current) / 1.1)
+          : 1;
+
+      renderNasihatFilmFrame({
+        ctx,
+        width,
+        height,
+        isPortrait,
+        story: s.story,
+        lang: s.lang,
+        images: imagesMapRef.current,
+        sceneIndex: scIdx,
+        prevSceneIndex: prevSceneRef.current,
+        sceneProgress,
+        crossfadeAlpha,
+        activeDialogue: dialogue,
+        activeCharacter: character,
+        timeSec: s.isPlaying ? currTime : nowSec * 0.15,
+        totalDurationSec: s.totalDurationSec,
+        audioLevel,
+        showIntroCard: s.isPlaying && currTime < 2.8,
+        showOutroCard: s.isPlaying && s.totalDurationSec > 8 && currTime >= s.totalDurationSec - 3.5,
+        isPlaying: s.isPlaying,
+      });
+    };
+
+    rafId = window.requestAnimationFrame(drawLoop);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [aspectMode, artLoaded]);
+
+  // Attach Web Audio AnalyserNode to Studio audio element once
+  const ensureStudioAudioElement = useCallback((url: string): HTMLAudioElement => {
+    if (!studioAudioRef.current) {
+      const el = new Audio();
+      el.crossOrigin = 'anonymous';
+      studioAudioRef.current = el;
+    }
+    const audio = studioAudioRef.current;
+    if (audio.src !== url && !audio.src.endsWith(url)) {
+      audio.src = url;
+    }
+
+    if (!audioCtxRef.current) {
+      try {
+        const AudioCtxCtor =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new AudioCtxCtor();
+        const source = ctx.createMediaElementSource(audio);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 128;
+        source.connect(analyser);
+        analyser.connect(ctx.destination);
+        audioCtxRef.current = ctx;
+        analyserRef.current = analyser;
+        freqDataRef.current = new Uint8Array(new ArrayBuffer(analyser.frequencyBinCount));
+      } catch {
+        // Fallback smoothly if Web Audio graph is restricted
+      }
+    }
+    if (audioCtxRef.current?.state === 'suspended') {
+      void audioCtxRef.current.resume().catch(() => {});
+    }
+    return audio;
+  }, []);
+
+  // Multi-voice Browser Speech backup (tuned distinct voice + pitch + rate per character)
+  const speakBrowserSceneFromLine = useCallback((sceneIdx: number, lineIdx: number) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const { story, lang, isMuted: muted } = stateRef.current;
+    const scene = story.scenes[sceneIdx];
+    if (!scene || muted) return;
+    const line = scene.dialogues[lineIdx];
+    if (!line) return;
+
+    const character = story.characters.find((c) => c.id === line.speakerId);
+    const voiceTone = character?.voiceTone || 'narrator';
+    const profile = getRoleAudioProfile(voiceTone, lang);
+    const voice = pickBrowserVoiceForRole(lang, voiceTone, roleVoiceMapRef.current);
+
+    browserSpeakingRef.current = true;
+    setActiveSceneIdx(sceneIdx);
+    setActiveDialogueIdx(lineIdx);
+    setElapsedSec(scene.startSec + Math.round((lineIdx / Math.max(1, scene.dialogues.length)) * 27));
+
+    const utter = new SpeechSynthesisUtterance(line.text[lang]);
+    if (voice) {
+      utter.voice = voice;
+      utter.lang = voice.lang;
+    } else {
+      utter.lang = lang === 'ur' ? 'ur-PK' : lang === 'hi' ? 'hi-IN' : 'en-IN';
+    }
+    utter.pitch = profile.pitch;
+    utter.rate = profile.rate;
+
+    utter.onend = () => {
+      if (!browserSpeakingRef.current) return;
+      const nextLine = lineIdx + 1;
+      window.setTimeout(() => {
         if (!browserSpeakingRef.current) return;
-        const nextLine = lineIdx + 1;
         if (nextLine < scene.dialogues.length) {
-          setElapsedSec(scene.startSec + Math.round((nextLine / scene.dialogues.length) * 28));
           speakBrowserSceneFromLine(sceneIdx, nextLine);
         } else if (sceneIdx + 1 < story.scenes.length) {
-          const nextScene = sceneIdx + 1;
-          setElapsedSec(story.scenes[nextScene].startSec);
-          speakBrowserSceneFromLine(nextScene, 0);
+          speakBrowserSceneFromLine(sceneIdx + 1, 0);
         } else {
           browserSpeakingRef.current = false;
           setIsPlaying(false);
           setElapsedSec(story.durationSec);
         }
-      };
+      }, nextLine < scene.dialogues.length ? 360 : 880);
+    };
 
-      utter.onerror = () => {
-        browserSpeakingRef.current = false;
-      };
+    utter.onerror = () => {
+      browserSpeakingRef.current = false;
+    };
 
-      try {
-        window.speechSynthesis.cancel();
-        window.speechSynthesis.speak(utter);
-      } catch {
-        browserSpeakingRef.current = false;
-      }
-    },
-    []
-  );
+    try {
+      window.speechSynthesis.cancel();
+      window.speechSynthesis.speak(utter);
+    } catch {
+      browserSpeakingRef.current = false;
+    }
+  }, []);
 
-  // Progress timer when running without browser-utterance driving it (silent or muted or fallback)
+  // React UI timeline sync while Studio Audio or muted timer runs
   useEffect(() => {
     if (!isPlaying) return;
     if (voiceMode === 'studio' && studioAudioRef.current && !studioLoading) {
       const audio = studioAudioRef.current;
       const timer = window.setInterval(() => {
-        if (!audio.duration || !Number.isFinite(audio.duration)) return;
-        const ratio = Math.min(1, audio.currentTime / audio.duration);
-        const sec = Math.min(180, ratio * 180);
-        setElapsedSec(sec);
-        const sceneIdx = Math.min(5, Math.floor(sec / 30));
-        const within = sec - sceneIdx * 30;
-        const lineCount = activeStoryRef.current.scenes[sceneIdx].dialogues.length;
-        setActiveDialogueIdx(Math.min(lineCount - 1, Math.floor((within / 30) * lineCount)));
-      }, 250);
+        if (!Number.isFinite(audio.currentTime)) return;
+        const curr = audio.currentTime;
+        setElapsedSec(curr);
+        const cues = stateRef.current.cues;
+        if (cues && cues.length > 0) {
+          let activeCue = cues[0];
+          for (const c of cues) {
+            if (curr >= c.startSec - 0.12) activeCue = c;
+            else break;
+          }
+          setActiveSceneIdx(activeCue.sceneIndex);
+          setActiveDialogueIdx(activeCue.lineIndex);
+        }
+      }, 200);
       return () => window.clearInterval(timer);
     }
 
@@ -400,111 +598,118 @@ export const NasihatStoriesView: React.FC = () => {
             setIsPlaying(false);
             return 180;
           }
-          const sceneIdx = Math.min(5, Math.floor(next / 30));
-          const within = next - sceneIdx * 30;
-          const lineCount = activeStoryRef.current.scenes[sceneIdx].dialogues.length;
+          const scIdx = Math.min(5, Math.floor(next / 30));
+          const within = next - scIdx * 30;
+          const lineCount = stateRef.current.story.scenes[scIdx].dialogues.length;
+          setActiveSceneIdx(scIdx);
           setActiveDialogueIdx(Math.min(lineCount - 1, Math.floor((within / 30) * lineCount)));
           return next;
         });
       }, 500);
       return () => window.clearInterval(timer);
     }
+    return undefined;
   }, [isPlaying, voiceMode, studioLoading, isMuted]);
 
-  const startStudioPlayback = useCallback(
-    async (seekRatio: number) => {
-      const langParam: 'hi' | 'ur' = scriptLang === 'ur' ? 'ur' : 'hi';
-      const cacheKey = `${activeStory.id}:${langParam}`;
-      setStudioQuotaNotice(null);
+  const fetchOrGetMultiVoiceTrack = useCallback(
+    async (story: NasihatStory, lang: NasihatLang): Promise<MultiVoiceCacheEntry | null> => {
+      const cacheKey = `${story.id}:${lang}`;
+      const existing = multiVoiceCacheRef.current.get(cacheKey);
+      if (existing) return existing;
 
-      let audioUrl = studioUrlCacheRef.current.get(cacheKey);
-      if (!audioUrl) {
-        setStudioLoading(true);
-        try {
-          const fullText = buildFullStoryNarrationText(activeStory, langParam);
-          const response = await fetch('/api/nasihat-tts', {
+      setStudioLoading(true);
+      setStudioQuotaNotice(null);
+      try {
+        // Prefer flagship screenplay multi-speaker synthesis (1 call/scene, natural breathing)
+        let resp = await fetch('/api/nasihat-screenplay', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildScreenplayPayload(story, lang)),
+        });
+        if (!resp.ok && resp.status !== 429 && resp.status !== 503) {
+          const lines = buildMultiVoicePayload(story, lang);
+          resp = await fetch('/api/nasihat-multivoice', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              text: fullText,
-              lang: langParam,
-              tone: activeStory.setting === 'home_mother' ? 'warm' : 'narrator',
-            }),
+            body: JSON.stringify({ storyId: story.id, lang, lines }),
           });
-
-          if (!response.ok) {
-            let errCode = '';
-            try {
-              const payload = await response.json();
-              errCode = String(payload?.error || '');
-            } catch {
-              // ignore
-            }
-            setStudioLoading(false);
-            if (errCode === 'FREE_TIER_DAILY_QUOTA' || errCode === 'QUOTA_COOLDOWN' || response.status === 429) {
-              setStudioQuotaNotice(
-                scriptLang === 'ur'
-                  ? 'آج کی اسٹوڈیو آڈیو کوٹہ حد مکمل ہو چکی ہے۔ نیچے سے فوری "براؤزر آواز" میں پوری 3 منٹ کی کہانی سنیں۔'
-                  : scriptLang === 'hi'
-                    ? 'आज का स्टूडियो ऑडियो कोटा पूरा हो चुका है। अभी नीचे दिए बटन से "ब्राउज़र आवाज़" में पूरी 3 मिनट की कहानी तुरंत सुनें।'
-                    : 'Today’s studio TTS quota is reached. Use instant Browser Voice below to listen to the full 3-minute story right now.'
-              );
-              setIsPlaying(false);
-              return;
-            }
-            setStudioQuotaNotice(
-              scriptLang === 'ur'
-                ? 'اسٹوڈیو آواز ابھی دستیاب نہیں۔ براہ کرم براؤزر آواز استعمال کریں۔'
-                : scriptLang === 'hi'
-                  ? 'स्टूडियो आवाज़ अभी उपलब्ध नहीं है। कृपया ब्राउज़र आवाज़ चुनें।'
-                  : 'Studio audio is temporarily unavailable. Please switch to Browser Voice.'
-            );
-            setIsPlaying(false);
-            return;
-          }
-
-          const blob = await response.blob();
-          audioUrl = URL.createObjectURL(blob);
-          studioUrlCacheRef.current.set(cacheKey, audioUrl);
-        } catch {
-          setStudioLoading(false);
-          setStudioQuotaNotice(
-            scriptLang === 'ur'
-              ? 'نیٹ ورک خرابی کے باعث اسٹوڈیو آواز نہیں چل سکی۔ براؤزر آواز آزمائیں۔'
-              : scriptLang === 'hi'
-                ? 'नेटवर्क दिक्कत की वजह से स्टूडियो आवाज़ नहीं चली। ब्राउज़र आवाज़ आज़माएँ।'
-                : 'Could not reach studio audio. Try instant Browser Voice.'
-          );
-          setIsPlaying(false);
-          return;
-        } finally {
-          setStudioLoading(false);
         }
-      }
 
-      if (!studioAudioRef.current) {
-        studioAudioRef.current = new Audio();
+        if (!resp.ok) {
+          let errCode = '';
+          try {
+            const payload = await resp.json();
+            errCode = String(payload?.error || '');
+          } catch {
+            // ignore
+          }
+          if (errCode === 'FREE_TIER_DAILY_QUOTA' || errCode === 'QUOTA_COOLDOWN' || resp.status === 429) {
+            setStudioQuotaNotice(
+              lang === 'ur'
+                ? 'آج کی اسٹوڈیو ملٹی وائس کوٹہ حد مکمل ہو چکی ہے۔ نیچے سے فوری "براؤزر ملٹی وائس" میں دادا، پوتا، ماں اور تمام کرداروں کی الگ آواز سنیں۔'
+                : lang === 'hi'
+                  ? 'आज का स्टूडियो मल्टी-वॉइस कोटा पूरा हो चुका है। नीचे दिए बटन से "ब्राउज़र मल्टी-वॉइस" में दादा, पोता, माँ और सभी किरदारों की अलग आवाज़ तुरंत सुनें।'
+                  : 'Today’s studio multi-voice TTS quota is reached. Switch below to instant Browser Multi-Voice to hear distinct tuned voices for every character right now.'
+            );
+            return null;
+          }
+          setStudioQuotaNotice(
+            lang === 'ur'
+              ? 'اسٹوڈیو آواز ابھی دستیاب نہیں۔ براہ کرم براؤزر ملٹی وائس استعمال کریں۔'
+              : lang === 'hi'
+                ? 'स्टूडियो आवाज़ अभी उपलब्ध नहीं है। कृपया ब्राउज़र मल्टी-वॉइस आज़माएँ।'
+                : 'Studio multi-voice audio is temporarily unavailable. Please use Browser Multi-Voice.'
+          );
+          return null;
+        }
+
+        const data = (await resp.json()) as MultiVoiceCacheEntry;
+        multiVoiceCacheRef.current.set(cacheKey, data);
+        return data;
+      } catch {
+        setStudioQuotaNotice(
+          lang === 'ur'
+            ? 'نیٹ ورک خرابی کے باعث اسٹوڈیو آواز نہیں چل سکی۔ براؤزر ملٹی وائس آزمائیں۔'
+            : lang === 'hi'
+              ? 'नेटवर्क दिक्कत के कारण स्टूडियो आवाज़ नहीं चली। ब्राउज़र मल्टी-वॉइस आज़माएँ।'
+              : 'Network issue while preparing studio audio. Try Browser Multi-Voice.'
+        );
+        return null;
+      } finally {
+        setStudioLoading(false);
       }
-      const audio = studioAudioRef.current;
-      if (audio.src !== audioUrl) {
-        audio.src = audioUrl;
+    },
+    []
+  );
+
+  const startStudioPlayback = useCallback(
+    async (seekSec: number) => {
+      stopSampleAudio();
+      const entry = await fetchOrGetMultiVoiceTrack(activeStory, scriptLang);
+      if (!entry) {
+        setIsPlaying(false);
+        return;
       }
+      setActiveTrackDuration(entry.totalDurationSec);
+      setActiveCues(entry.cues);
+
+      const audio = ensureStudioAudioElement(entry.audioUrl);
       audio.muted = isMuted;
       audio.onended = () => {
         setIsPlaying(false);
-        setElapsedSec(180);
+        setElapsedSec(entry.totalDurationSec);
       };
       try {
         await audio.play();
-        if (seekRatio > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
-          audio.currentTime = seekRatio * audio.duration;
+        if (seekSec > 0 && seekSec < entry.totalDurationSec - 0.5) {
+          audio.currentTime = seekSec;
         }
         setIsPlaying(true);
       } catch {
         setIsPlaying(false);
       }
     },
-    [activeStory, scriptLang, isMuted]
+    [activeStory, scriptLang, isMuted, fetchOrGetMultiVoiceTrack, ensureStudioAudioElement, stopSampleAudio]
   );
 
   const handlePlayPause = async () => {
@@ -514,20 +719,22 @@ export const NasihatStoriesView: React.FC = () => {
       return;
     }
 
-    const startSec = elapsedSec >= 179 ? 0 : elapsedSec;
+    const startSec = elapsedSec >= activeTrackDuration - 1 ? 0 : elapsedSec;
     if (startSec === 0) {
       setElapsedSec(0);
+      setActiveSceneIdx(0);
       setActiveDialogueIdx(0);
     }
 
     if (voiceMode === 'studio') {
-      await startStudioPlayback(startSec / 180);
+      await startStudioPlayback(startSec);
     } else {
       setStudioQuotaNotice(null);
       setIsPlaying(true);
       if (!isMuted) {
-        const sceneIdx = Math.min(5, Math.floor(startSec / 30));
-        speakBrowserSceneFromLine(sceneIdx, activeDialogueIdx);
+        const scIdx = startSec === 0 ? 0 : activeSceneIdx;
+        const lnIdx = startSec === 0 ? 0 : activeDialogueIdx;
+        speakBrowserSceneFromLine(scIdx, lnIdx);
       }
     }
   };
@@ -535,48 +742,166 @@ export const NasihatStoriesView: React.FC = () => {
   const handleSwitchToBrowserAndPlay = () => {
     stopAllAudio();
     setVoiceMode('browser');
+    setActiveTrackDuration(180);
+    setActiveCues(null);
     setStudioQuotaNotice(null);
-    const sceneIdx = Math.min(5, Math.floor(elapsedSec / 30));
     setIsPlaying(true);
     if (!isMuted) {
-      speakBrowserSceneFromLine(sceneIdx, 0);
+      speakBrowserSceneFromLine(activeSceneIdx, 0);
     }
   };
 
   const jumpToScene = (sceneIdx: number, autoPlay = false) => {
     const safeIdx = Math.min(5, Math.max(0, sceneIdx));
-    const targetSec = safeIdx * 30;
-    setElapsedSec(targetSec);
+    let targetSec = safeIdx * 30;
+    if (voiceMode === 'studio' && activeCues) {
+      const firstCue = activeCues.find((c) => c.sceneIndex === safeIdx);
+      if (firstCue) targetSec = firstCue.startSec;
+    }
+    setActiveSceneIdx(safeIdx);
     setActiveDialogueIdx(0);
+    setElapsedSec(targetSec);
 
     if (autoPlay || isPlaying) {
       stopAllAudio();
       if (voiceMode === 'studio') {
-        void startStudioPlayback(targetSec / 180);
+        void startStudioPlayback(targetSec);
       } else {
         setIsPlaying(true);
-        if (!isMuted) {
-          speakBrowserSceneFromLine(safeIdx, 0);
-        }
+        if (!isMuted) speakBrowserSceneFromLine(safeIdx, 0);
       }
     }
   };
 
   const handleScrub = (nextSec: number) => {
     setElapsedSec(nextSec);
-    const sceneIdx = Math.min(5, Math.floor(nextSec / 30));
-    const within = nextSec - sceneIdx * 30;
-    const lineCount = activeStory.scenes[sceneIdx].dialogues.length;
-    const lineIdx = Math.min(lineCount - 1, Math.floor((within / 30) * lineCount));
-    setActiveDialogueIdx(lineIdx);
+    if (voiceMode === 'studio' && activeCues && activeCues.length > 0) {
+      let cue = activeCues[0];
+      for (const c of activeCues) {
+        if (nextSec >= c.startSec - 0.12) cue = c;
+        else break;
+      }
+      setActiveSceneIdx(cue.sceneIndex);
+      setActiveDialogueIdx(cue.lineIndex);
+      if (studioAudioRef.current && Number.isFinite(studioAudioRef.current.duration)) {
+        studioAudioRef.current.currentTime = Math.min(nextSec, studioAudioRef.current.duration - 0.1);
+      }
+      return;
+    }
 
-    if (isPlaying) {
-      if (voiceMode === 'studio' && studioAudioRef.current && Number.isFinite(studioAudioRef.current.duration)) {
-        studioAudioRef.current.currentTime = (nextSec / 180) * studioAudioRef.current.duration;
-      } else if (voiceMode === 'browser' && !isMuted) {
-        speakBrowserSceneFromLine(sceneIdx, lineIdx);
+    const scIdx = Math.min(5, Math.floor((nextSec / Math.max(1, activeTrackDuration)) * 6));
+    const within = nextSec - scIdx * (activeTrackDuration / 6);
+    const lineCount = activeStory.scenes[scIdx].dialogues.length;
+    const lnIdx = Math.min(
+      lineCount - 1,
+      Math.max(0, Math.floor((within / Math.max(1, activeTrackDuration / 6)) * lineCount))
+    );
+    setActiveSceneIdx(scIdx);
+    setActiveDialogueIdx(lnIdx);
+    if (isPlaying && voiceMode === 'browser' && !isMuted) {
+      speakBrowserSceneFromLine(scIdx, lnIdx);
+    }
+  };
+
+  // Character Voice Tester (Studio sample cached on disk + instant Browser Multi-Voice fallback)
+  const handlePreviewCharacter = async (char: NasihatCharacter) => {
+    stopAllAudio();
+    setIsPlaying(false);
+    setPreviewingCharId(char.id);
+
+    const sampleText =
+      char.sampleLine?.[scriptLang] ||
+      activeStory.scenes
+        .flatMap((s) => s.dialogues)
+        .find((d) => d.speakerId === char.id)?.text[scriptLang] ||
+      activeStory.title[scriptLang];
+
+    const speakBrowserSample = () => {
+      if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+        setPreviewingCharId(null);
+        return;
+      }
+      const profile = getRoleAudioProfile(char.voiceTone, scriptLang);
+      const voice = pickBrowserVoiceForRole(scriptLang, char.voiceTone, roleVoiceMapRef.current);
+      const utter = new SpeechSynthesisUtterance(sampleText);
+      if (voice) {
+        utter.voice = voice;
+        utter.lang = voice.lang;
+      } else {
+        utter.lang = scriptLang === 'ur' ? 'ur-PK' : scriptLang === 'hi' ? 'hi-IN' : 'en-IN';
+      }
+      utter.pitch = profile.pitch;
+      utter.rate = profile.rate;
+      utter.onend = () => setPreviewingCharId(null);
+      utter.onerror = () => setPreviewingCharId(null);
+      try {
+        window.speechSynthesis.cancel();
+        window.speechSynthesis.speak(utter);
+      } catch {
+        setPreviewingCharId(null);
+      }
+    };
+
+    if (voiceMode === 'browser') {
+      speakBrowserSample();
+      return;
+    }
+
+    const voiceName = getStudioVoiceForCharacter(char);
+    const cacheKey = `${scriptLang}:${voiceName}:${sampleText}`;
+    let url = sampleUrlCacheRef.current.get(cacheKey);
+    if (!url) {
+      try {
+        const resp = await fetch('/api/nasihat-voice-sample', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: sampleText,
+            voiceName,
+            style: getVoiceDirectionStyle(char, 'warm'),
+            lang: scriptLang,
+          }),
+        });
+        if (!resp.ok) {
+          if (resp.status === 429) {
+            setStudioQuotaNotice(
+              isUrdu
+                ? 'اسٹوڈیو کوٹہ حد مکمل — فی الحال براؤزر ملٹی وائس میں کردار کا نمونہ سنایا گیا۔'
+                : isHindi
+                  ? 'स्टूडियो कोटा पूरा हो गया है — अभी ब्राउज़र मल्टी-वॉइस में इस किरदार की आवाज़ सुनाई जा रही है।'
+                  : 'Studio quota reached — previewing this character with tuned Browser Multi-Voice.'
+            );
+          }
+          speakBrowserSample();
+          return;
+        }
+        const blob = await resp.blob();
+        url = URL.createObjectURL(blob);
+        sampleUrlCacheRef.current.set(cacheKey, url);
+      } catch {
+        speakBrowserSample();
+        return;
       }
     }
+
+    if (!sampleAudioRef.current) sampleAudioRef.current = new Audio();
+    const audio = sampleAudioRef.current;
+    audio.src = url;
+    audio.onended = () => setPreviewingCharId(null);
+    audio.onerror = () => speakBrowserSample();
+    try {
+      await audio.play();
+    } catch {
+      speakBrowserSample();
+    }
+  };
+
+  // Open the Natural-Voice Video Download Studio (1-click preview, real voice recorder/upload, MP4/WebM quality)
+  const openDownloadStudio = () => {
+    stopAllAudio();
+    setIsPlaying(false);
+    setExportNotice(null);
+    setDownloadStudioOpen(true);
   };
 
   const filteredStories = useMemo(() => {
@@ -601,7 +926,6 @@ export const NasihatStoriesView: React.FC = () => {
   const activeSetting = getNasihatSettingMeta(activeStory.setting);
   const isTodayStory = activeStory.id === dailyPick.story.id;
   const isBookmarked = bookmarks.includes(activeStory.id);
-  const sceneArtUrl = BUNDLED_NASIHAT_ART[currentScene.artKey];
 
   const handlePrintScript = () => {
     const slug = activeStory.title.en.replace(/[^a-zA-Z0-9]+/g, '-');
@@ -609,6 +933,11 @@ export const NasihatStoriesView: React.FC = () => {
   };
 
   const labels = {
+    flagshipBadge: isUrdu
+      ? 'اوریجنل ملٹی وائس فلم'
+      : isHindi
+        ? 'ओरिजिनल मल्टी-वॉइस फ़िल्म'
+        : 'Original Multi-Voice Film',
     todayBadge: isUrdu ? 'آج کی روزانہ کہانی' : isHindi ? 'आज की रोज़ाना कहानी' : 'Today’s Daily Story',
     dailyCycle: isUrdu
       ? `قسط ${activeStory.episodeNumber} / ${ALL_NASIHAT_STORIES.length}`
@@ -616,6 +945,7 @@ export const NasihatStoriesView: React.FC = () => {
         ? `एपिसोड ${activeStory.episodeNumber} / ${ALL_NASIHAT_STORIES.length}`
         : `Episode ${activeStory.episodeNumber} of ${ALL_NASIHAT_STORIES.length}`,
     printPdf: isUrdu ? 'پرنٹ / PDF اسکرپٹ' : isHindi ? 'प्रिंट / PDF स्क्रिप्ट' : 'Print / PDF Script',
+    exportVideo: isUrdu ? 'HD ویڈیو ڈاؤن لوڈ' : isHindi ? 'HD वीडियो डाउनलोड' : 'Download HD Video',
     saveStory: isBookmarked
       ? isUrdu
         ? 'محفوظ ہے'
@@ -627,8 +957,13 @@ export const NasihatStoriesView: React.FC = () => {
         : isHindi
           ? 'सहेजें'
           : 'Save',
-    browserVoice: isUrdu ? 'براؤزر آواز' : isHindi ? 'ब्राउज़र आवाज़' : 'Browser Voice',
-    studioVoice: isUrdu ? 'اسٹوڈیو آواز' : isHindi ? 'स्टूडियो आवाज़' : 'Studio Voice',
+    browserVoice: isUrdu ? 'براؤزر ملٹی وائس' : isHindi ? 'ब्राउज़र मल्टी-वॉइस' : 'Browser Multi-Voice',
+    studioVoice: isUrdu ? 'اسٹوڈیو ملٹی وائس' : isHindi ? 'स्टूडियो मल्टी-वॉइस' : 'Studio Multi-Voice',
+    castPreview: isUrdu
+      ? 'کرداروں کی آواز سنیں:'
+      : isHindi
+        ? 'किरदारों की आवाज़ सुनें:'
+        : 'Preview Cast Voices:',
     charactersTitle: isUrdu
       ? 'کرداروں کا تعارف و حلیہ'
       : isHindi
@@ -663,14 +998,23 @@ export const NasihatStoriesView: React.FC = () => {
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-bold text-[#064E3B]">
               <span className="inline-flex items-center gap-1">
                 <Film className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
-                {isTodayStory ? labels.todayBadge : labels.dailyCycle}
+                {activeStory.isFlagshipFilm
+                  ? labels.flagshipBadge
+                  : isTodayStory
+                    ? labels.todayBadge
+                    : labels.dailyCycle}
               </span>
               <span aria-hidden="true" className="text-[#B45309]/70">·</span>
-              <span className="tabular-nums">3:00 min · 6 {isUrdu ? 'مناظر' : isHindi ? 'दृश्य' : 'Scenes'}</span>
+              <span className="tabular-nums">
+                {activeStory.characters.length}{' '}
+                {isUrdu ? 'کردار' : isHindi ? 'किरदार' : 'Voices'}
+              </span>
+              <span aria-hidden="true" className="text-[#B45309]/70">·</span>
+              <span className="tabular-nums">
+                6 {isUrdu ? 'مناظر' : isHindi ? 'दृश्य' : 'Scenes'}
+              </span>
               <span aria-hidden="true" className="text-[#B45309]/70">·</span>
               <span>{activeTheme.label[scriptLang]}</span>
-              <span aria-hidden="true" className="text-[#B45309]/70">·</span>
-              <span>{activeSetting.label[scriptLang]}</span>
             </div>
 
             <h2
@@ -729,6 +1073,15 @@ export const NasihatStoriesView: React.FC = () => {
 
             <button
               type="button"
+              onClick={openDownloadStudio}
+              className="min-h-[40px] px-3.5 rounded-xl bg-[#C9A452] hover:bg-[#E5C168] text-[#031F16] text-xs font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>{labels.exportVideo}</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handlePrintScript}
               className="min-h-[40px] px-3.5 rounded-xl bg-[#064E3B] hover:bg-emerald-950 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap"
             >
@@ -739,17 +1092,21 @@ export const NasihatStoriesView: React.FC = () => {
         </div>
       </div>
 
-      {/* ── CINEMATIC ANIMATED STORYBOARD THEATER ── */}
+      {/* ── HD ANIMATED CANVAS FILM THEATER ── */}
       <section
         aria-label={activeStory.title[scriptLang]}
         className="max-w-5xl mx-auto rounded-2xl sm:rounded-3xl bg-[#031F16] border border-[#C9A452]/40 p-3 sm:p-5 shadow-lg space-y-4 no-print"
       >
-        {/* Top Stage Bar: Aspect Mode + Voice Mode */}
+        {/* Top Stage Bar: Voice Mode + Aspect Mode */}
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-[#E5C168] font-bold">
             <Sparkles className="w-3.5 h-3.5 shrink-0" />
             <span className="tabular-nums">
-              {isUrdu ? `منظر ${currentScene.index} / 6` : isHindi ? `सीन ${currentScene.index} / 6` : `Scene ${currentScene.index} of 6`}
+              {isUrdu
+                ? `منظر ${currentScene.index} / 6`
+                : isHindi
+                  ? `सीन ${currentScene.index} / 6`
+                  : `Scene ${currentScene.index} of 6`}
               {' · '}
               {formatStoryTimestamp(currentScene.startSec)} – {formatStoryTimestamp(currentScene.endSec)}
             </span>
@@ -758,22 +1115,6 @@ export const NasihatStoriesView: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             {/* Voice Engine Selector */}
             <div className="flex items-center bg-[#062E22] border border-[#C9A452]/30 rounded-xl p-0.5">
-              <button
-                type="button"
-                onClick={() => {
-                  stopAllAudio();
-                  setIsPlaying(false);
-                  setVoiceMode('browser');
-                  setStudioQuotaNotice(null);
-                }}
-                className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
-                  voiceMode === 'browser'
-                    ? 'bg-[#C9A452] text-[#031F16]'
-                    : 'text-[#FBF6EC]/80 hover:text-white'
-                }`}
-              >
-                {labels.browserVoice}
-              </button>
               <button
                 type="button"
                 onClick={() => {
@@ -789,11 +1130,29 @@ export const NasihatStoriesView: React.FC = () => {
               >
                 {labels.studioVoice}
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  stopAllAudio();
+                  setIsPlaying(false);
+                  setVoiceMode('browser');
+                  setActiveTrackDuration(180);
+                  setActiveCues(null);
+                  setStudioQuotaNotice(null);
+                }}
+                className={`min-h-[34px] px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                  voiceMode === 'browser'
+                    ? 'bg-[#C9A452] text-[#031F16]'
+                    : 'text-[#FBF6EC]/80 hover:text-white'
+                }`}
+              >
+                {labels.browserVoice}
+              </button>
             </div>
 
             {/* Aspect Ratio Selector */}
             <div className="flex items-center bg-[#062E22] border border-[#C9A452]/30 rounded-xl p-0.5">
-              {(['16:9', '9:16'] as AspectMode[]).map((mode) => (
+              {(['16:9', '9:16'] as NasihatAspect[]).map((mode) => (
                 <button
                   key={mode}
                   type="button"
@@ -812,142 +1171,155 @@ export const NasihatStoriesView: React.FC = () => {
           </div>
         </div>
 
-        {/* Visual Theater Stage */}
+        {/* Live 30fps HD HTML5 Canvas Cinema Stage */}
         <div className="flex justify-center">
           <div
             className={`relative overflow-hidden rounded-xl sm:rounded-2xl border border-[#C9A452]/45 bg-[#021610] shadow-inner ${
-              aspectMode === '9:16'
-                ? 'w-full max-w-[330px] aspect-[9/16]'
-                : 'w-full aspect-video'
+              aspectMode === '9:16' ? 'w-full max-w-[330px] aspect-[9/16]' : 'w-full aspect-video'
             }`}
           >
-            {/* Animated Scene Illustration */}
-            {failedImages[currentScene.artKey] ? (
-              <SceneFallbackArtwork title={currentScene.title[scriptLang]} />
-            ) : (
-              <img
-                key={`${activeStory.id}-${currentScene.index}-${currentScene.artKey}`}
-                src={sceneArtUrl}
-                alt={currentScene.title[scriptLang]}
-                referrerPolicy="no-referrer"
-                onError={() =>
-                  setFailedImages((prev) => ({ ...prev, [currentScene.artKey]: true }))
-                }
-                style={{
-                  transform: getKenBurnsTransform(currentScene.motionPreset, kenBurnsProgressed),
-                  transition: isPlaying
-                    ? 'transform 16000ms cubic-bezier(0.22, 1, 0.36, 1)'
-                    : 'transform 900ms ease-out',
-                }}
-                className="absolute inset-0 w-full h-full object-cover will-change-transform select-none"
-              />
-            )}
-
-            {/* Mood Lighting Tint */}
-            <div
-              aria-hidden="true"
-              className={`absolute inset-0 pointer-events-none ${getLightingOverlayClass(currentScene.lightingMood)}`}
+            <canvas
+              ref={canvasRef}
+              onClick={() => void handlePlayPause()}
+              className="w-full h-full block cursor-pointer"
+              aria-label={activeStory.title[scriptLang]}
             />
 
-            {/* Diagonal 6.5% Watermark Behind Subtitles (Muawineen Unified Hub) */}
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 flex items-center justify-center pointer-events-none select-none overflow-hidden"
-            >
-              <div
-                style={{
-                  opacity: VIDEO_WATERMARK_OPACITY + 0.01,
-                  transform: `rotate(${WATERMARK_ANGLE_DEG}deg)`,
-                }}
-                className="flex flex-col items-center gap-1.5"
-              >
-                <img
-                  src={BRAND_LOGO_SRC}
-                  alt=""
-                  className="w-16 h-16 sm:w-20 sm:h-20 rounded-full object-cover"
-                />
-                <span className="text-[#F3DDA0] font-extrabold tracking-[0.18em] text-sm sm:text-xl whitespace-nowrap">
-                  {BRAND_WATERMARK_TEXT_UPPER}
-                </span>
-              </div>
-            </div>
-
-            {/* Top-Left Official Corner Logo + Top-Right Scene Title */}
-            <div className="absolute top-3 left-3 right-3 flex items-start justify-between gap-3 pointer-events-none">
-              <div className="flex items-center gap-2 bg-[#031F16]/65 backdrop-blur-xs rounded-full p-1 pr-2.5 border border-[#E5C168]/45">
-                <img
-                  src={BRAND_LOGO_SRC}
-                  alt="Muawineen Unified Hub"
-                  className="w-7 h-7 sm:w-8 sm:h-8 rounded-full object-cover shrink-0"
-                />
-                <span className="hidden sm:inline text-[10px] font-bold tracking-wide text-[#F3DDA0]">
-                  Muawineen Unified Hub
-                </span>
-              </div>
-
-              <div
-                dir={dir}
-                className="bg-[#031F16]/70 backdrop-blur-xs rounded-lg px-2.5 py-1 border border-[#E5C168]/30 text-end max-w-[65%]"
-              >
-                <span className="block text-[10px] sm:text-xs font-bold text-[#FBF6EC] truncate">
-                  {currentScene.title[scriptLang]}
-                </span>
-              </div>
-            </div>
-
-            {/* Warm Contrast Bottom Scrim + Synced Speaker & Dialogue Subtitles */}
-            <div
-              dir={dir}
-              className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#02120D]/95 via-[#02120D]/72 to-transparent pt-12 pb-3.5 px-4 sm:px-6 text-center space-y-1"
-            >
-              <div className="flex items-center justify-center gap-2 text-[11px] sm:text-xs font-bold text-[#E5C168]">
-                <span>{currentDialogue.speakerName[scriptLang]}</span>
-                <span aria-hidden="true" className="text-[#E5C168]/50">·</span>
-                <span className="font-medium text-[#FBF6EC]/75">
-                  {EMOTION_LABEL[currentDialogue.emotion]?.[scriptLang] || currentDialogue.emotion}
-                </span>
-              </div>
-              <p
-                className={`text-[#FBF6EC] font-semibold max-w-3xl mx-auto drop-shadow-sm ${
-                  aspectMode === '9:16'
-                    ? isUrdu
-                      ? 'text-base leading-[1.95]'
-                      : 'text-sm leading-relaxed'
-                    : isUrdu
-                      ? 'text-lg sm:text-xl leading-[2.05]'
-                      : 'text-sm sm:text-base lg:text-lg leading-relaxed'
-                }`}
-              >
-                “{currentDialogue.text[scriptLang]}”
-              </p>
-            </div>
-
-            {/* Studio Loading Spinner Overlay */}
+            {/* Studio Synthesis Spinner Overlay */}
             {studioLoading && (
-              <div className="absolute inset-0 bg-[#031F16]/55 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-[#FBF6EC]">
-                <Loader2 className="w-7 h-7 animate-spin text-[#E5C168]" />
-                <span className="text-xs font-bold">
+              <div className="absolute inset-0 bg-[#031F16]/60 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-[#FBF6EC] pointer-events-none">
+                <Loader2 className="w-8 h-8 animate-spin text-[#E5C168]" />
+                <span className="text-xs sm:text-sm font-bold px-4 text-center">
                   {isUrdu
-                    ? 'اسٹوڈیو آواز تیار ہو رہی ہے...'
+                    ? 'تمام کرداروں کی فطری آوازیں تیار ہو رہی ہیں...'
                     : isHindi
-                      ? 'स्टूडियो आवाज़ तैयार हो रही है...'
-                      : 'Preparing studio narration...'}
+                      ? 'सभी किरदारों की स्वाभाविक आवाज़ें तैयार हो रही हैं...'
+                      : 'Preparing multi-voice studio narration...'}
                 </span>
               </div>
+            )}
+
+            {/* Idle Center Play Hint */}
+            {!isPlaying && !studioLoading && !exportProgress && (
+              <button
+                type="button"
+                onClick={() => void handlePlayPause()}
+                aria-label="Play Film"
+                className="absolute inset-0 flex items-center justify-center bg-[#02120D]/15 hover:bg-[#02120D]/25 transition-colors cursor-pointer"
+              >
+                <span className="w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-[#C9A452]/95 hover:bg-[#E5C168] text-[#031F16] shadow-xl flex items-center justify-center border-2 border-[#FBF6EC]/80 transition-transform hover:scale-105">
+                  <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current translate-x-0.5" />
+                </span>
+              </button>
             )}
           </div>
         </div>
 
-        {/* Honest Studio Quota Notice with One-Tap Browser Voice Button */}
+        {/* Cast Voice Preview Strip (Tap Dada, Pota, Ammi, Yusuf, Bilal, Ravi) */}
+        <div className="rounded-xl bg-[#062E22]/90 border border-[#C9A452]/25 px-3 py-2.5 space-y-2">
+          <div className="text-[11px] font-bold text-[#F3DDA0] flex items-center gap-1.5">
+            <Volume2 className="w-3.5 h-3.5 shrink-0" />
+            <span>{labels.castPreview}</span>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {activeStory.characters.map((ch) => {
+              const roleColor = getRoleColorForCharacter(ch);
+              const isActive = previewingCharId === ch.id;
+              return (
+                <button
+                  key={ch.id}
+                  type="button"
+                  onClick={() => {
+                    if (isActive) stopSampleAudio();
+                    else void handlePreviewCharacter(ch);
+                  }}
+                  className={`min-h-[36px] px-3 rounded-lg border text-xs font-bold inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap ${
+                    isActive
+                      ? 'bg-[#C9A452] text-[#031F16] border-[#F3DDA0]'
+                      : 'bg-[#031F16]/85 text-[#FBF6EC] border-[#C9A452]/30 hover:border-[#E5C168]'
+                  }`}
+                >
+                  <span
+                    className="w-2.5 h-2.5 rounded-full shrink-0"
+                    style={{ backgroundColor: isActive ? '#031F16' : roleColor }}
+                  />
+                  <span>{ch.name[scriptLang]}</span>
+                  {isActive ? (
+                    <Square className="w-3 h-3 fill-current shrink-0" />
+                  ) : (
+                    <Play className="w-3 h-3 fill-current shrink-0 opacity-80" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Honest Studio Quota Notice with One-Tap Browser Multi-Voice Button */}
         {studioQuotaNotice && (
-          <div className="rounded-xl bg-amber-950/70 border border-[#E5C168]/40 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#FBF6EC]">
+          <div className="rounded-xl bg-amber-950/75 border border-[#E5C168]/45 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs text-[#FBF6EC]">
             <p className="min-w-0 flex-1 leading-relaxed">{studioQuotaNotice}</p>
             <button
               type="button"
               onClick={handleSwitchToBrowserAndPlay}
               className="min-h-[38px] px-3.5 rounded-lg bg-[#E5C168] hover:bg-[#F3DDA0] text-[#031F16] font-black cursor-pointer whitespace-nowrap shrink-0"
             >
-              {isUrdu ? 'براؤزر آواز چلائیں' : isHindi ? 'ब्राउज़र आवाज़ चलाएँ' : 'Play Browser Voice'}
+              {labels.browserVoice}
+            </button>
+          </div>
+        )}
+
+        {/* HD Export Progress Bar */}
+        {exportProgress && (
+          <div className="rounded-xl bg-[#062E22] border border-[#E5C168]/50 px-4 py-3 space-y-2 text-xs text-[#FBF6EC]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold inline-flex items-center gap-2">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-[#E5C168]" />
+                {exportProgress.phase === 'preparing'
+                  ? isUrdu
+                    ? 'HD فلم تیار کی جا رہی ہے...'
+                    : isHindi
+                      ? 'HD फ़िल्म तैयार हो रही है...'
+                      : 'Preparing HD canvas film...'
+                  : exportProgress.phase === 'recording'
+                    ? isUrdu
+                      ? `HD ویڈیو ریکارڈ ہو رہی ہے (${exportProgress.percent}%)`
+                      : isHindi
+                        ? `HD वीडियो रिकॉर्ड हो रहा है (${exportProgress.percent}%)`
+                        : `Recording HD video (${exportProgress.percent}%)`
+                    : isUrdu
+                      ? 'فائل مکمل ہو رہی ہے...'
+                      : isHindi
+                        ? 'फ़ाइल पूरी हो रही है...'
+                        : 'Finalizing download...'}
+              </span>
+              <button
+                type="button"
+                onClick={() => exportAbortRef.current?.abort()}
+                className="min-h-[30px] px-2.5 rounded-lg bg-white/10 hover:bg-white/20 text-[#FBF6EC] font-bold cursor-pointer"
+              >
+                {isUrdu ? 'منسوخ' : isHindi ? 'रद्द करें' : 'Cancel'}
+              </button>
+            </div>
+            <div className="w-full h-2 rounded-full bg-black/40 overflow-hidden">
+              <div
+                className="h-full bg-[#E5C168] transition-all duration-200"
+                style={{ width: `${exportProgress.percent}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {exportNotice && !exportProgress && (
+          <div className="rounded-xl bg-[#062E22] border border-[#C9A452]/40 px-4 py-2.5 text-xs text-[#F3DDA0] flex items-center justify-between gap-2">
+            <span className="truncate">{exportNotice}</span>
+            <button
+              type="button"
+              onClick={() => setExportNotice(null)}
+              aria-label="Dismiss"
+              className="text-[#FBF6EC]/70 hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         )}
@@ -961,15 +1333,15 @@ export const NasihatStoriesView: React.FC = () => {
             <input
               type="range"
               min={0}
-              max={180}
+              max={Math.max(10, Math.round(activeTrackDuration))}
               step={1}
-              value={Math.round(elapsedSec)}
+              value={Math.min(Math.round(activeTrackDuration), Math.round(elapsedSec))}
               onChange={(e) => handleScrub(Number(e.target.value))}
               aria-label="Story timeline"
               className="flex-1 accent-[#E5C168] cursor-pointer h-1.5"
             />
             <span className="text-xs font-bold text-[#FBF6EC]/75 tabular-nums w-10 text-end">
-              3:00
+              {formatStoryTimestamp(activeTrackDuration)}
             </span>
           </div>
 
@@ -977,8 +1349,8 @@ export const NasihatStoriesView: React.FC = () => {
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                onClick={() => jumpToScene(currentSceneIndex - 1)}
-                disabled={currentSceneIndex === 0}
+                onClick={() => jumpToScene(activeSceneIdx - 1)}
+                disabled={activeSceneIdx === 0}
                 aria-label="Previous Scene"
                 className="min-w-[40px] min-h-[40px] rounded-xl bg-[#062E22] hover:bg-[#0A402F] disabled:opacity-35 border border-[#C9A452]/30 text-[#FBF6EC] flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
               >
@@ -988,7 +1360,7 @@ export const NasihatStoriesView: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handlePlayPause()}
-                disabled={studioLoading}
+                disabled={studioLoading || Boolean(exportProgress)}
                 className="min-h-[42px] px-5 rounded-xl bg-[#C9A452] hover:bg-[#E5C168] disabled:opacity-60 text-[#031F16] font-black text-xs sm:text-sm inline-flex items-center gap-2 transition-colors cursor-pointer whitespace-nowrap"
               >
                 {studioLoading ? (
@@ -1006,10 +1378,10 @@ export const NasihatStoriesView: React.FC = () => {
                         ? 'रोकें'
                         : 'Pause'
                     : isUrdu
-                      ? 'کہانی چلائیں'
+                      ? 'فلم چلائیں'
                       : isHindi
-                        ? 'कहानी चलाएँ'
-                        : 'Play Story'}
+                        ? 'फ़िल्म चलाएँ'
+                        : 'Play Film'}
                 </span>
               </button>
 
@@ -1024,8 +1396,8 @@ export const NasihatStoriesView: React.FC = () => {
 
               <button
                 type="button"
-                onClick={() => jumpToScene(currentSceneIndex + 1)}
-                disabled={currentSceneIndex === 5}
+                onClick={() => jumpToScene(activeSceneIdx + 1)}
+                disabled={activeSceneIdx === 5}
                 aria-label="Next Scene"
                 className="min-w-[40px] min-h-[40px] rounded-xl bg-[#062E22] hover:bg-[#0A402F] disabled:opacity-35 border border-[#C9A452]/30 text-[#FBF6EC] flex items-center justify-center cursor-pointer disabled:cursor-not-allowed"
               >
@@ -1033,30 +1405,63 @@ export const NasihatStoriesView: React.FC = () => {
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                setIsMuted((prev) => {
-                  const next = !prev;
-                  if (next && voiceMode === 'browser' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-                    window.speechSynthesis.cancel();
-                    browserSpeakingRef.current = false;
-                  }
-                  return next;
-                });
-              }}
-              aria-label={isMuted ? 'Unmute' : 'Mute'}
-              className="min-h-[40px] px-3 rounded-xl bg-[#062E22] hover:bg-[#0A402F] border border-[#C9A452]/30 text-[#FBF6EC] inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer"
-            >
-              {isMuted ? <VolumeX className="w-4 h-4 text-amber-300" /> : <Volume2 className="w-4 h-4 text-[#E5C168]" />}
-              <span>{isMuted ? (isUrdu ? 'خاموش' : isHindi ? 'म्यूट' : 'Muted') : (isUrdu ? 'آواز' : isHindi ? 'आवाज़' : 'Audio')}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMuted((prev) => {
+                    const next = !prev;
+                    if (
+                      next &&
+                      voiceMode === 'browser' &&
+                      typeof window !== 'undefined' &&
+                      'speechSynthesis' in window
+                    ) {
+                      window.speechSynthesis.cancel();
+                      browserSpeakingRef.current = false;
+                    }
+                    return next;
+                  });
+                }}
+                aria-label={isMuted ? 'Unmute' : 'Mute'}
+                className="min-h-[40px] px-3 rounded-xl bg-[#062E22] hover:bg-[#0A402F] border border-[#C9A452]/30 text-[#FBF6EC] inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer"
+              >
+                {isMuted ? (
+                  <VolumeX className="w-4 h-4 text-amber-300" />
+                ) : (
+                  <Volume2 className="w-4 h-4 text-[#E5C168]" />
+                )}
+                <span>
+                  {isMuted
+                    ? isUrdu
+                      ? 'خاموش'
+                      : isHindi
+                        ? 'म्यूट'
+                        : 'Muted'
+                    : isUrdu
+                      ? 'آواز'
+                      : isHindi
+                        ? 'आवाज़'
+                        : 'Audio'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={openDownloadStudio}
+                disabled={Boolean(exportProgress) || studioLoading}
+                className="min-h-[40px] px-3.5 rounded-xl bg-[#0B5D44] hover:bg-[#0E7455] disabled:opacity-50 border border-[#E5C168]/45 text-[#FBF6EC] inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+              >
+                <Download className="w-4 h-4 text-[#E5C168]" />
+                <span>{labels.exportVideo}</span>
+              </button>
+            </div>
           </div>
 
           {/* 6-Scene Chapter Progress Rail */}
           <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 pt-1">
             {activeStory.scenes.map((scene, idx) => {
-              const isActive = idx === currentSceneIndex;
+              const isActive = idx === activeSceneIdx;
               return (
                 <button
                   key={scene.index}
@@ -1133,7 +1538,11 @@ export const NasihatStoriesView: React.FC = () => {
                   key={ch.id}
                   className="rounded-xl bg-[#F5ECD9]/60 border border-[#D8C9AA] px-4 py-3 space-y-1"
                 >
-                  <div className="flex items-center gap-1.5 text-xs sm:text-sm font-black text-[#1C1917]">
+                  <div className="flex items-center gap-2 text-xs sm:text-sm font-black text-[#1C1917]">
+                    <span
+                      className="w-2.5 h-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: getRoleColorForCharacter(ch) }}
+                    />
                     <span>{ch.name[scriptLang]}</span>
                     <span aria-hidden="true" className="text-[#B45309]">·</span>
                     <span className="font-semibold text-[#6B5B45] text-xs">{ch.role[scriptLang]}</span>
@@ -1158,7 +1567,7 @@ export const NasihatStoriesView: React.FC = () => {
 
             <div className="divide-y divide-[#D8C9AA]">
               {activeStory.scenes.map((scene, idx) => {
-                const isCurrent = idx === currentSceneIndex;
+                const isCurrent = idx === activeSceneIdx;
                 return (
                   <article
                     key={scene.index}
@@ -1167,7 +1576,6 @@ export const NasihatStoriesView: React.FC = () => {
                     }`}
                   >
                     <div className="flex flex-col md:flex-row gap-4 items-start">
-                      {/* Clickable Scene Thumbnail */}
                       <button
                         type="button"
                         onClick={() => jumpToScene(idx, true)}
@@ -1197,7 +1605,6 @@ export const NasihatStoriesView: React.FC = () => {
                         </div>
                       </button>
 
-                      {/* Scene Title + Camera Note + Visual Description */}
                       <div className="min-w-0 flex-1 space-y-2">
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
                           <h5
@@ -1233,35 +1640,41 @@ export const NasihatStoriesView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Dialogues Block */}
                     <div className="space-y-2.5 pt-2 md:ps-[224px]">
                       <div className="text-xs font-black text-[#92400E]">
                         {labels.dialogueLabel}
                       </div>
                       <div className="space-y-2.5">
-                        {scene.dialogues.map((line, lIdx) => (
-                          <div
-                            key={`${scene.index}-${lIdx}`}
-                            className="border-s-2 border-[#C9B794] ps-3.5 py-0.5 space-y-0.5"
-                          >
-                            <div className="flex items-center gap-1.5 text-xs font-bold text-[#064E3B]">
-                              <span>{line.speakerName[scriptLang]}</span>
-                              <span aria-hidden="true" className="text-[#B45309]/70">·</span>
-                              <span className="font-medium text-[#6B5B45]">
-                                {EMOTION_LABEL[line.emotion]?.[scriptLang] || line.emotion}
-                              </span>
-                            </div>
-                            <p
-                              className={`text-[#1C1917] max-w-3xl ${
-                                isUrdu
-                                  ? 'text-lg leading-[2.25]'
-                                  : 'text-sm sm:text-base leading-relaxed'
+                        {scene.dialogues.map((line, lIdx) => {
+                          const char = activeStory.characters.find((c) => c.id === line.speakerId);
+                          const isSpeakingNow = isCurrent && lIdx === activeDialogueIdx && isPlaying;
+                          return (
+                            <div
+                              key={`${scene.index}-${lIdx}`}
+                              style={{ borderColor: getRoleColorForCharacter(char) }}
+                              className={`border-s-2 ps-3.5 py-1 space-y-0.5 transition-colors ${
+                                isSpeakingNow ? 'bg-[#064E3B]/6 rounded-e-lg pe-2' : ''
                               }`}
                             >
-                              “{line.text[scriptLang]}”
-                            </p>
-                          </div>
-                        ))}
+                              <div className="flex items-center gap-1.5 text-xs font-bold text-[#064E3B]">
+                                <span>{line.speakerName[scriptLang]}</span>
+                                <span aria-hidden="true" className="text-[#B45309]/70">·</span>
+                                <span className="font-medium text-[#6B5B45]">
+                                  {EMOTION_LABEL[line.emotion]?.[scriptLang] || line.emotion}
+                                </span>
+                              </div>
+                              <p
+                                className={`text-[#1C1917] max-w-3xl ${
+                                  isUrdu
+                                    ? 'text-lg leading-[2.25]'
+                                    : 'text-sm sm:text-base leading-relaxed'
+                                }`}
+                              >
+                                “{line.text[scriptLang]}”
+                              </p>
+                            </div>
+                          );
+                        })}
                       </div>
                     </div>
                   </article>
@@ -1405,7 +1818,7 @@ export const NasihatStoriesView: React.FC = () => {
             const isSelected = story.id === activeStory.id;
             const isDaily = story.id === dailyPick.story.id;
             const saved = bookmarks.includes(story.id);
-            const artKey = setting.defaultArtKey;
+            const artKey = story.isFlagshipFilm ? story.scenes[0].artKey : setting.defaultArtKey;
 
             return (
               <article
@@ -1437,10 +1850,16 @@ export const NasihatStoriesView: React.FC = () => {
                       <Clock className="w-3 h-3" />
                       {String(story.episodeNumber).padStart(2, '0')} · 3:00
                     </span>
-                    {isDaily && (
-                      <span className="text-[10px] font-black text-[#FBF6EC]">
-                        {labels.todayBadge}
+                    {story.isFlagshipFilm ? (
+                      <span className="text-[10px] font-black text-[#E5C168]">
+                        {labels.flagshipBadge}
                       </span>
+                    ) : (
+                      isDaily && (
+                        <span className="text-[10px] font-black text-[#FBF6EC]">
+                          {labels.todayBadge}
+                        </span>
+                      )
                     )}
                   </div>
                 </div>
@@ -1480,6 +1899,16 @@ export const NasihatStoriesView: React.FC = () => {
           })}
         </div>
       </section>
+
+      <NasihatDownloadStudioModal
+        open={downloadStudioOpen}
+        onClose={() => setDownloadStudioOpen(false)}
+        story={activeStory}
+        lang={scriptLang}
+        artUrls={BUNDLED_NASIHAT_ART}
+        initialAspect={aspectMode}
+        cachedStudioTrack={multiVoiceCacheRef.current.get(`${activeStory.id}:${scriptLang}`) || null}
+      />
     </div>
   );
 };
