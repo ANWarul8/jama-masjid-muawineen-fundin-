@@ -1,5 +1,10 @@
 import type { PoetryAudioStyle } from './urduPoetryData';
-import type { PoetryVideoAspectRatio, PoetryVideoItem } from './urduPoetryVideoCatalog';
+import type {
+  KineticColorToken,
+  KineticCue,
+  PoetryVideoAspectRatio,
+  PoetryVideoItem,
+} from './urduPoetryVideoCatalog';
 import {
   drawVideoCenterWatermark,
   drawVideoCornerLogo,
@@ -202,9 +207,11 @@ export async function ensureNastaleeqFontLoaded(): Promise<void> {
         document.fonts.ready,
         document.fonts.load('400 42px "Jameel Noori Nastaleeq"'),
         document.fonts.load('700 54px "Jameel Noori Nastaleeq"'),
+        document.fonts.load('700 96px "Oswald"'),
+        document.fonts.load('italic 600 56px "Cormorant Garamond"'),
         preloadBrandLogoImage(),
       ]),
-      new Promise((resolve) => setTimeout(resolve, 1800)),
+      new Promise((resolve) => setTimeout(resolve, 2200)),
     ]);
   } catch {
     // Proceed cleanly with fallback serif if font load rejects
@@ -644,25 +651,22 @@ function drawSyncedUrduRow(
     const isActive = currentSec >= item.startSec && currentSec <= item.endSec;
     const isPast = currentSec > item.endSec;
 
-    if (overPainting) {
-      // Soft dark drop halo ensures Nastaleeq stays ultra-crisp against detailed brushwork
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
-      ctx.shadowBlur = 18;
-      ctx.shadowOffsetY = 2;
-    }
-
+    // Deep cinematic drop halo keeps bold Nastaleeq crisp on both painted scenes & emerald gradients
     if (isActive) {
-      ctx.shadowColor = 'rgba(229, 193, 104, 0.92)';
-      ctx.shadowBlur = overPainting ? 26 : 22;
-      ctx.fillStyle = '#FFE89B';
+      ctx.shadowColor = 'rgba(255, 224, 130, 0.96)';
+      ctx.shadowBlur = overPainting ? 28 : 24;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = '#FFE9A3';
     } else if (isPast) {
-      ctx.shadowColor = overPainting ? 'rgba(0, 0, 0, 0.88)' : 'rgba(0, 0, 0, 0.55)';
-      ctx.shadowBlur = overPainting ? 16 : 8;
+      ctx.shadowColor = overPainting ? 'rgba(0, 0, 0, 0.92)' : 'rgba(0, 0, 0, 0.72)';
+      ctx.shadowBlur = overPainting ? 20 : 12;
+      ctx.shadowOffsetY = 3;
       ctx.fillStyle = '#FFFFFF';
     } else {
-      ctx.shadowColor = overPainting ? 'rgba(0, 0, 0, 0.82)' : 'rgba(0, 0, 0, 0.35)';
-      ctx.shadowBlur = overPainting ? 12 : 4;
-      ctx.fillStyle = overPainting ? 'rgba(241, 245, 249, 0.72)' : 'rgba(203, 213, 225, 0.44)';
+      ctx.shadowColor = overPainting ? 'rgba(0, 0, 0, 0.88)' : 'rgba(0, 0, 0, 0.56)';
+      ctx.shadowBlur = overPainting ? 16 : 9;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = overPainting ? 'rgba(248, 250, 252, 0.78)' : 'rgba(226, 232, 240, 0.56)';
     }
 
     ctx.fillText(item.word, cursorX, y);
@@ -718,7 +722,8 @@ function resolveLineSceneState(
   currentSec: number,
   introEnd: number,
   outroStart: number,
-  totalSec: number
+  totalSec: number,
+  mode: 'per-line' | 'per-couplet' = 'per-line'
 ): {
   activeIdx: number;
   activeProgress: number;
@@ -737,10 +742,16 @@ function resolveLineSceneState(
     };
   }
 
-  const flatLines: Array<{ startSec: number; endSec: number }> = [];
-  for (const seg of prepared.segments) {
-    for (const ln of seg.lines) {
-      flatLines.push({ startSec: ln.startSec, endSec: ln.endSec });
+  const timelineSpans: Array<{ startSec: number; endSec: number }> = [];
+  if (mode === 'per-couplet') {
+    for (const seg of prepared.segments) {
+      timelineSpans.push({ startSec: seg.startSec, endSec: seg.endSec });
+    }
+  } else {
+    for (const seg of prepared.segments) {
+      for (const ln of seg.lines) {
+        timelineSpans.push({ startSec: ln.startSec, endSec: ln.endSec });
+      }
     }
   }
 
@@ -767,14 +778,14 @@ function resolveLineSceneState(
   }
 
   let activeIdx = 0;
-  for (let i = 0; i < flatLines.length; i += 1) {
-    if (currentSec >= flatLines[i].startSec) {
+  for (let i = 0; i < timelineSpans.length; i += 1) {
+    if (currentSec >= timelineSpans[i].startSec) {
       activeIdx = Math.min(count - 1, i);
     }
   }
 
-  const curStart = flatLines[activeIdx]?.startSec ?? introEnd;
-  const nextStart = flatLines[activeIdx + 1]?.startSec ?? outroStart;
+  const curStart = timelineSpans[activeIdx]?.startSec ?? introEnd;
+  const nextStart = timelineSpans[activeIdx + 1]?.startSec ?? outroStart;
   const lineSpan = Math.max(0.8, nextStart - curStart);
   const elapsedInLine = Math.max(0, currentSec - curStart);
   const activeProgress = Math.max(0, Math.min(1, elapsedInLine / lineSpan));
@@ -797,6 +808,148 @@ function resolveLineSceneState(
     prevProgress: 1,
     blendAlpha: 1,
   };
+}
+
+const KINETIC_COLOR_MAP: Record<KineticColorToken, string> = {
+  ivory: '#F7F4ED',
+  rose: '#E4A8A6',
+  champagne: '#E2C899',
+  sage: '#98B8B3',
+  muted_backdrop: 'rgba(182, 206, 202, 0.34)',
+};
+
+const DISPLAY_FONT_FAMILY = '"Oswald", "Plus Jakarta Sans", system-ui, sans-serif';
+const ITALIC_FONT_FAMILY = '"Cormorant Garamond", "Amiri", Georgia, serif';
+
+function easeOutCubic(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return 1 - Math.pow(1 - c, 3);
+}
+
+function easeOutBack(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  const c1 = 1.65;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(c - 1, 3) + c1 * Math.pow(c - 1, 2);
+}
+
+/**
+ * Renders giant mixed-font kinetic typography (bold uppercase Oswald display,
+ * oversized Jameel Noori Nastaleeq Urdu, delicate Cormorant Garamond italics)
+ * synced dynamically across the active line's real audio-energy span.
+ */
+function drawKineticLineCues(
+  ctx: CanvasRenderingContext2D,
+  cues: KineticCue[],
+  width: number,
+  height: number,
+  isPortrait: boolean,
+  lineProgress: number
+): void {
+  const minDim = Math.min(width, height);
+  const clampedLine = Math.max(0, Math.min(1, lineProgress));
+
+  // Global gentle line exit fade right before next scenic cross-dissolve
+  const lineExitAlpha =
+    clampedLine > 0.91 ? Math.max(0, (1 - clampedLine) / 0.09) : 1;
+
+  const sorted = [...cues].sort((a, b) => (a.layer ?? 1) - (b.layer ?? 1));
+
+  for (const cue of sorted) {
+    if (clampedLine < cue.at) continue;
+
+    const animWindow = 0.24;
+    const rawLocal = (clampedLine - cue.at) / animWindow;
+    const enter = Math.max(0, Math.min(1, rawLocal));
+    const easedCubic = easeOutCubic(enter);
+    const easedPop = easeOutBack(enter);
+
+    let alpha = Math.min(1, enter * 2.2) * (cue.opacity ?? 1) * lineExitAlpha;
+    if (cue.exitAt !== undefined && clampedLine > cue.exitAt) {
+      const exitSpan = Math.max(0.05, 1 - cue.exitAt);
+      alpha *= Math.max(0, 1 - (clampedLine - cue.exitAt) / exitSpan);
+    }
+    if (alpha <= 0.01) continue;
+
+    const baseX = width * 0.5 + (isPortrait ? cue.xP : (cue.xL ?? cue.xP)) * width;
+    const baseY = height * 0.5 + (isPortrait ? cue.yP : (cue.yL ?? cue.yP)) * height;
+
+    let dx = 0;
+    let dy = 0;
+    let scale = 1;
+    let rotDeg = cue.rot ?? 0;
+
+    switch (cue.anim) {
+      case 'pop':
+        scale = 0.42 + easedPop * 0.58;
+        break;
+      case 'slide-left':
+        dx = -(1 - easedCubic) * width * 0.24;
+        scale = 0.96 + easedCubic * 0.04;
+        break;
+      case 'slide-right':
+        dx = (1 - easedCubic) * width * 0.24;
+        scale = 0.96 + easedCubic * 0.04;
+        break;
+      case 'rise':
+        dy = (1 - easedCubic) * minDim * 0.1;
+        scale = 0.9 + easedCubic * 0.1;
+        break;
+      case 'backdrop-zoom': {
+        const lifeSpan = Math.max(0.15, 1 - cue.at);
+        const lifeP = Math.max(0, Math.min(1, (clampedLine - cue.at) / lifeSpan));
+        scale = 1.24 - easeOutCubic(lifeP) * 0.22;
+        break;
+      }
+      case 'rotate-in': {
+        scale = 0.68 + easedCubic * 0.32;
+        rotDeg = (cue.rot ?? 0) + (1 - easedCubic) * 22;
+        break;
+      }
+      default:
+        break;
+    }
+
+    // Subtle organic breathing drift after settling so frames never freeze stiffly
+    const fontScaleFactor = isPortrait ? 1.0 : 0.86;
+    const fontSize = Math.max(24, Math.round(cue.size * minDim * fontScaleFactor));
+
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.translate(baseX + dx, baseY + dy);
+    if (rotDeg !== 0) {
+      ctx.rotate((rotDeg * Math.PI) / 180);
+    }
+    ctx.scale(scale, scale);
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    if (cue.font === 'display') {
+      ctx.direction = 'ltr';
+      ctx.font = `700 ${fontSize}px ${DISPLAY_FONT_FAMILY}`;
+    } else if (cue.font === 'italic') {
+      ctx.direction = 'ltr';
+      ctx.font = `italic 600 ${fontSize}px ${ITALIC_FONT_FAMILY}`;
+    } else {
+      ctx.direction = 'rtl';
+      ctx.font = `700 ${fontSize}px ${URDU_FONT_FAMILY}`;
+    }
+
+    // Crisp atmospheric drop halo separates giant typography cleanly from HD scenery
+    if (cue.layer === 0 && cue.color === 'muted_backdrop') {
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+      ctx.shadowBlur = 18;
+    } else {
+      ctx.shadowColor = 'rgba(2, 10, 12, 0.88)';
+      ctx.shadowBlur = 24;
+      ctx.shadowOffsetY = 4;
+    }
+
+    ctx.fillStyle = KINETIC_COLOR_MAP[cue.color];
+    ctx.fillText(cue.text, 0, 0);
+    ctx.restore();
+  }
 }
 
 export interface RenderFrameParams {
@@ -840,7 +993,8 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       currentSec,
       introEnd,
       outroStart,
-      totalSec
+      totalSec,
+      video.sceneDisplayMode || 'per-line'
     );
     activeLineSceneIdx = sceneState.activeIdx;
 
@@ -946,7 +1100,140 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
   drawVideoCenterWatermark(ctx, width, height, isPortrait);
   drawVideoCornerLogo(ctx, pad, isPortrait);
 
-  // 5. Top Arch / Bismillah & Mood Heading
+  const isKinetic = Boolean(video.kineticLines && video.kineticLines.length > 0);
+  const isIntro = prepared !== null && currentSec < introEnd;
+  const isOutro = prepared !== null && currentSec >= outroStart;
+
+  // ── SPECIAL KINETIC TYPOGRAPHY REEL PATH (Huge Mixed Fonts + HD Scenic Views) ──
+  if (isKinetic && video.kineticLines) {
+    if (isIntro) {
+      const t = Math.min(1, currentSec / 0.65);
+      const fadeOut = currentSec > introEnd - 0.5 ? (introEnd - currentSec) / 0.5 : 1;
+      const alpha = Math.max(0, Math.min(1, t * fadeOut));
+
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.direction = 'rtl';
+      ctx.shadowColor = 'rgba(0,0,0,0.86)';
+      ctx.shadowBlur = 26;
+      ctx.fillStyle = '#E2C899';
+      ctx.font = `700 ${isPortrait ? 68 : 62}px ${URDU_FONT_FAMILY}`;
+      ctx.fillText(video.titleUr, width / 2, height * 0.45);
+
+      ctx.shadowBlur = 12;
+      ctx.direction = 'ltr';
+      ctx.fillStyle = 'rgba(247, 244, 237, 0.9)';
+      ctx.font = `700 ${isPortrait ? 24 : 20}px ${DISPLAY_FONT_FAMILY}`;
+      ctx.fillText('ORIGINAL  ·  TARANNUM  ·  HD EDITION', width / 2, height * (isPortrait ? 0.58 : 0.63));
+      ctx.restore();
+    } else if (isOutro) {
+      const fadeIn = Math.min(1, (currentSec - outroStart) / 0.6);
+      ctx.save();
+      ctx.globalAlpha = fadeIn;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.direction = 'rtl';
+      ctx.shadowColor = 'rgba(0,0,0,0.88)';
+      ctx.shadowBlur = 22;
+      ctx.fillStyle = '#E2C899';
+      ctx.font = `700 ${isPortrait ? 56 : 48}px ${URDU_FONT_FAMILY}`;
+      ctx.fillText('جزاک اللہ خیراً', width / 2, height * 0.42);
+
+      ctx.fillStyle = '#F7F4ED';
+      ctx.font = `700 ${isPortrait ? 38 : 32}px ${URDU_FONT_FAMILY}`;
+      ctx.fillText(`— ${video.penNameUr}`, width / 2, height * 0.54);
+
+      ctx.direction = 'ltr';
+      ctx.fillStyle = 'rgba(226, 200, 153, 0.88)';
+      ctx.font = `600 ${isPortrait ? 18 : 16}px ${DISPLAY_FONT_FAMILY}`;
+      ctx.fillText('MUAWINEEN UNIFIED HUB  ·  URDU POETRY', width / 2, height * 0.63);
+      ctx.restore();
+    } else {
+      let lineIdx = 0;
+      let lineProgress = 0.9; // settled hero poster state when idle before pressing Play
+      if (prepared && prepared.segments.length > 0) {
+        const flatLines: Array<{ startSec: number; endSec: number }> = [];
+        for (const seg of prepared.segments) {
+          for (const ln of seg.lines) {
+            flatLines.push({ startSec: ln.startSec, endSec: ln.endSec });
+          }
+        }
+        for (let i = 0; i < flatLines.length; i += 1) {
+          if (currentSec >= flatLines[i].startSec) {
+            lineIdx = Math.min(video.kineticLines.length - 1, i);
+          }
+        }
+        const curStart = flatLines[lineIdx]?.startSec ?? introEnd;
+        const nextStart = flatLines[lineIdx + 1]?.startSec ?? outroStart;
+        const lineSpan = Math.max(0.8, nextStart - curStart);
+        lineProgress = Math.max(0, Math.min(1, (currentSec - curStart) / lineSpan));
+      }
+
+      const activeCues = video.kineticLines[lineIdx] || video.kineticLines[0];
+      if (activeCues) {
+        drawKineticLineCues(ctx, activeCues, width, height, isPortrait, lineProgress);
+      }
+
+      // Clean subtle attribution & minimal waveform anchored near bottom safe margin
+      ctx.save();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.direction = 'ltr';
+      ctx.shadowColor = 'rgba(0,0,0,0.8)';
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = 'rgba(247, 244, 237, 0.85)';
+      ctx.font = `700 ${isPortrait ? 18 : 15}px ${DISPLAY_FONT_FAMILY}`;
+      ctx.fillText('MUAWINEEN UNIFIED HUB', width / 2, height - (isPortrait ? 132 : 84));
+      ctx.restore();
+
+      const dotCount = video.kineticLines.length;
+      if (dotCount > 1) {
+        const dotGap = 16;
+        const dotY = height - (isPortrait ? 102 : 60);
+        const startX = width / 2 - ((dotCount - 1) * dotGap) / 2;
+        ctx.save();
+        for (let d = 0; d < dotCount; d += 1) {
+          ctx.beginPath();
+          ctx.arc(startX + d * dotGap, dotY, d === lineIdx ? 5 : 3, 0, Math.PI * 2);
+          ctx.fillStyle =
+            d === lineIdx
+              ? '#E2C899'
+              : d < lineIdx
+                ? 'rgba(226, 200, 153, 0.62)'
+                : 'rgba(255, 255, 255, 0.32)';
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      drawWaveformBar(
+        ctx,
+        width / 2,
+        height - (isPortrait ? 68 : 38),
+        isPortrait ? 210 : 240,
+        currentSec,
+        audioLevel,
+        prepared !== null
+      );
+    }
+
+    // Subtle thin progress bar along bottom inner border
+    const progress = totalSec > 0 ? Math.max(0, Math.min(1, currentSec / totalSec)) : 0;
+    const barX = pad + 12;
+    const barY = height - pad - 14;
+    const barW = width - (pad + 12) * 2;
+    ctx.save();
+    ctx.fillStyle = 'rgba(226, 200, 153, 0.2)';
+    ctx.fillRect(barX, barY, barW, 4);
+    ctx.fillStyle = '#E2C899';
+    ctx.fillRect(barX, barY, barW * progress, 4);
+    ctx.restore();
+    return;
+  }
+
+  // 5. Top Arch / Bismillah & Mood Heading (Standard & Alvida Painted Editions)
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -975,8 +1262,6 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
   ctx.restore();
 
   // 6. Scene Phase: Intro / Active 2-Line Couplet / Outro
-  const isIntro = prepared !== null && currentSec < introEnd;
-  const isOutro = prepared !== null && currentSec >= outroStart;
 
   if (isIntro) {
     const t = Math.min(1, currentSec / 0.7);
@@ -989,20 +1274,22 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
     ctx.textBaseline = 'middle';
     ctx.direction = 'rtl';
 
-    ctx.shadowColor = 'rgba(229, 193, 104, 0.5)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
     ctx.shadowBlur = 24;
-    ctx.fillStyle = '#F7DF8D';
-    ctx.font = `700 ${isPortrait ? 58 : 54}px ${URDU_FONT_FAMILY}`;
-    ctx.fillText(video.titleUr, width / 2, height * 0.45);
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = '#FFE89B';
+    ctx.font = `700 ${isPortrait ? 66 : 60}px ${URDU_FONT_FAMILY}`;
+    ctx.fillText(video.titleUr, width / 2, height * 0.44);
 
-    ctx.shadowBlur = 0;
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
-    ctx.font = `400 ${isPortrait ? 34 : 30}px ${URDU_FONT_FAMILY}`;
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
+    ctx.font = `700 ${isPortrait ? 42 : 34}px ${URDU_FONT_FAMILY}`;
     ctx.fillText(`— ${video.penNameUr}`, width / 2, height * (isPortrait ? 0.55 : 0.59));
 
+    ctx.shadowBlur = 10;
     ctx.direction = 'ltr';
-    ctx.fillStyle = 'rgba(229, 193, 104, 0.86)';
-    ctx.font = `600 ${isPortrait ? 18 : 16}px ${LATIN_FONT_FAMILY}`;
+    ctx.fillStyle = 'rgba(229, 193, 104, 0.92)';
+    ctx.font = `700 ${isPortrait ? 21 : 18}px ${DISPLAY_FONT_FAMILY}`;
     ctx.fillText(
       video.featured
         ? style === 'tarannum'
@@ -1023,17 +1310,20 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
     ctx.textBaseline = 'middle';
     ctx.direction = 'rtl';
 
-    ctx.fillStyle = '#F7DF8D';
-    ctx.font = `700 ${isPortrait ? 48 : 44}px ${URDU_FONT_FAMILY}`;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.86)';
+    ctx.shadowBlur = 22;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = '#FFE89B';
+    ctx.font = `700 ${isPortrait ? 56 : 50}px ${URDU_FONT_FAMILY}`;
     ctx.fillText('جزاک اللہ خیراً', width / 2, height * 0.42);
 
     ctx.fillStyle = '#F8FAFC';
-    ctx.font = `400 ${isPortrait ? 34 : 30}px ${URDU_FONT_FAMILY}`;
+    ctx.font = `700 ${isPortrait ? 40 : 34}px ${URDU_FONT_FAMILY}`;
     ctx.fillText(`— ${video.penNameUr}`, width / 2, height * 0.53);
 
     ctx.direction = 'ltr';
-    ctx.fillStyle = 'rgba(229, 193, 104, 0.78)';
-    ctx.font = `600 ${isPortrait ? 18 : 16}px ${LATIN_FONT_FAMILY}`;
+    ctx.fillStyle = 'rgba(229, 193, 104, 0.88)';
+    ctx.font = `700 ${isPortrait ? 20 : 18}px ${DISPLAY_FONT_FAMILY}`;
     ctx.fillText('KITAB-O-HADEES  ·  URDU POETRY VIDEO', width / 2, height * 0.62);
     ctx.restore();
   } else {
@@ -1066,12 +1356,12 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
     }
 
     if (displayStanza) {
-      const maxTextWidth = width * (isPortrait ? 0.84 : 0.82);
-      const baseFontSize = isPortrait ? 52 : 48;
+      const maxTextWidth = width * (isPortrait ? 0.87 : 0.85);
+      const baseFontSize = isPortrait ? 58 : 54;
 
       ctx.save();
       ctx.globalAlpha = verseAlpha;
-      ctx.font = `600 ${baseFontSize}px ${URDU_FONT_FAMILY}`;
+      ctx.font = `700 ${baseFontSize}px ${URDU_FONT_FAMILY}`;
 
       const visualRows: WordTiming[][] = [];
       if (activeSeg) {
@@ -1088,7 +1378,7 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
         }
       }
 
-      const lineHeight = baseFontSize * (isPortrait ? 2.15 : 1.98);
+      const lineHeight = baseFontSize * (isPortrait ? 2.08 : 1.92);
       const blockHeight = visualRows.length * lineHeight;
       const centerZoneY = height * (isPortrait ? 0.47 : 0.45);
       const startY = centerZoneY - blockHeight / 2 + lineHeight / 2;
@@ -1104,7 +1394,7 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
         );
       }
 
-      // Dignified pen-name clearly visible below every couplet
+      // Bold dignified pen-name clearly visible below every couplet
       const poetY = Math.min(
         height - (isPortrait ? 225 : 138),
         startY + blockHeight + (isPortrait ? 48 : 30)
@@ -1112,17 +1402,18 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.direction = 'rtl';
-      ctx.shadowColor = 'rgba(0,0,0,0.8)';
-      ctx.shadowBlur = renderedPaintedScene ? 16 : 10;
-      ctx.fillStyle = '#F3DDA0';
-      ctx.font = `700 ${isPortrait ? 38 : 30}px ${URDU_FONT_FAMILY}`;
+      ctx.shadowColor = 'rgba(0,0,0,0.88)';
+      ctx.shadowBlur = renderedPaintedScene ? 18 : 12;
+      ctx.shadowOffsetY = 2;
+      ctx.fillStyle = '#FFE89B';
+      ctx.font = `700 ${isPortrait ? 42 : 34}px ${URDU_FONT_FAMILY}`;
       ctx.fillText(`— ${video.penNameUr}`, width / 2, poetY);
 
-      ctx.shadowBlur = renderedPaintedScene ? 10 : 0;
+      ctx.shadowBlur = renderedPaintedScene ? 12 : 6;
       ctx.direction = 'ltr';
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.82)';
-      ctx.font = `600 ${isPortrait ? 17 : 15}px ${LATIN_FONT_FAMILY}`;
-      ctx.fillText(video.penNameEn, width / 2, poetY + (isPortrait ? 42 : 32));
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+      ctx.font = `700 ${isPortrait ? 19 : 16}px ${DISPLAY_FONT_FAMILY}`;
+      ctx.fillText(video.penNameEn.toUpperCase(), width / 2, poetY + (isPortrait ? 44 : 34));
       ctx.restore();
     }
 
@@ -1173,13 +1464,16 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
   ctx.restore();
 }
 
-function chooseSupportedMimeType(): { mimeType: string; extension: 'mp4' | 'webm' } {
+function chooseCaptureMimeType(): { mimeType: string; extension: 'mp4' | 'webm' } {
+  // Capture clean continuous WebM first on Chromium/Android because Chrome's native
+  // MediaRecorder MP4 writes fragmented headers (~3s display in Gallery/WhatsApp).
+  // The server FFmpeg finalizer converts it into a universal fast-start H.264/AAC MP4.
   const candidates: Array<{ mimeType: string; extension: 'mp4' | 'webm' }> = [
-    { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4' },
-    { mimeType: 'video/mp4', extension: 'mp4' },
     { mimeType: 'video/webm;codecs=vp9,opus', extension: 'webm' },
     { mimeType: 'video/webm;codecs=vp8,opus', extension: 'webm' },
     { mimeType: 'video/webm', extension: 'webm' },
+    { mimeType: 'video/mp4;codecs=avc1.42E01E,mp4a.40.2', extension: 'mp4' },
+    { mimeType: 'video/mp4', extension: 'mp4' },
   ];
 
   if (typeof MediaRecorder !== 'undefined' && typeof MediaRecorder.isTypeSupported === 'function') {
@@ -1193,9 +1487,9 @@ function chooseSupportedMimeType(): { mimeType: string; extension: 'mp4' | 'webm
 }
 
 /**
- * Exports a real synced HD video file (MP4 when natively supported by browser,
- * otherwise WebM) with embedded dard-bhari ruhani human TTS audio and
- * Jameel Noori Nastaleeq word-by-word kinetic calligraphy.
+ * Exports a real full-length, WhatsApp- and Android Gallery-ready H.264/AAC MP4
+ * with embedded soulful Mushaira voice, exact fast-start moov duration headers,
+ * and Jameel Noori Nastaleeq word-by-word calligraphy.
  */
 export async function exportPoetryVideo(options: {
   video: PoetryVideoItem;
@@ -1231,7 +1525,7 @@ export async function exportPoetryVideo(options: {
         onSegmentReady: (done, total) => {
           onProgress?.({
             phase: 'audio',
-            percent: Math.round((done / total) * 20),
+            percent: Math.round((done / total) * 18),
             currentSec: 0,
             totalSec: video.estimatedSeconds,
             completedSegments: done,
@@ -1245,7 +1539,7 @@ export async function exportPoetryVideo(options: {
       throw new Error('AUDIO_BUFFER_UNAVAILABLE');
     }
 
-    // Always confirm fonts & custom painted scene images are cached before MediaRecorder starts
+    // Always confirm fonts & custom painted scene images are cached before recording starts
     await Promise.all([ensureNastaleeqFontLoaded(), preloadVideoSceneImages(video)]);
 
     const { width, height } = getCanvasDimensions(aspect);
@@ -1254,6 +1548,22 @@ export async function exportPoetryVideo(options: {
     canvas.height = height;
     const ctx = canvas.getContext('2d');
     if (!ctx) throw new Error('CANVAS_UNAVAILABLE');
+
+    const totalSec = prepared.totalDurationSec;
+
+    // Pre-render opening frame 0 before starting captureStream so millisecond 0 is valid
+    renderPoetryVideoFrame({
+      ctx,
+      width,
+      height,
+      aspect,
+      video,
+      prepared,
+      currentSec: 0,
+      totalSec,
+      audioLevel: 0,
+      style,
+    });
 
     const canvasStream = canvas.captureStream(30);
     const audioDest = audioCtx.createMediaStreamDestination();
@@ -1267,7 +1577,7 @@ export async function exportPoetryVideo(options: {
       ...audioDest.stream.getAudioTracks(),
     ]);
 
-    const { mimeType, extension } = chooseSupportedMimeType();
+    const { mimeType } = chooseCaptureMimeType();
     const recorder = new MediaRecorder(combinedStream, {
       mimeType,
       videoBitsPerSecond: aspect === '9:16' ? 3_200_000 : 3_800_000,
@@ -1283,8 +1593,7 @@ export async function exportPoetryVideo(options: {
       recorder.onerror = () => reject(new Error('RECORDER_ERROR'));
     });
 
-    const totalSec = prepared.totalDurationSec;
-    const audioStartAt = audioCtx.currentTime + 0.12;
+    const audioStartAt = audioCtx.currentTime + 0.14;
     const mastering = buildMushairaVoiceChain(audioCtx, analyser, mushairaWarmth);
 
     const src = audioCtx.createBufferSource();
@@ -1300,14 +1609,36 @@ export async function exportPoetryVideo(options: {
       durationSec: totalSec,
       speechWindows,
       warmthEnabled: mushairaWarmth,
+      mood: video.category,
     });
     if (ambSrc) {
       activeSources.push(ambSrc);
     }
 
-    recorder.start(250);
+    // 1000ms chunks reduce container fragmentation while capturing every frame reliably
+    recorder.start(1000);
+    const captureEndSec = totalSec + 0.25; // clean trailing buffer so final outro frame is never clipped
+
     await new Promise<void>((resolve, reject) => {
+      let stopped = false;
+      let rafId: number | null = null;
+      let heartbeatId: ReturnType<typeof setInterval> | null = null;
+
+      const clearTimers = () => {
+        if (rafId !== null) {
+          cancelAnimationFrame(rafId);
+          rafId = null;
+        }
+        if (heartbeatId !== null) {
+          clearInterval(heartbeatId);
+          heartbeatId = null;
+        }
+      };
+
       const abortHandler = () => {
+        if (stopped) return;
+        stopped = true;
+        clearTimers();
         try {
           activeSources.forEach((s) => s.stop());
         } catch {
@@ -1318,8 +1649,11 @@ export async function exportPoetryVideo(options: {
       };
       signal?.addEventListener('abort', abortHandler, { once: true });
 
-      const tick = () => {
-        if (signal?.aborted) return;
+      const drawTick = () => {
+        if (stopped || signal?.aborted) return;
+        if (audioCtx.state === 'suspended') {
+          void audioCtx.resume().catch(() => {});
+        }
         const elapsed = Math.max(0, audioCtx.currentTime - audioStartAt);
 
         analyser.getByteFrequencyData(freqData);
@@ -1340,51 +1674,128 @@ export async function exportPoetryVideo(options: {
           style,
         });
 
-        const recPercent = 20 + Math.round(Math.min(1, elapsed / totalSec) * 76);
+        const recPercent = 18 + Math.round(Math.min(1, elapsed / totalSec) * 68);
         onProgress?.({
           phase: 'recording',
-          percent: Math.min(96, recPercent),
+          percent: Math.min(86, recPercent),
           currentSec: Math.min(elapsed, totalSec),
           totalSec,
           completedSegments: prepared.segments.length,
           totalSegments: prepared.segments.length,
         });
 
-        if (elapsed >= totalSec) {
+        if (elapsed >= captureEndSec) {
+          stopped = true;
+          clearTimers();
           signal?.removeEventListener('abort', abortHandler);
           resolve();
-          return;
         }
-        requestAnimationFrame(tick);
       };
 
-      requestAnimationFrame(tick);
+      const rafLoop = () => {
+        if (stopped) return;
+        drawTick();
+        if (!stopped) {
+          rafId = requestAnimationFrame(rafLoop);
+        }
+      };
+
+      // Dual heartbeat ensures frames never stall if requestAnimationFrame throttles on mobile
+      heartbeatId = setInterval(drawTick, 33);
+      rafId = requestAnimationFrame(rafLoop);
     });
 
     onProgress?.({
       phase: 'finalizing',
-      percent: 98,
+      percent: 90,
       currentSec: totalSec,
       totalSec,
       completedSegments: prepared.segments.length,
       totalSegments: prepared.segments.length,
     });
 
-    if (recorder.state !== 'inactive') {
+    // Flush trailing encoded bytes cleanly before stopping MediaRecorder
+    try {
+      activeSources.forEach((s) => s.stop());
+    } catch {
+      // ignore already stopped
+    }
+    if (recorder.state === 'recording') {
+      try {
+        recorder.requestData();
+      } catch {
+        // some browsers flush on stop only
+      }
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    }
+    if ((recorder.state as RecordingState) !== 'inactive') {
       recorder.stop();
     }
 
-    const blob = await donePromise;
+    const rawBlob = await donePromise;
+    try {
+      canvasStream.getTracks().forEach((t) => t.stop());
+    } catch {
+      // ignore track cleanup errors
+    }
+
+    if (rawBlob.size < 1024) {
+      throw new Error('EMPTY_RECORDING');
+    }
+
+    // Finalize through built-in FFmpeg into a universal fast-start H.264/AAC MP4
+    // so Android Gallery, iOS Photos & WhatsApp always display and send 100% full duration.
+    onProgress?.({
+      phase: 'finalizing',
+      percent: 94,
+      currentSec: totalSec,
+      totalSec,
+      completedSegments: prepared.segments.length,
+      totalSegments: prepared.segments.length,
+    });
+
+    const finalizeResp = await fetch('/api/poetry-video/finalize', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Expected-Duration': totalSec.toFixed(2),
+      },
+      body: rawBlob,
+      signal,
+    });
+
+    if (!finalizeResp.ok) {
+      throw new Error('VIDEO_FINALIZE_FAILED');
+    }
+
+    const finalMp4Blob = await finalizeResp.blob();
+    if (finalMp4Blob.size < 1024) {
+      throw new Error('VIDEO_FINALIZE_FAILED');
+    }
+
+    const headerDur = parseFloat(finalizeResp.headers.get('X-Video-Duration') || '');
+    const verifiedDurationSec =
+      Number.isFinite(headerDur) && headerDur > 0 ? headerDur : totalSec;
+
+    onProgress?.({
+      phase: 'finalizing',
+      percent: 99,
+      currentSec: verifiedDurationSec,
+      totalSec: verifiedDurationSec,
+      completedSegments: prepared.segments.length,
+      totalSegments: prepared.segments.length,
+    });
+
     const aspectTag = aspect === '9:16' ? '9x16' : '16x9';
     const styleTag = style === 'tarannum' ? 'tarannum' : 'taht-ul-lafz';
-    const fileName = `urdu-poetry-${video.id}-${aspectTag}-${styleTag}.${extension}`;
+    const fileName = `urdu-poetry-${video.id}-${aspectTag}-${styleTag}.mp4`;
 
     return {
-      blob,
-      mimeType,
-      extension,
+      blob: finalMp4Blob,
+      mimeType: 'video/mp4',
+      extension: 'mp4',
       fileName,
-      durationSec: totalSec,
+      durationSec: verifiedDurationSec,
     };
   } finally {
     await audioCtx.close().catch(() => {});
@@ -1396,8 +1807,10 @@ export function triggerVideoDownload(result: VideoExportResult): void {
   const a = document.createElement('a');
   a.href = url;
   a.download = result.fileName;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 5000);
+  // Keep Blob URL alive 60s so Android download managers finish saving full MP4 files
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }

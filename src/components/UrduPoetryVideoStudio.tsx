@@ -484,6 +484,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
         durationSec: remainingDur,
         speechWindows,
         warmthEnabled: useWarmth,
+        mood: activeVideo.category,
       });
       if (ambSrc) {
         sourcesRef.current.push(ambSrc);
@@ -755,6 +756,14 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                 ? 'यह ब्राउज़र वीडियो रिकॉर्डिंग सपोर्ट नहीं करता। कृपया Chrome या Edge उपयोग करें।'
                 : 'This browser does not support video export. Please try Chrome or Edge.'
           );
+        } else if (msg === 'VIDEO_FINALIZE_FAILED' || msg === 'EMPTY_RECORDING') {
+          setErrorMsg(
+            isUrdu
+              ? 'پوری ویڈیو تیار کرنے میں مسئلہ آیا۔ براہِ کرم دوبارہ ڈاؤن لوڈ دبائیں۔'
+              : isHindi
+                ? 'पूरी वीडियो तैयार करने में दिक्कत आई। कृपया दोबारा डाउनलोड दबाएँ।'
+                : 'Could not finalize the full-length MP4. Please try downloading again.'
+          );
         } else {
           setErrorMsg(getPoetryTtsErrorMessage(msg, language));
         }
@@ -809,18 +818,18 @@ export const UrduPoetryVideoStudio: React.FC = () => {
           </div>
           <span className="text-xs font-bold text-[#064E3B]/80 tabular-nums">
             {isUrdu
-              ? `${ALL_POETRY_VIDEOS.length} ویڈیوز · اوریجنل مصور الوداع + 100 منفرد کلام`
+              ? `${ALL_POETRY_VIDEOS.length} ویڈیوز · 4 اوریجنل ایڈیشن + 100 منفرد کلام`
               : isHindi
-                ? `${ALL_POETRY_VIDEOS.length} वीडियो · ओरिजिनल अलविदा + 100 नए कलाम`
-                : `${ALL_POETRY_VIDEOS.length} Videos · Original Alvida + 100 Fresh Poems`}
+                ? `${ALL_POETRY_VIDEOS.length} वीडियो · 4 ओरिजिनल एडिशन + 100 नए कलाम`
+                : `${ALL_POETRY_VIDEOS.length} Videos · 4 Original Editions + 100 Poems`}
           </span>
         </div>
         <p className={`text-xs sm:text-sm text-stone-700 ${isUrdu ? 'font-nastaleeq text-base leading-relaxed' : ''}`}>
           {isUrdu
-            ? 'نیا کاپی رائٹ فری الوداعی ویڈیو (6 اصلی مصور مناظر اور تازہ ترنم آواز) سمیت 100 منفرد روحانی کلام — 9:16 ریلز اور 16:9 یوٹیوب ڈاؤن لوڈ کے ساتھ۔'
+            ? '4 کاپی رائٹ فری اوریجنل ایچ ڈی ویڈیوز (بولڈ فونٹس، مصور مناظر اور موضوع کے مطابق پسِ پردہ آواز) سمیت 100 منفرد کلام — 9:16 ریلز اور 16:9 یوٹیوب فل MP4 ڈاؤن لوڈ کے ساتھ۔'
             : isHindi
-              ? 'नया कॉपीराइट-फ़्री अलविदा वीडियो (6 ओरिजिनल पेंटेड सीन और ताज़ा तरन्नुम आवाज़) सहित 100 नए रूहानी कलाम — 9:16 रील्स व 16:9 यूट्यूब डाउनलोड के साथ।'
-              : 'Includes the copyright-free Alvida edition (6 original painted scenes synced per line + fresh Tarannum voice) plus 100 exclusive poems in 9:16 and 16:9.'}
+              ? '4 कॉपीराइट-फ़्री ओरिजिनल HD वीडियो (बोल्ड फ़ॉन्ट्स, पेंटेड सीन और मूड के मुताबिक़ बैकग्राउंड आवाज़) सहित 100 नए कलाम — 9:16 रील्स व 16:9 यूट्यूब फुल MP4 डाउनलोड के साथ।'
+              : 'Includes 4 copyright-free Original HD editions (bold typography, painted scenes, mood-matched ambience) plus 100 exclusive poems in 9:16 and 16:9.'}
         </p>
       </div>
 
@@ -1116,9 +1125,15 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                       : isHindi
                         ? `ऑडियो तैयारी (${exportProgress.completedSegments}/${exportProgress.totalSegments})`
                         : `Audio ${exportProgress.completedSegments}/${exportProgress.totalSegments}`
-                    : `${exportProgress?.percent || 0}% · ${formatVideoDuration(
-                        exportProgress?.currentSec || 0
-                      )} / ${formatVideoDuration(exportProgress?.totalSec || totalSec)}`}
+                    : exportProgress?.phase === 'finalizing'
+                      ? isUrdu
+                        ? `پوری ویڈیو تیار ہو رہی ہے... (${exportProgress.percent}%)`
+                        : isHindi
+                          ? `पूरी वीडियो तैयार हो रही है... (${exportProgress.percent}%)`
+                          : `Finalizing full MP4... (${exportProgress.percent}%)`
+                      : `${exportProgress?.percent || 0}% · ${formatVideoDuration(
+                          exportProgress?.currentSec || 0
+                        )} / ${formatVideoDuration(exportProgress?.totalSec || totalSec)}`}
                 </div>
                 <button
                   type="button"
@@ -1366,11 +1381,17 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                     <div className="relative flex items-center justify-between gap-2 text-[11px] font-bold text-[#F3DDA0]/95 tabular-nums">
                       <span className="truncate">
                         {v.featured
-                          ? isUrdu
-                            ? 'اوریجنل · 6 مصور مناظر'
-                            : isHindi
-                              ? 'ओरिजिनल · 6 पेंटेड सीन'
-                              : 'Original · 6 Painted Scenes'
+                          ? v.kineticLines
+                            ? isUrdu
+                              ? `کائنیٹک ایچ ڈی · ${v.lineBackgrounds?.length || v.totalLines} مناظر`
+                              : isHindi
+                                ? `काइनेटिक HD · ${v.lineBackgrounds?.length || v.totalLines} सीन`
+                                : `Kinetic HD · ${v.lineBackgrounds?.length || v.totalLines} Scenes`
+                            : isUrdu
+                              ? `اوریجنل · ${v.lineBackgrounds?.length || v.totalLines} مصور مناظر`
+                              : isHindi
+                                ? `ओरिजिनल · ${v.lineBackgrounds?.length || v.totalLines} पेंटेड सीन`
+                                : `Original · ${v.lineBackgrounds?.length || v.totalLines} Painted Scenes`
                           : `#${String(v.index).padStart(3, '0')} · ${
                               isUrdu ? v.moodBadgeUr : isHindi ? v.moodBadgeHi : v.moodBadgeEn
                             }`}

@@ -3,6 +3,8 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import http from 'http';
 import fs from 'fs/promises';
+import { createReadStream, createWriteStream } from 'fs';
+import { spawn } from 'child_process';
 import os from 'os';
 import path from 'path';
 import crypto from 'crypto';
@@ -3214,6 +3216,229 @@ async function startServer() {
         return;
       }
       res.status(502).json({ error: errMsg });
+    }
+  });
+
+  // ── UNIVERSAL H.264/AAC FAST-START MP4 FINALIZER (Android Gallery & WhatsApp Safe) ──
+  const poetryVideoFinalizeRateMap = new Map<string, { count: number; resetAt: number }>();
+  const MAX_FINALIZE_BYTES = 80 * 1024 * 1024; // 80 MB ceiling for up to ~90s HD recordings
+
+  function checkVideoFinalizeRateLimit(ip: string): boolean {
+    const now = Date.now();
+    const rec = poetryVideoFinalizeRateMap.get(ip);
+    if (!rec || now > rec.resetAt) {
+      poetryVideoFinalizeRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (rec.count >= 15) return false;
+    rec.count += 1;
+    return true;
+  }
+
+  function runProcessWithTimeout(
+    cmd: string,
+    args: string[],
+    timeoutMs: number
+  ): Promise<{ stdout: string; stderr: string }> {
+    return new Promise((resolve, reject) => {
+      const child = spawn(cmd, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          child.kill('SIGKILL');
+        } catch {
+          // already exited
+        }
+        reject(new Error(`${cmd}_TIMEOUT`));
+      }, timeoutMs);
+
+      child.stdout.on('data', (chunk: Buffer) => {
+        if (stdout.length < 16_384) stdout += chunk.toString('utf8');
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        if (stderr.length < 32_768) stderr += chunk.toString('utf8');
+      });
+      child.on('error', (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      });
+      child.on('close', (code) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (code === 0) {
+          resolve({ stdout, stderr });
+        } else {
+          reject(new Error(`${cmd}_EXIT_${code}: ${stderr.slice(0, 300)}`));
+        }
+      });
+    });
+  }
+
+  app.post('/api/poetry-video/finalize', async (req: Request, res: Response) => {
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+      .split(',')[0]
+      .trim();
+    if (!checkVideoFinalizeRateLimit(clientIp)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
+
+    const jobId = crypto.randomUUID();
+    const inputPath = path.join(os.tmpdir(), `poetry-in-${jobId}.bin`);
+    const outputPath = path.join(os.tmpdir(), `poetry-out-${jobId}.mp4`);
+    let cleaned = false;
+
+    const cleanupFiles = async () => {
+      if (cleaned) return;
+      cleaned = true;
+      await Promise.all([
+        fs.unlink(inputPath).catch(() => {}),
+        fs.unlink(outputPath).catch(() => {}),
+      ]);
+    };
+
+    try {
+      // Stream raw binary upload straight to temp disk (zero large in-RAM buffering)
+      const receivedBytes = await new Promise<number>((resolve, reject) => {
+        let total = 0;
+        let finished = false;
+        const out = createWriteStream(inputPath);
+
+        const fail = (err: Error) => {
+          if (finished) return;
+          finished = true;
+          out.destroy();
+          reject(err);
+        };
+
+        out.on('error', (err) => fail(err));
+        out.on('finish', () => {
+          if (finished) return;
+          finished = true;
+          resolve(total);
+        });
+
+        req.on('data', (chunk: Buffer) => {
+          total += chunk.length;
+          if (total > MAX_FINALIZE_BYTES) {
+            req.destroy();
+            fail(new Error('FILE_TOO_LARGE'));
+            return;
+          }
+          if (!out.write(chunk)) {
+            req.pause();
+            out.once('drain', () => req.resume());
+          }
+        });
+        req.on('end', () => out.end());
+        req.on('error', (err) => fail(err));
+        req.on('aborted', () => fail(new Error('UPLOAD_ABORTED')));
+      });
+
+      if (receivedBytes < 1024) {
+        await cleanupFiles();
+        res.status(400).json({ error: 'EMPTY_VIDEO_UPLOAD' });
+        return;
+      }
+
+      // Optional expected duration hint clamped safely (never trusted as shell input)
+      const rawExpected = Number(req.headers['x-expected-duration'] || '');
+      const expectedSec =
+        Number.isFinite(rawExpected) && rawExpected >= 1 && rawExpected <= 180
+          ? rawExpected
+          : null;
+
+      // Re-encode to universal CFR H.264 (yuv420p) + AAC-LC 44.1kHz stereo with faststart moov header
+      const ffmpegArgs = [
+        '-y',
+        '-hide_banner',
+        '-loglevel', 'error',
+        '-fflags', '+genpts+discardcorrupt',
+        '-i', inputPath,
+        '-map', '0:v:0',
+        '-map', '0:a:0?',
+        '-c:v', 'libx264',
+        '-preset', 'veryfast',
+        '-crf', '22',
+        '-profile:v', 'main',
+        '-level', '3.1',
+        '-pix_fmt', 'yuv420p',
+        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        '-r', '30',
+        '-vsync', 'cfr',
+        '-c:a', 'aac',
+        '-b:a', '128k',
+        '-ar', '44100',
+        '-ac', '2',
+        '-af', 'aresample=async=1:first_pts=0',
+        '-movflags', '+faststart',
+        outputPath,
+      ];
+
+      await runProcessWithTimeout('ffmpeg', ffmpegArgs, 120_000);
+
+      // Verify exact finalized MP4 container duration with ffprobe
+      let verifiedDuration = expectedSec || 0;
+      try {
+        const probe = await runProcessWithTimeout(
+          'ffprobe',
+          [
+            '-v', 'error',
+            '-show_entries', 'format=duration',
+            '-of', 'default=noprint_wrappers=1:nokey=1',
+            outputPath,
+          ],
+          15_000
+        );
+        const parsed = parseFloat(probe.stdout.trim());
+        if (Number.isFinite(parsed) && parsed > 0) {
+          verifiedDuration = parsed;
+        }
+      } catch {
+        // Proceed with expected duration fallback if probe output is unavailable
+      }
+
+      const stat = await fs.stat(outputPath);
+      if (stat.size < 1024) {
+        throw new Error('EMPTY_FINALIZED_MP4');
+      }
+
+      res.setHeader('Content-Type', 'video/mp4');
+      res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('X-Video-Duration', verifiedDuration.toFixed(2));
+
+      const readStream = createReadStream(outputPath);
+      res.on('close', () => {
+        readStream.destroy();
+        void cleanupFiles();
+      });
+      readStream.on('error', () => {
+        if (!res.headersSent) {
+          res.status(500).json({ error: 'STREAM_FAILED' });
+        } else {
+          res.destroy();
+        }
+        void cleanupFiles();
+      });
+      readStream.pipe(res);
+    } catch (err) {
+      await cleanupFiles();
+      const msg = err instanceof Error ? err.message : 'FINALIZE_FAILED';
+      console.error('[POST /api/poetry-video/finalize] Error:', msg);
+      if (msg === 'FILE_TOO_LARGE') {
+        res.status(413).json({ error: 'FILE_TOO_LARGE' });
+      } else {
+        res.status(500).json({ error: 'VIDEO_FINALIZE_FAILED' });
+      }
     }
   });
 
