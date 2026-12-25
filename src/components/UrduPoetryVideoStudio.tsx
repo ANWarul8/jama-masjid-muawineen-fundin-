@@ -37,6 +37,7 @@ import {
   ensureNastaleeqFontLoaded,
   exportPoetryVideo,
   getCanvasDimensions,
+  preloadVideoSceneImages,
   preparePoetryVideo,
   renderPoetryVideoFrame,
   selectBestBrowserUrduVoice,
@@ -102,7 +103,9 @@ export const UrduPoetryVideoStudio: React.FC = () => {
 
   const [activeVideoId, setActiveVideoId] = useState<string>(ALL_POETRY_VIDEOS[0]?.id || 'vp-001');
   const [aspect, setAspect] = useState<PoetryVideoAspectRatio>(loadAspect);
-  const [audioStyle, setAudioStyle] = useState<PoetryAudioStyle>(loadStyle);
+  const [audioStyle, setAudioStyle] = useState<PoetryAudioStyle>(
+    () => ALL_POETRY_VIDEOS[0]?.defaultStyle || loadStyle()
+  );
   const [mushairaWarmth, setMushairaWarmth] = useState<boolean>(loadMushairaWarmthPref);
   const [bookmarks, setBookmarks] = useState<string[]>(() => loadStringArray(VIDEO_BOOKMARKS_KEY));
   const [downloadedIds, setDownloadedIds] = useState<string[]>(() =>
@@ -312,7 +315,10 @@ export const UrduPoetryVideoStudio: React.FC = () => {
 
   useEffect(() => {
     let alive = true;
-    void ensureNastaleeqFontLoaded().then(() => {
+    void Promise.all([
+      ensureNastaleeqFontLoaded(),
+      preloadVideoSceneImages(activeVideo),
+    ]).then(() => {
       if (alive && status !== 'playing' && !isExporting) {
         paintStaticPreview(status === 'paused' ? pausedOffsetSecRef.current : undefined);
       }
@@ -545,7 +551,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     if (isExporting) return;
     setErrorMsg(null);
     setExportNotice(null);
-    await ensureNastaleeqFontLoaded();
+    await Promise.all([ensureNastaleeqFontLoaded(), preloadVideoSceneImages(activeVideo)]);
     const timeline = buildBrowserSpeechTimeline(activeVideo, audioStyle);
     preparedRef.current = timeline;
     pausedOffsetSecRef.current = 0;
@@ -651,6 +657,9 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     setExportNotice(null);
     setActiveVideoId(video.id);
     setTotalSec(video.estimatedSeconds);
+    if (video.defaultStyle) {
+      setAudioStyle(video.defaultStyle);
+    }
     if (autoScroll && playerTopRef.current) {
       playerTopRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
@@ -800,18 +809,18 @@ export const UrduPoetryVideoStudio: React.FC = () => {
           </div>
           <span className="text-xs font-bold text-[#064E3B]/80 tabular-nums">
             {isUrdu
-              ? '100 نئے طویل کلام · درد بھری و روحانی آواز · 50 تا 90 سیکنڈ'
+              ? `${ALL_POETRY_VIDEOS.length} ویڈیوز · اوریجنل مصور الوداع + 100 منفرد کلام`
               : isHindi
-                ? '100 नए लंबे कलाम · दर्द-भरी व रूहानी आवाज़ · 50–90 सेकंड'
-                : '100 Fresh Long Poems · Soulful Mushaira Voice · 50–90s'}
+                ? `${ALL_POETRY_VIDEOS.length} वीडियो · ओरिजिनल अलविदा + 100 नए कलाम`
+                : `${ALL_POETRY_VIDEOS.length} Videos · Original Alvida + 100 Fresh Poems`}
           </span>
         </div>
         <p className={`text-xs sm:text-sm text-stone-700 ${isUrdu ? 'font-nastaleeq text-base leading-relaxed' : ''}`}>
           {isUrdu
-            ? 'ہر ویڈیو میں بالکل نئے اور منفرد 8 سے 10 مصرعے بغیر کسی دہراؤ کے — جمیل نوری نستعلیق اور گہری درد بھری روحانی مشاعرہ آواز کے ساتھ۔'
+            ? 'نیا کاپی رائٹ فری الوداعی ویڈیو (6 اصلی مصور مناظر اور تازہ ترنم آواز) سمیت 100 منفرد روحانی کلام — 9:16 ریلز اور 16:9 یوٹیوب ڈاؤن لوڈ کے ساتھ۔'
             : isHindi
-              ? 'हर वीडियो में बिल्कुल नए व अलग 8–10 मिसरे बिना किसी दोहराव के — जमील नूरी नस्तालीक़ और गहरी दर्द-भरी व रूहानी मुशायरा आवाज़ के साथ।'
-              : 'Every video features an exclusive, non-repeating 8–10 line Nazm or Qit’a — set in word-synced Jameel Noori Nastaleeq with deeply soulful Mushaira recitation.'}
+              ? 'नया कॉपीराइट-फ़्री अलविदा वीडियो (6 ओरिजिनल पेंटेड सीन और ताज़ा तरन्नुम आवाज़) सहित 100 नए रूहानी कलाम — 9:16 रील्स व 16:9 यूट्यूब डाउनलोड के साथ।'
+              : 'Includes the copyright-free Alvida edition (6 original painted scenes synced per line + fresh Tarannum voice) plus 100 exclusive poems in 9:16 and 16:9.'}
         </p>
       </div>
 
@@ -949,14 +958,32 @@ export const UrduPoetryVideoStudio: React.FC = () => {
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="min-w-0 space-y-0.5">
               <div className="text-xs font-bold text-[#E5C168] tabular-nums">
-                #{String(activeVideo.index).padStart(3, '0')} ·{' '}
+                {activeVideo.featured
+                  ? isUrdu
+                    ? `اوریجنل · ${activeVideo.lineBackgrounds?.length || activeVideo.totalLines} مصور مناظر`
+                    : isHindi
+                      ? `ओरिजिनल · ${activeVideo.lineBackgrounds?.length || activeVideo.totalLines} पेंटेड सीन`
+                      : `Original · ${activeVideo.lineBackgrounds?.length || activeVideo.totalLines} Painted Scenes`
+                  : `#${String(activeVideo.index).padStart(3, '0')}`}{' '}
+                ·{' '}
                 {isUrdu
                   ? activeVideo.moodBadgeUr
                   : isHindi
                     ? activeVideo.moodBadgeHi
                     : activeVideo.moodBadgeEn}{' '}
                 · {activeVideo.totalVerses} {isUrdu ? 'اشعار' : isHindi ? 'शेर' : 'couplets'} ·{' '}
-                {isUrdu ? 'درد بھری روحانی آواز' : isHindi ? 'दर्द-भरी रूहानी आवाज़' : 'Soulful Voice'} ·{' '}
+                {audioStyle === 'tarannum'
+                  ? isUrdu
+                    ? 'ترنم آواز'
+                    : isHindi
+                      ? 'तरन्नुम आवाज़'
+                      : 'Tarannum Voice'
+                  : isUrdu
+                    ? 'تحت اللفظ آواز'
+                    : isHindi
+                      ? 'तहत-उल-लफ़्ज़ आवाज़'
+                      : 'Taht-ul-Lafz Voice'}{' '}
+                ·{' '}
                 {activeVoiceSource === 'browser' &&
                   (isUrdu ? 'براؤزر بیک اپ · ' : isHindi ? 'ब्राउज़र बैकअप · ' : 'Browser Backup · ')}
                 ~{formatVideoDuration(totalSec)}
@@ -1307,6 +1334,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
               const isSaved = bookmarks.includes(v.id);
               const isDownloaded = downloadedIds.includes(v.id);
 
+              const hasThumb = Boolean(v.featured && v.lineBackgrounds && v.lineBackgrounds[0]);
               return (
                 <button
                   key={v.id}
@@ -1315,28 +1343,51 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                   className={`group text-start rounded-2xl overflow-hidden border transition-all cursor-pointer flex flex-col justify-between bg-[#04241A] text-white ${
                     isSelected
                       ? 'border-[#E5C168] ring-2 ring-[#E5C168]/50'
-                      : 'border-[#0C4F3B] hover:border-[#E5C168]/70'
+                      : v.featured
+                        ? 'border-[#E5C168]/60 hover:border-[#E5C168]'
+                        : 'border-[#0C4F3B] hover:border-[#E5C168]/70'
                   }`}
                 >
-                  <div className="p-3.5 space-y-2 bg-gradient-to-b from-[#0A4634] to-[#031D15]">
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-[#F3DDA0]/90 tabular-nums">
-                      <span>
-                        #{String(v.index).padStart(3, '0')} ·{' '}
-                        {isUrdu ? v.moodBadgeUr : isHindi ? v.moodBadgeHi : v.moodBadgeEn}
+                  <div
+                    className={`relative p-3.5 space-y-2 overflow-hidden ${
+                      hasThumb ? 'bg-[#031D15]' : 'bg-gradient-to-b from-[#0A4634] to-[#031D15]'
+                    }`}
+                  >
+                    {hasThumb && v.lineBackgrounds?.[0] && (
+                      <>
+                        <img
+                          src={v.lineBackgrounds[0]}
+                          alt={v.titleEn}
+                          className="absolute inset-0 w-full h-full object-cover opacity-55 group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-b from-[#031D15]/60 via-[#031D15]/70 to-[#031D15]/95" />
+                      </>
+                    )}
+                    <div className="relative flex items-center justify-between gap-2 text-[11px] font-bold text-[#F3DDA0]/95 tabular-nums">
+                      <span className="truncate">
+                        {v.featured
+                          ? isUrdu
+                            ? 'اوریجنل · 6 مصور مناظر'
+                            : isHindi
+                              ? 'ओरिजिनल · 6 पेंटेड सीन'
+                              : 'Original · 6 Painted Scenes'
+                          : `#${String(v.index).padStart(3, '0')} · ${
+                              isUrdu ? v.moodBadgeUr : isHindi ? v.moodBadgeHi : v.moodBadgeEn
+                            }`}
                       </span>
-                      <span className="px-1.5 py-0.5 rounded bg-black/35 border border-[#E5C168]/25">
+                      <span className="shrink-0 px-1.5 py-0.5 rounded bg-black/45 border border-[#E5C168]/30">
                         {formatVideoDuration(v.estimatedSeconds)}
                       </span>
                     </div>
 
                     <div
                       dir="rtl"
-                      className="font-nastaleeq text-xl leading-[2.05] text-[#F8FAFC] group-hover:text-[#F7DF8D] transition-colors line-clamp-1"
+                      className="relative font-nastaleeq text-xl leading-[2.05] text-[#F8FAFC] group-hover:text-[#F7DF8D] transition-colors line-clamp-1"
                     >
                       {v.titleUr}
                     </div>
 
-                    <div className="text-xs text-[#E5C168] font-semibold line-clamp-1">
+                    <div className="relative text-xs text-[#E5C168] font-semibold line-clamp-1">
                       — {isUrdu ? v.penNameUr : isHindi ? v.penNameHi : v.penNameEn}
                     </div>
                   </div>

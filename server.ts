@@ -309,6 +309,35 @@ function formatPoetryWithNaturalBreaths(rawText: string): string {
   return out.join('\n');
 }
 
+function ensureWavContainer(raw: Buffer, mimeType?: string): Buffer {
+  if (
+    raw.length > 44 &&
+    raw.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    raw.subarray(8, 12).toString('ascii') === 'WAVE'
+  ) {
+    return raw;
+  }
+  // Parse sample rate from mimeType such as "audio/L16;codec=pcm;rate=24000"
+  const rateMatch = String(mimeType || '').match(/rate=(\d+)/i);
+  const sampleRate = rateMatch ? Math.max(8000, Math.min(48000, Number(rateMatch[1]))) : 24000;
+  const aligned = raw.length % 2 === 0 ? raw : raw.subarray(0, raw.length - 1);
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + aligned.length, 4);
+  header.write('WAVE', 8);
+  header.write('fmt ', 12);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20); // PCM
+  header.writeUInt16LE(1, 22); // Mono
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate * 2, 28); // Byte rate
+  header.writeUInt16LE(2, 32); // Block align
+  header.writeUInt16LE(16, 34); // Bits per sample
+  header.write('data', 36);
+  header.writeUInt32LE(aligned.length, 40);
+  return Buffer.concat([header, aligned]);
+}
+
 async function generateUrduPoetryWav(
   cacheKey: string,
   poetryText: string,
@@ -401,7 +430,7 @@ async function generateUrduPoetryWav(
 
         const base64Audio = interaction.output_audio?.data;
         if (base64Audio) {
-          const decoded = Buffer.from(base64Audio, 'base64');
+          const decoded = ensureWavContainer(Buffer.from(base64Audio, 'base64'), 'audio/wav');
           if (decoded.length > 44) {
             wavBuffer = decoded;
             break;
@@ -419,6 +448,70 @@ async function generateUrduPoetryWav(
           continue;
         }
         await new Promise((r) => setTimeout(r, 200));
+      }
+    }
+
+    // Tertiary studio fallback: Gemini 2.5 Flash Preview TTS (separate quota pool, raw L16 PCM -> WAV)
+    if (!wavBuffer || wavBuffer.length <= 44) {
+      const fallbackModel = 'gemini-2.5-flash-preview-tts';
+      const fallbackCooldownKey = `poetry:${fallbackModel}`;
+      const fallbackCooldownEnd = modelCooldownUntil.get(fallbackCooldownKey) || 0;
+      if (Date.now() >= fallbackCooldownEnd) {
+        allModelsCoolingDown = false;
+        const cleanLines = poetryText
+          .replace(/<breath>/gi, '')
+          .split('\n')
+          .map((ln) => ln.trim())
+          .filter(Boolean)
+          .join('\n');
+        const styleDirective =
+          preset === 'tarannum'
+            ? 'Recite this Urdu poetry in warm, soulful, unaccompanied Mushaira Tarannum with unhurried pacing and natural gentle pauses between couplets'
+            : 'Recite this Urdu poetry in a warm, heartfelt, natural South Asian male Mushaira Taht-ul-Lafz voice with gentle unhurried pacing and natural pauses between couplets';
+        try {
+          const res = await withTimeout(
+            audioAi.models.generateContent({
+              model: fallbackModel,
+              contents: [
+                {
+                  role: 'user',
+                  parts: [{ text: `${styleDirective}:\n${cleanLines}` }],
+                },
+              ],
+              config: {
+                responseModalities: ['AUDIO'],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: { voiceName: presetConfig.voice },
+                  },
+                },
+              },
+            }),
+            32000,
+            'GEMINI-2.5-FLASH-PREVIEW-TTS'
+          );
+          const audioPart = res.candidates?.[0]?.content?.parts?.find((part) => part.inlineData?.data);
+          const b64 = audioPart?.inlineData?.data;
+          if (b64) {
+            const decoded = ensureWavContainer(
+              Buffer.from(b64, 'base64'),
+              audioPart?.inlineData?.mimeType
+            );
+            if (decoded.length > 44) {
+              wavBuffer = decoded;
+            }
+          }
+        } catch (err) {
+          lastError = err;
+          if (isQuotaOrRateError(err)) {
+            const isDaily = isDailyQuotaError(err);
+            if (isDaily) sawDailyQuota = true;
+            modelCooldownUntil.set(
+              fallbackCooldownKey,
+              Date.now() + (isDaily ? 10 * 60 * 1000 : 45 * 1000)
+            );
+          }
+        }
       }
     }
 

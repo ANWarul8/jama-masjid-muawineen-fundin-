@@ -54,6 +54,7 @@ import {
 import type { ReadingFontSize } from './FazailAmaalReader';
 import { IslamicBookPage, triggerBookPagePrint } from './IslamicBookPage';
 import { UrduPoetryVideoStudio } from './UrduPoetryVideoStudio';
+import { selectBestBrowserUrduVoice } from '../lib/urduPoetryVideoEngine';
 
 const SCRIPT_STORAGE_KEY = 'urdu_poetry_script_mode_v1';
 const AUDIO_STYLE_STORAGE_KEY = 'urdu_poetry_audio_style_v1';
@@ -257,6 +258,13 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
     if (masteringRef.current) {
       masteringRef.current.dispose();
       masteringRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore cancel failures
+      }
     }
   }, []);
 
@@ -563,6 +571,24 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
         nextVal
       );
     }
+  };
+
+  const handlePlayBrowserBackup = (entry: UrduPoetryEntry) => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    cleanupPlayback(false);
+    setAudioError(null);
+    setActiveEntryId(entry.id);
+    setPlaybackState('playing');
+    const voice = selectBestBrowserUrduVoice();
+    const text = getEntryLinesUr(entry).join('۔ ');
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = voice?.lang || 'ur-PK';
+    if (voice) utter.voice = voice;
+    utter.rate = audioStyle === 'tarannum' ? 0.78 : 0.85;
+    utter.pitch = audioStyle === 'tarannum' ? 0.94 : 0.9;
+    utter.onend = () => setPlaybackState('idle');
+    utter.onerror = () => setPlaybackState('idle');
+    window.speechSynthesis.speak(utter);
   };
 
   const handleToggleBookmark = (id: string) => {
@@ -939,17 +965,35 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
         {audioError && (
           <div
             role="alert"
-            className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs sm:text-sm font-bold"
+            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-900 text-xs sm:text-sm font-bold"
           >
-            <span>{audioError}</span>
-            <button
-              type="button"
-              onClick={() => setAudioError(null)}
-              className="p-1 text-rose-700 hover:text-rose-950 cursor-pointer shrink-0"
-              aria-label="Dismiss error"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <span className="flex-1 min-w-[200px]">{audioError}</span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {activeEntry && (
+                <button
+                  type="button"
+                  onClick={() => handlePlayBrowserBackup(activeEntry)}
+                  className="min-h-[34px] px-3 rounded-lg bg-[#064E3B] hover:bg-emerald-950 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                >
+                  <Play className="w-3 h-3 shrink-0" />
+                  <span>
+                    {isUrdu
+                      ? 'براؤزر اُردو آواز سنیں'
+                      : isHindi
+                        ? 'ब्राउज़र उर्दू आवाज़ सुनें'
+                        : 'Play Browser Voice'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setAudioError(null)}
+                className="p-1 text-rose-700 hover:text-rose-950 cursor-pointer shrink-0"
+                aria-label="Dismiss error"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </div>
         )}
 

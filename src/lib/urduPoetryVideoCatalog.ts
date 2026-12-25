@@ -1,3 +1,4 @@
+import type { PoetryAudioStyle } from './urduPoetryData';
 import {
   ALL_EXCLUSIVE_VIDEO_POEMS,
   VIDEO_POETRY_CATEGORIES,
@@ -5,12 +6,18 @@ import {
   type VideoPoetryAspectRatio,
   type VideoPoetryCategoryId,
 } from './poetryVideos';
+import alvidaScene1 from '../assets/images/alvida_scene_1_journey_1798174870848.jpg';
+import alvidaScene2 from '../assets/images/alvida_scene_2_crossroads_1798174870118.jpg';
+import alvidaScene3 from '../assets/images/alvida_scene_3_heartache_1798174870586.jpg';
+import alvidaScene4 from '../assets/images/alvida_scene_4_beloved_town_1798174871602.jpg';
+import alvidaScene5 from '../assets/images/alvida_scene_5_tears_rain_1798174869349.jpg';
+import alvidaScene6 from '../assets/images/alvida_scene_6_farewell_horizon_1798174873724.jpg';
 
 export type PoetryVideoAspectRatio = VideoPoetryAspectRatio;
 
 export interface PoetryVideoItem {
   id: string;
-  index: number; // 1..100
+  index: number; // 0 for featured original editions, 1..100 for exclusive poems
   category: VideoPoetryCategoryId;
   titleUr: string;
   titleHi: string;
@@ -18,14 +25,20 @@ export interface PoetryVideoItem {
   penNameUr: string;
   penNameHi: string;
   penNameEn: string;
-  /** 4 to 5 exclusive non-repeating 2-line couplet stanzas (8–10 Urdu lines total) */
+  /** 3 to 5 distinct 2-line couplet stanzas */
   stanzas: Array<[string, string]>;
   totalVerses: number;
   totalLines: number;
-  estimatedSeconds: number; // Calibrated strictly within 50–90 seconds
+  estimatedSeconds: number;
   moodBadgeUr: string;
   moodBadgeHi: string;
   moodBadgeEn: string;
+  /** Optional 1-to-1 original painted scene backgrounds matched to each individual lyric line */
+  lineBackgrounds?: string[];
+  /** Optional default recitation style applied when selecting this video */
+  defaultStyle?: PoetryAudioStyle;
+  /** Marks original bespoke cinematic videos featured at the top of the folder */
+  featured?: boolean;
 }
 
 export const VIDEO_INTRO_SECONDS = 2.8;
@@ -99,7 +112,48 @@ function buildExclusiveVideoCatalog(): PoetryVideoItem[] {
   });
 }
 
-export const ALL_POETRY_VIDEOS: PoetryVideoItem[] = buildExclusiveVideoCatalog();
+/**
+ * 100% original copyright-free recreation of the farewell ("Alvida") poetry video.
+ * Pairs 6 freshly painted cinematic scenes 1-to-1 with each Urdu lyric line and
+ * defaults to soulful Urdu Tarannum voice with Mushaira Warmth mastering.
+ */
+export const ALVIDA_CINEMATIC_VIDEO: PoetryVideoItem = {
+  id: 'vp-alvida-original',
+  index: 0,
+  category: 'dard',
+  titleUr: 'دوستو… الوداع… ساتھیو… الوداع',
+  titleHi: 'दोस्तो… अलविदा… साथियो… अलविदा',
+  titleEn: 'Dosto, Alvida — Farewell Edition',
+  penNameUr: 'معاونین یونیفائیڈ ہب',
+  penNameHi: 'मुआविनीन यूनिफ़ाइड हब',
+  penNameEn: 'Muawineen Unified Hub',
+  stanzas: [
+    ['ختم آخر ہوا یہ سفر دوستو', 'اب نہ جانے ملیں گے کدھر دوستو'],
+    ['دل ہے مغموم زخمی جگر دوستو', 'چھوڑ جائیں گے پیارا نگر دوستو'],
+    ['اشک جاری ہے آنکھوں سے یوں بے بہا', 'دوستو… الوداع… ساتھیو… الوداع…'],
+  ],
+  totalVerses: 3,
+  totalLines: 6,
+  estimatedSeconds: 40,
+  moodBadgeUr: 'الوداعی کلام · اوریجنل ایڈیشن',
+  moodBadgeHi: 'अलविदाई कलाम · ओरिजिनल एडिशन',
+  moodBadgeEn: 'Farewell · Original Edition',
+  lineBackgrounds: [
+    alvidaScene1,
+    alvidaScene2,
+    alvidaScene3,
+    alvidaScene4,
+    alvidaScene5,
+    alvidaScene6,
+  ],
+  defaultStyle: 'tarannum',
+  featured: true,
+};
+
+export const ALL_POETRY_VIDEOS: PoetryVideoItem[] = [
+  ALVIDA_CINEMATIC_VIDEO,
+  ...buildExclusiveVideoCatalog(),
+];
 
 export function getExclusiveVideoPenNames() {
   const map = new Map<string, { ur: string; hi: string; en: string; count: number }>();

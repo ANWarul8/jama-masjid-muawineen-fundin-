@@ -153,6 +153,47 @@ const STAR_PARTICLES: StarParticle[] = Array.from({ length: 42 }, (_, i) => ({
   alpha: 0.16 + ((i * 29) % 50) / 100,
 }));
 
+const sceneImageCache = new Map<string, HTMLImageElement>();
+const sceneImageInflight = new Map<string, Promise<HTMLImageElement | null>>();
+
+export function getCachedSceneImage(url?: string): HTMLImageElement | null {
+  if (!url) return null;
+  const img = sceneImageCache.get(url);
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
+/**
+ * Preloads custom painted scene backgrounds for bespoke cinematic videos so
+ * both live preview and offline MediaRecorder export render zero blank frames.
+ */
+export async function preloadVideoSceneImages(video: PoetryVideoItem): Promise<void> {
+  const urls = video.lineBackgrounds;
+  if (!urls || urls.length === 0 || typeof Image === 'undefined') return;
+  await Promise.all(
+    urls.map((url) => {
+      const cached = getCachedSceneImage(url);
+      if (cached) return Promise.resolve(cached);
+      const pending = sceneImageInflight.get(url);
+      if (pending) return pending;
+      const promise = new Promise<HTMLImageElement | null>((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+          sceneImageCache.set(url, img);
+          sceneImageInflight.delete(url);
+          resolve(img);
+        };
+        img.onerror = () => {
+          sceneImageInflight.delete(url);
+          resolve(null);
+        };
+        img.src = url;
+      });
+      sceneImageInflight.set(url, promise);
+      return promise;
+    })
+  );
+}
+
 export async function ensureNastaleeqFontLoaded(): Promise<void> {
   if (typeof document === 'undefined' || !document.fonts) return;
   try {
@@ -309,7 +350,7 @@ export async function preparePoetryVideo(
     onSegmentReady?: (done: number, total: number) => void;
   }
 ): Promise<PreparedPoetryVideo> {
-  await ensureNastaleeqFontLoaded();
+  await Promise.all([ensureNastaleeqFontLoaded(), preloadVideoSceneImages(video)]);
   if (options?.signal?.aborted) {
     throw new DOMException('Aborted', 'AbortError');
   }
@@ -581,7 +622,8 @@ function drawSyncedUrduRow(
   row: WordTiming[],
   centerX: number,
   y: number,
-  currentSec: number
+  currentSec: number,
+  overPainting = false
 ): void {
   const spaceW = ctx.measureText(' ').width * 1.15;
   const widths = row.map((item) => ctx.measureText(item.word).width);
@@ -602,18 +644,25 @@ function drawSyncedUrduRow(
     const isActive = currentSec >= item.startSec && currentSec <= item.endSec;
     const isPast = currentSec > item.endSec;
 
+    if (overPainting) {
+      // Soft dark drop halo ensures Nastaleeq stays ultra-crisp against detailed brushwork
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 2;
+    }
+
     if (isActive) {
-      ctx.shadowColor = 'rgba(229, 193, 104, 0.85)';
-      ctx.shadowBlur = 22;
-      ctx.fillStyle = '#F7DF8D';
+      ctx.shadowColor = 'rgba(229, 193, 104, 0.92)';
+      ctx.shadowBlur = overPainting ? 26 : 22;
+      ctx.fillStyle = '#FFE89B';
     } else if (isPast) {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-      ctx.shadowBlur = 8;
-      ctx.fillStyle = '#F8FAFC';
+      ctx.shadowColor = overPainting ? 'rgba(0, 0, 0, 0.88)' : 'rgba(0, 0, 0, 0.55)';
+      ctx.shadowBlur = overPainting ? 16 : 8;
+      ctx.fillStyle = '#FFFFFF';
     } else {
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.35)';
-      ctx.shadowBlur = 4;
-      ctx.fillStyle = 'rgba(203, 213, 225, 0.44)';
+      ctx.shadowColor = overPainting ? 'rgba(0, 0, 0, 0.82)' : 'rgba(0, 0, 0, 0.35)';
+      ctx.shadowBlur = overPainting ? 12 : 4;
+      ctx.fillStyle = overPainting ? 'rgba(241, 245, 249, 0.72)' : 'rgba(203, 213, 225, 0.44)';
     }
 
     ctx.fillText(item.word, cursorX, y);
@@ -621,6 +670,133 @@ function drawSyncedUrduRow(
   }
 
   ctx.restore();
+}
+
+const SCENE_CROSSFADE_SEC = 0.85;
+
+/**
+ * Draws a preloaded painted scene image with aspect-safe cover cropping and
+ * gentle Ken Burns zoom/pan motion so every line feels alive in both 9:16 and 16:9.
+ */
+function drawCoverKenBurnsImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  width: number,
+  height: number,
+  progress: number,
+  sceneIndex: number,
+  alpha: number
+): void {
+  if (alpha <= 0.005 || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
+
+  const clamped = Math.max(0, Math.min(1, progress));
+  const zoomDir = sceneIndex % 2 === 0 ? 1 : -1;
+  const zoom =
+    zoomDir === 1 ? 1.03 + clamped * 0.095 : 1.125 - clamped * 0.085;
+  const driftX = (sceneIndex % 3 === 0 ? 1 : sceneIndex % 3 === 1 ? -1 : 0.4) * (clamped - 0.5) * width * 0.028;
+  const driftY = (sceneIndex % 2 === 0 ? -1 : 1) * (clamped - 0.5) * height * 0.022;
+
+  const baseScale = Math.max(width / img.naturalWidth, height / img.naturalHeight);
+  const drawW = img.naturalWidth * baseScale * zoom;
+  const drawH = img.naturalHeight * baseScale * zoom;
+  const drawX = (width - drawW) / 2 + driftX;
+  const drawY = (height - drawH) / 2 + driftY;
+
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  ctx.drawImage(img, drawX, drawY, drawW, drawH);
+  ctx.restore();
+}
+
+/**
+ * Resolves the active painted scene and optional incoming cross-fade scene
+ * directly from real audio-energy line boundaries.
+ */
+function resolveLineSceneState(
+  urls: string[],
+  prepared: PreparedPoetryVideo | null,
+  currentSec: number,
+  introEnd: number,
+  outroStart: number,
+  totalSec: number
+): {
+  activeIdx: number;
+  activeProgress: number;
+  prevIdx: number | null;
+  prevProgress: number;
+  blendAlpha: number;
+} {
+  const count = urls.length;
+  if (count <= 1 || !prepared || prepared.segments.length === 0) {
+    return {
+      activeIdx: 0,
+      activeProgress: totalSec > 0 ? Math.max(0, Math.min(1, currentSec / totalSec)) : 0,
+      prevIdx: null,
+      prevProgress: 1,
+      blendAlpha: 1,
+    };
+  }
+
+  const flatLines: Array<{ startSec: number; endSec: number }> = [];
+  for (const seg of prepared.segments) {
+    for (const ln of seg.lines) {
+      flatLines.push({ startSec: ln.startSec, endSec: ln.endSec });
+    }
+  }
+
+  if (currentSec < introEnd) {
+    return {
+      activeIdx: 0,
+      activeProgress: Math.max(0, Math.min(1, currentSec / Math.max(0.5, introEnd))) * 0.35,
+      prevIdx: null,
+      prevProgress: 1,
+      blendAlpha: 1,
+    };
+  }
+
+  if (currentSec >= outroStart) {
+    const outroDur = Math.max(0.5, totalSec - outroStart);
+    const outProg = Math.max(0, Math.min(1, (currentSec - outroStart) / outroDur));
+    return {
+      activeIdx: count - 1,
+      activeProgress: 0.65 + outProg * 0.35,
+      prevIdx: null,
+      prevProgress: 1,
+      blendAlpha: 1,
+    };
+  }
+
+  let activeIdx = 0;
+  for (let i = 0; i < flatLines.length; i += 1) {
+    if (currentSec >= flatLines[i].startSec) {
+      activeIdx = Math.min(count - 1, i);
+    }
+  }
+
+  const curStart = flatLines[activeIdx]?.startSec ?? introEnd;
+  const nextStart = flatLines[activeIdx + 1]?.startSec ?? outroStart;
+  const lineSpan = Math.max(0.8, nextStart - curStart);
+  const elapsedInLine = Math.max(0, currentSec - curStart);
+  const activeProgress = Math.max(0, Math.min(1, elapsedInLine / lineSpan));
+
+  if (activeIdx > 0 && elapsedInLine < SCENE_CROSSFADE_SEC) {
+    const blend = elapsedInLine / SCENE_CROSSFADE_SEC;
+    return {
+      activeIdx,
+      activeProgress,
+      prevIdx: activeIdx - 1,
+      prevProgress: 1,
+      blendAlpha: blend * blend * (3 - 2 * blend), // smoothstep ease
+    };
+  }
+
+  return {
+    activeIdx,
+    activeProgress,
+    prevIdx: null,
+    prevProgress: 1,
+    blendAlpha: 1,
+  };
 }
 
 export interface RenderFrameParams {
@@ -647,30 +823,95 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
     params;
 
   const isPortrait = aspect === '9:16';
+  const introEnd = prepared?.introEndSec ?? VIDEO_INTRO_SEC;
+  const outroStart = prepared?.outroStartSec ?? Math.max(introEnd + 1, totalSec - VIDEO_OUTRO_SEC);
+  const sceneUrls = video.lineBackgrounds && video.lineBackgrounds.length > 0 ? video.lineBackgrounds : null;
+  let renderedPaintedScene = false;
+  let activeLineSceneIdx = 0;
 
-  // 1. Deep Emerald Night Gradient Background
-  const bg = ctx.createRadialGradient(
-    width * 0.5,
-    height * (isPortrait ? 0.24 : 0.22),
-    width * 0.05,
-    width * 0.5,
-    height * 0.52,
-    Math.max(width, height) * 0.85
-  );
-  bg.addColorStop(0, '#0B4A37');
-  bg.addColorStop(0.45, '#052E22');
-  bg.addColorStop(1, '#021610');
-  ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, width, height);
+  // 1. Custom Per-Line Painted Cinematic Background (if provided) OR Deep Emerald Gradient
+  if (sceneUrls) {
+    ctx.fillStyle = '#021610';
+    ctx.fillRect(0, 0, width, height);
 
-  // 2. Soft Crescent Moon + Ambient Halo
-  drawCrescentMoon(
-    ctx,
-    width * (isPortrait ? 0.78 : 0.86),
-    height * (isPortrait ? 0.12 : 0.17),
-    isPortrait ? 42 : 36,
-    currentSec
-  );
+    const sceneState = resolveLineSceneState(
+      sceneUrls,
+      prepared,
+      currentSec,
+      introEnd,
+      outroStart,
+      totalSec
+    );
+    activeLineSceneIdx = sceneState.activeIdx;
+
+    const prevImg = sceneState.prevIdx !== null ? getCachedSceneImage(sceneUrls[sceneState.prevIdx]) : null;
+    const activeImg = getCachedSceneImage(sceneUrls[sceneState.activeIdx]);
+
+    if (prevImg) {
+      drawCoverKenBurnsImage(ctx, prevImg, width, height, sceneState.prevProgress, sceneState.prevIdx ?? 0, 1);
+      renderedPaintedScene = true;
+    }
+    if (activeImg) {
+      drawCoverKenBurnsImage(
+        ctx,
+        activeImg,
+        width,
+        height,
+        sceneState.activeProgress,
+        sceneState.activeIdx,
+        prevImg ? sceneState.blendAlpha : 1
+      );
+      renderedPaintedScene = true;
+    }
+
+    // Layered atmospheric twilight scrim preserves glowing painting edges while ensuring razor-sharp calligraphy
+    const scrim = ctx.createLinearGradient(0, 0, 0, height);
+    scrim.addColorStop(0, 'rgba(2, 16, 12, 0.52)');
+    scrim.addColorStop(0.24, 'rgba(2, 14, 11, 0.34)');
+    scrim.addColorStop(0.48, 'rgba(2, 12, 10, 0.58)');
+    scrim.addColorStop(0.72, 'rgba(2, 12, 10, 0.50)');
+    scrim.addColorStop(1, 'rgba(2, 14, 11, 0.78)');
+    ctx.fillStyle = scrim;
+    ctx.fillRect(0, 0, width, height);
+
+    const vignette = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.46,
+      Math.min(width, height) * 0.24,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.78
+    );
+    vignette.addColorStop(0, 'rgba(2, 10, 8, 0.08)');
+    vignette.addColorStop(1, 'rgba(1, 10, 8, 0.52)');
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, width, height);
+  }
+
+  if (!renderedPaintedScene) {
+    const bg = ctx.createRadialGradient(
+      width * 0.5,
+      height * (isPortrait ? 0.24 : 0.22),
+      width * 0.05,
+      width * 0.5,
+      height * 0.52,
+      Math.max(width, height) * 0.85
+    );
+    bg.addColorStop(0, '#0B4A37');
+    bg.addColorStop(0.45, '#052E22');
+    bg.addColorStop(1, '#021610');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, width, height);
+
+    // 2. Soft Crescent Moon + Ambient Halo
+    drawCrescentMoon(
+      ctx,
+      width * (isPortrait ? 0.78 : 0.86),
+      height * (isPortrait ? 0.12 : 0.17),
+      isPortrait ? 42 : 36,
+      currentSec
+    );
+  }
 
   // 3. Drifting Golden Stardust Particles
   ctx.save();
@@ -734,9 +975,6 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
   ctx.restore();
 
   // 6. Scene Phase: Intro / Active 2-Line Couplet / Outro
-  const introEnd = prepared?.introEndSec ?? VIDEO_INTRO_SEC;
-  const outroStart = prepared?.outroStartSec ?? Math.max(introEnd + 1, totalSec - VIDEO_OUTRO_SEC);
-
   const isIntro = prepared !== null && currentSec < introEnd;
   const isOutro = prepared !== null && currentSec >= outroStart;
 
@@ -763,10 +1001,16 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
     ctx.fillText(`— ${video.penNameUr}`, width / 2, height * (isPortrait ? 0.55 : 0.59));
 
     ctx.direction = 'ltr';
-    ctx.fillStyle = 'rgba(229, 193, 104, 0.72)';
+    ctx.fillStyle = 'rgba(229, 193, 104, 0.86)';
     ctx.font = `600 ${isPortrait ? 18 : 16}px ${LATIN_FONT_FAMILY}`;
     ctx.fillText(
-      style === 'tarannum' ? 'TARANNUM  ·  RUHANI MUSHAIRA' : 'TAHT-UL-LAFZ  ·  RUHANI MUSHAIRA',
+      video.featured
+        ? style === 'tarannum'
+          ? 'ORIGINAL EDITION  ·  TARANNUM'
+          : 'ORIGINAL EDITION  ·  TAHT-UL-LAFZ'
+        : style === 'tarannum'
+          ? 'TARANNUM  ·  RUHANI MUSHAIRA'
+          : 'TAHT-UL-LAFZ  ·  RUHANI MUSHAIRA',
       width / 2,
       height * (isPortrait ? 0.63 : 0.68)
     );
@@ -850,7 +1094,14 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       const startY = centerZoneY - blockHeight / 2 + lineHeight / 2;
 
       for (let r = 0; r < visualRows.length; r += 1) {
-        drawSyncedUrduRow(ctx, visualRows[r], width / 2, startY + r * lineHeight, currentSec);
+        drawSyncedUrduRow(
+          ctx,
+          visualRows[r],
+          width / 2,
+          startY + r * lineHeight,
+          currentSec,
+          renderedPaintedScene
+        );
       }
 
       // Dignified pen-name clearly visible below every couplet
@@ -861,22 +1112,23 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.direction = 'rtl';
-      ctx.shadowColor = 'rgba(0,0,0,0.6)';
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = '#E5C168';
+      ctx.shadowColor = 'rgba(0,0,0,0.8)';
+      ctx.shadowBlur = renderedPaintedScene ? 16 : 10;
+      ctx.fillStyle = '#F3DDA0';
       ctx.font = `700 ${isPortrait ? 38 : 30}px ${URDU_FONT_FAMILY}`;
       ctx.fillText(`— ${video.penNameUr}`, width / 2, poetY);
 
-      ctx.shadowBlur = 0;
+      ctx.shadowBlur = renderedPaintedScene ? 10 : 0;
       ctx.direction = 'ltr';
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.82)';
       ctx.font = `600 ${isPortrait ? 17 : 15}px ${LATIN_FONT_FAMILY}`;
       ctx.fillText(video.penNameEn, width / 2, poetY + (isPortrait ? 42 : 32));
       ctx.restore();
     }
 
-    // Stanza progress indicator dots
-    const dotCount = prepared?.segments.length ?? video.totalVerses;
+    // Scene / Stanza progress indicator dots (tracks each painted scene for bespoke videos)
+    const dotCount = sceneUrls ? sceneUrls.length : prepared?.segments.length ?? video.totalVerses;
+    const dotActive = sceneUrls ? activeLineSceneIdx : activeIdx;
     if (dotCount > 1) {
       const dotGap = 16;
       const dotY = height - (isPortrait ? 148 : 92);
@@ -884,13 +1136,13 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       ctx.save();
       for (let d = 0; d < dotCount; d += 1) {
         ctx.beginPath();
-        ctx.arc(startX + d * dotGap, dotY, d === activeIdx ? 5 : 3, 0, Math.PI * 2);
+        ctx.arc(startX + d * dotGap, dotY, d === dotActive ? 5 : 3, 0, Math.PI * 2);
         ctx.fillStyle =
-          d === activeIdx
+          d === dotActive
             ? '#E5C168'
-            : d < activeIdx
-              ? 'rgba(243,221,160,0.55)'
-              : 'rgba(255,255,255,0.22)';
+            : d < dotActive
+              ? 'rgba(243,221,160,0.6)'
+              : 'rgba(255,255,255,0.28)';
         ctx.fill();
       }
       ctx.restore();
@@ -992,6 +1244,9 @@ export async function exportPoetryVideo(options: {
     if (!prepared.fullAudioBuffer) {
       throw new Error('AUDIO_BUFFER_UNAVAILABLE');
     }
+
+    // Always confirm fonts & custom painted scene images are cached before MediaRecorder starts
+    await Promise.all([ensureNastaleeqFontLoaded(), preloadVideoSceneImages(video)]);
 
     const { width, height } = getCanvasDimensions(aspect);
     const canvas = options.previewCanvas || document.createElement('canvas');
