@@ -3356,7 +3356,13 @@ async function startServer() {
           ? rawExpected
           : null;
 
-      // Re-encode to universal CFR H.264 (yuv420p) + AAC-LC 44.1kHz stereo with faststart moov header
+      const rawAspect = String(req.headers['x-video-aspect'] || '9:16').trim();
+      const targetScale =
+        rawAspect === '16:9'
+          ? 'scale=1920:1080:flags=lanczos'
+          : 'scale=1080:1920:flags=lanczos';
+
+      // Re-encode to Full HD 1080p 30fps CFR H.264 (yuv420p) + AAC-LC 44.1kHz stereo normalized to -14 LUFS
       const ffmpegArgs = [
         '-y',
         '-hide_banner',
@@ -3369,16 +3375,16 @@ async function startServer() {
         '-preset', 'veryfast',
         '-crf', '22',
         '-profile:v', 'main',
-        '-level', '3.1',
+        '-level', '4.0',
         '-pix_fmt', 'yuv420p',
-        '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+        '-vf', targetScale,
         '-r', '30',
         '-vsync', 'cfr',
         '-c:a', 'aac',
         '-b:a', '128k',
         '-ar', '44100',
         '-ac', '2',
-        '-af', 'aresample=async=1:first_pts=0',
+        '-af', 'aresample=async=1:first_pts=0,loudnorm=I=-14:TP=-1.5:LRA=11',
         '-movflags', '+faststart',
         outputPath,
       ];

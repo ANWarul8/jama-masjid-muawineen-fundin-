@@ -133,7 +133,6 @@ export default defineConfig(() => {
             'pwa-*.png',
             'favicon.ico',
             'assets/index-*.{js,css}',
-            'assets/rolldown-runtime-*.js',
           ],
           navigateFallbackDenylist: [
             /^\/version\.json/,
@@ -242,13 +241,14 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: true,
+          enabled: false,
           type: 'classic',
         },
       }),
     ],
     build: {
       target: 'es2020',
+      sourcemap: false,
       cssCodeSplit: true,
       chunkSizeWarningLimit: 1200,
     },

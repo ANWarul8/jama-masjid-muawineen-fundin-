@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Bookmark,
   Check,
+  Copy,
   Download,
   Film,
   Loader2,
@@ -54,6 +55,10 @@ import {
   startMehfilAmbienceBed,
   type MushairaMasteringGraph,
 } from '../lib/urduPoetryMastering';
+import {
+  buildFacebookCaption,
+  type FacebookCaptionLang,
+} from '../lib/poetryFacebookCaptions';
 
 const VIDEO_BOOKMARKS_KEY = 'urdu_poetry_video_bookmarks_v2';
 const VIDEO_DOWNLOADED_KEY = 'urdu_poetry_video_downloaded_v2';
@@ -123,6 +128,9 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   const [exportNotice, setExportNotice] = useState<string | null>(null);
   const [isQuotaBlocked, setIsQuotaBlocked] = useState(false);
   const [activeVoiceSource, setActiveVoiceSource] = useState<'studio' | 'browser'>('studio');
+  const [captionLang, setCaptionLang] = useState<FacebookCaptionLang>(language);
+  const [captionCopied, setCaptionCopied] = useState(false);
+  const captionCopyTimerRef = useRef<number | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playerTopRef = useRef<HTMLDivElement | null>(null);
@@ -181,6 +189,47 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     () => ALL_POETRY_VIDEOS.find((v) => v.id === activeVideoId) || ALL_POETRY_VIDEOS[0],
     [activeVideoId]
   );
+
+  const facebookCaption = useMemo(
+    () => buildFacebookCaption(activeVideo, captionLang),
+    [activeVideo, captionLang]
+  );
+
+  const handleCopyFacebookCaption = useCallback(async () => {
+    const text = facebookCaption.fullText;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      setCaptionCopied(true);
+      if (captionCopyTimerRef.current) {
+        window.clearTimeout(captionCopyTimerRef.current);
+      }
+      captionCopyTimerRef.current = window.setTimeout(() => {
+        setCaptionCopied(false);
+      }, 2200);
+    } catch {
+      setCaptionCopied(false);
+    }
+  }, [facebookCaption.fullText]);
+
+  useEffect(() => {
+    return () => {
+      if (captionCopyTimerRef.current) {
+        window.clearTimeout(captionCopyTimerRef.current);
+      }
+    };
+  }, []);
 
   const poetOptions = useMemo(() => getExclusiveVideoPenNames(), []);
 
@@ -818,18 +867,18 @@ export const UrduPoetryVideoStudio: React.FC = () => {
           </div>
           <span className="text-xs font-bold text-[#064E3B]/80 tabular-nums">
             {isUrdu
-              ? `${ALL_POETRY_VIDEOS.length} ویڈیوز · 4 اوریجنل ایڈیشن + 100 منفرد کلام`
+              ? `${ALL_POETRY_VIDEOS.length} ویڈیوز · 6 اوریجنل ایڈیشن + 100 منفرد کلام`
               : isHindi
-                ? `${ALL_POETRY_VIDEOS.length} वीडियो · 4 ओरिजिनल एडिशन + 100 नए कलाम`
-                : `${ALL_POETRY_VIDEOS.length} Videos · 4 Original Editions + 100 Poems`}
+                ? `${ALL_POETRY_VIDEOS.length} वीडियो · 6 ओरिजिनल एडिशन + 100 नए कलाम`
+                : `${ALL_POETRY_VIDEOS.length} Videos · 6 Original Editions + 100 Poems`}
           </span>
         </div>
         <p className={`text-xs sm:text-sm text-stone-700 ${isUrdu ? 'font-nastaleeq text-base leading-relaxed' : ''}`}>
           {isUrdu
-            ? '4 کاپی رائٹ فری اوریجنل ایچ ڈی ویڈیوز (بولڈ فونٹس، مصور مناظر اور موضوع کے مطابق پسِ پردہ آواز) سمیت 100 منفرد کلام — 9:16 ریلز اور 16:9 یوٹیوب فل MP4 ڈاؤن لوڈ کے ساتھ۔'
+            ? '6 کاپی رائٹ فری اوریجنل ایچ ڈی ویڈیوز (3D توکل کہانی، ماں، والد، الوداع اور مناجات — بولڈ فونٹس، مصور مناظر اور موضوع کے مطابق پسِ پردہ آواز) سمیت 100 منفرد کلام اور فیس بک کیپشن باکس۔'
             : isHindi
-              ? '4 कॉपीराइट-फ़्री ओरिजिनल HD वीडियो (बोल्ड फ़ॉन्ट्स, पेंटेड सीन और मूड के मुताबिक़ बैकग्राउंड आवाज़) सहित 100 नए कलाम — 9:16 रील्स व 16:9 यूट्यूब फुल MP4 डाउनलोड के साथ।'
-              : 'Includes 4 copyright-free Original HD editions (bold typography, painted scenes, mood-matched ambience) plus 100 exclusive poems in 9:16 and 16:9.'}
+              ? '6 कॉपीराइट-फ़्री ओरिजिनल HD वीडियो (3D तवक्कुल कहानी, माँ, वालिद, अलविदा व मुनाजात — बोल्ड फ़ॉन्ट्स, पेंटेड सीन और मूड के मुताबिक़ बैकग्राउंड आवाज़) सहित 100 नए कलाम व फ़ेसबुक कैप्शन बॉक्स।'
+              : 'Includes 6 copyright-free Original HD editions (3D Tawakkul Story, Maa, Walid, Munajat & Alvida — bold typography, unique scenes, mood-matched audio) plus 100 poems and ready Facebook captions.'}
         </p>
       </div>
 
@@ -1200,6 +1249,114 @@ export const UrduPoetryVideoStudio: React.FC = () => {
         </div>
       </div>
 
+      {/* Copy-Ready Facebook Post Caption Box (below every video player) */}
+      <div className="bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="min-w-0">
+            <h4 className={`text-sm font-black text-[#064E3B] ${isUrdu ? 'font-nastaleeq text-lg leading-none' : ''}`}>
+              {isUrdu
+                ? 'فیس بک پوسٹ کیپشن'
+                : isHindi
+                  ? 'फ़ेसबुक पोस्ट कैप्शन'
+                  : 'Facebook Post Caption'}
+            </h4>
+            <p className="text-xs text-stone-600 mt-0.5">
+              {isUrdu
+                ? 'سوال · شیئر/محفوظ کریں · ہیش ٹیگز'
+                : isHindi
+                  ? 'सवाल · शेयर/सेव · हैशटैग्स'
+                  : '1-line question · share/save prompt · hashtags'}
+            </p>
+          </div>
+
+          <div className="inline-flex items-center p-1 rounded-lg bg-white border border-[#D8C9AA]">
+            {(
+              [
+                { id: 'ur', label: 'اردو' },
+                { id: 'hi', label: 'हिंदी' },
+                { id: 'en', label: 'Roman' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => {
+                  setCaptionLang(opt.id);
+                  setCaptionCopied(false);
+                }}
+                className={`min-h-[34px] px-2.5 rounded-md text-xs font-bold transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                  captionLang === opt.id
+                    ? 'bg-[#064E3B] text-white'
+                    : 'text-stone-700 hover:bg-[#F2E9D6]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div
+          dir={captionLang === 'ur' ? 'rtl' : 'ltr'}
+          className="pt-3 border-t border-[#D8C9AA]/70 space-y-2.5"
+        >
+          <p
+            className={`text-stone-900 font-bold ${
+              captionLang === 'ur'
+                ? 'font-nastaleeq text-xl leading-[2.0]'
+                : 'text-sm sm:text-base leading-relaxed'
+            }`}
+          >
+            {facebookCaption.question}
+          </p>
+
+          <p
+            className={`text-stone-700 ${
+              captionLang === 'ur'
+                ? 'font-nastaleeq text-base leading-[1.95]'
+                : 'text-xs sm:text-sm leading-relaxed'
+            }`}
+          >
+            {facebookCaption.cta}
+          </p>
+
+          <p dir="ltr" className="text-xs font-semibold text-[#064E3B]/85 leading-relaxed">
+            {facebookCaption.hashtags.join('  ')}
+          </p>
+        </div>
+
+        <div className="pt-1 flex justify-end">
+          <button
+            type="button"
+            onClick={() => void handleCopyFacebookCaption()}
+            className={`min-h-[44px] px-5 rounded-xl inline-flex items-center gap-2 text-xs sm:text-sm font-black transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+              captionCopied
+                ? 'bg-emerald-700 text-white'
+                : 'bg-[#064E3B] hover:bg-emerald-950 text-[#F7DF8D]'
+            }`}
+          >
+            {captionCopied ? (
+              <Check className="w-4 h-4 shrink-0" />
+            ) : (
+              <Copy className="w-4 h-4 shrink-0" />
+            )}
+            <span>
+              {captionCopied
+                ? isUrdu
+                  ? 'کاپی ہو گیا!'
+                  : isHindi
+                    ? 'कॉपी हो गया!'
+                    : 'Copied!'
+                : isUrdu
+                  ? 'فیس بک کیپشن کاپی کریں'
+                  : isHindi
+                    ? 'फ़ेसबुक कैप्शन कॉपी करें'
+                    : 'Copy Facebook Caption'}
+            </span>
+          </button>
+        </div>
+      </div>
+
       {/* 100-Video Playlist Filters */}
       <div className="bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-col sm:flex-row gap-2.5">
@@ -1381,17 +1538,23 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                     <div className="relative flex items-center justify-between gap-2 text-[11px] font-bold text-[#F3DDA0]/95 tabular-nums">
                       <span className="truncate">
                         {v.featured
-                          ? v.kineticLines
+                          ? v.isAnimatedStory
                             ? isUrdu
-                              ? `کائنیٹک ایچ ڈی · ${v.lineBackgrounds?.length || v.totalLines} مناظر`
+                              ? `3D کہانی · ${v.storyShots?.length || v.totalVerses} اینی میٹڈ شاٹس`
                               : isHindi
-                                ? `काइनेटिक HD · ${v.lineBackgrounds?.length || v.totalLines} सीन`
-                                : `Kinetic HD · ${v.lineBackgrounds?.length || v.totalLines} Scenes`
-                            : isUrdu
-                              ? `اوریجنل · ${v.lineBackgrounds?.length || v.totalLines} مصور مناظر`
-                              : isHindi
-                                ? `ओरिजिनल · ${v.lineBackgrounds?.length || v.totalLines} पेंटेड सीन`
-                                : `Original · ${v.lineBackgrounds?.length || v.totalLines} Painted Scenes`
+                                ? `3D कहानी · ${v.storyShots?.length || v.totalVerses} एनिमेटेड शॉट्स`
+                                : `3D Story · ${v.storyShots?.length || v.totalVerses} Animated Shots`
+                            : v.kineticLines
+                              ? isUrdu
+                                ? `کائنیٹک ایچ ڈی · ${v.lineBackgrounds?.length || v.totalLines} مناظر`
+                                : isHindi
+                                  ? `काइनेटिक HD · ${v.lineBackgrounds?.length || v.totalLines} सीन`
+                                  : `Kinetic HD · ${v.lineBackgrounds?.length || v.totalLines} Scenes`
+                              : isUrdu
+                                ? `اوریجنل · ${v.lineBackgrounds?.length || v.totalLines} مصور مناظر`
+                                : isHindi
+                                  ? `ओरिजिनल · ${v.lineBackgrounds?.length || v.totalLines} पेंटेड सीन`
+                                  : `Original · ${v.lineBackgrounds?.length || v.totalLines} Painted Scenes`
                           : `#${String(v.index).padStart(3, '0')} · ${
                               isUrdu ? v.moodBadgeUr : isHindi ? v.moodBadgeHi : v.moodBadgeEn
                             }`}

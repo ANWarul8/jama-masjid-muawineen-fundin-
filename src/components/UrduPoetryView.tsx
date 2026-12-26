@@ -7,6 +7,7 @@ import {
   Download,
   Feather,
   Film,
+  ImageDown,
   Loader2,
   Mic,
   Music2,
@@ -54,6 +55,8 @@ import {
 import type { ReadingFontSize } from './FazailAmaalReader';
 import { IslamicBookPage, triggerBookPagePrint } from './IslamicBookPage';
 import { UrduPoetryVideoStudio } from './UrduPoetryVideoStudio';
+import { SherPhotoDownloadModal } from './SherPhotoDownloadModal';
+import { getSherCardBackground } from '../lib/poetrySceneLibrary';
 import { selectBestBrowserUrduVoice } from '../lib/urduPoetryVideoEngine';
 
 const SCRIPT_STORAGE_KEY = 'urdu_poetry_script_mode_v1';
@@ -146,6 +149,7 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
   const [bookmarks, setBookmarks] = useState<string[]>(loadBookmarks);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [photoModalEntry, setPhotoModalEntry] = useState<UrduPoetryEntry | null>(null);
 
   // Mushaira Audio State
   const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
@@ -1212,7 +1216,7 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
             </button>
           </div>
         ) : (
-          <div className="divide-y divide-[#E4D7BE]">
+          <div className="space-y-5 sm:space-y-6">
             {filteredEntries.map((entry, idx) => {
               const isActive = activeEntryId === entry.id;
               const isLoadingThis = isActive && playbackState === 'loading';
@@ -1222,6 +1226,7 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
               const isCopied = copiedId === entry.id;
               const isDownloadingThis = downloadingId === entry.id;
               const catMeta = POETRY_CATEGORIES.find((c) => c.id === entry.category);
+              const cardBgUrl = getSherCardBackground(entry.id, entry.category);
 
               const urLines = getEntryLinesUr(entry);
               const hiLines = getEntryLinesHi(entry);
@@ -1239,219 +1244,263 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
               return (
                 <article
                   key={entry.id}
-                  className={`break-inside-avoid py-6 sm:py-7 px-2 sm:px-5 rounded-2xl transition-colors ${
+                  className={`relative overflow-hidden break-inside-avoid py-7 sm:py-9 px-4 sm:px-7 rounded-2xl sm:rounded-3xl bg-[#1A201D] shadow-md transition-all print:overflow-visible print:shadow-none print:bg-white print:border print:border-[#E4D7BE] ${
                     isActive
-                      ? 'bg-[#F3E9D4]/75 ring-1 ring-[#064E3B]/25'
-                      : 'hover:bg-[#F7EFE0]/45'
+                      ? 'ring-2 ring-[#FFD166] shadow-lg'
+                      : 'ring-1 ring-[#D4AF37]/30 hover:shadow-lg'
                   }`}
                 >
-                  {/* Unboxed Editorial Eyebrow: Index · Poetic Form · Line Count | Category */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 mb-3 text-[11px] font-bold text-[#8C7A5E]">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono tabular-nums text-[#B45309]">
-                        {String(idx + 1).padStart(2, '0')}
+                  {/* Zero-Human Mood-Matched HD Background Photo */}
+                  <img
+                    src={cardBgUrl}
+                    alt=""
+                    aria-hidden="true"
+                    loading="lazy"
+                    decoding="async"
+                    referrerPolicy="no-referrer"
+                    className="no-print pointer-events-none select-none absolute inset-0 w-full h-full object-cover brightness-[1.06] contrast-[1.07] saturate-[1.16]"
+                  />
+
+                  {/* Light Edge Scrim — keeps bright sunlit photo vibrant */}
+                  <div
+                    aria-hidden="true"
+                    className="no-print pointer-events-none absolute inset-0 bg-gradient-to-b from-black/42 via-black/10 to-black/58"
+                  />
+
+                  {/* Focused Center Shadow Band for High-Contrast Outdoor Readability */}
+                  <div
+                    aria-hidden="true"
+                    className="no-print pointer-events-none absolute inset-x-0 top-[18%] bottom-[20%] bg-gradient-to-b from-black/0 via-black/52 to-black/0"
+                  />
+
+                  {/* Subtle Inner Gold Hairline Frame */}
+                  <div
+                    aria-hidden="true"
+                    className="no-print pointer-events-none absolute inset-2 sm:inset-2.5 rounded-xl sm:rounded-2xl border border-[#FFD166]/25"
+                  />
+
+                  <div className="relative z-10">
+                    {/* Unboxed Editorial Eyebrow: Index · Poetic Form · Line Count | Category */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-3.5 text-[11px] font-bold text-white/95 [text-shadow:0_1px_4px_rgba(0,0,0,0.9)] print:text-[#8C7A5E] print:[text-shadow:none]">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono tabular-nums text-[#FFD166] print:text-[#B45309]">
+                          {String(idx + 1).padStart(2, '0')}
+                        </span>
+                        {isMulti && (
+                          <>
+                            <span aria-hidden="true" className="text-white/60 print:text-[#C9B794]">·</span>
+                            <span className={isUrdu ? 'font-nastaleeq text-[13px] leading-none text-[#FFD166] print:text-[#78350F]' : 'text-[#FFD166] print:text-[#78350F]'}>
+                              {isUrdu ? formMeta.ur : isHindi ? formMeta.hi : formMeta.en}
+                            </span>
+                            <span aria-hidden="true" className="text-white/60 print:text-[#C9B794]">·</span>
+                            <span className="tabular-nums text-white/90 print:text-[#7A6850]">
+                              {lineCount} {isUrdu ? 'مصرعے' : isHindi ? 'पंक्तियाँ' : 'lines'}
+                            </span>
+                          </>
+                        )}
+                      </div>
+                      <span className={isUrdu ? 'font-nastaleeq text-[13px] leading-none text-[#FFD166] print:text-[#064E3B]/80' : 'text-[#FFD166] print:text-[#064E3B]/80'}>
+                        {catMeta ? (isUrdu ? catMeta.ur : isHindi ? catMeta.hi : catMeta.en) : ''}
                       </span>
-                      {isMulti && (
+                    </div>
+
+                    {/* Optional Multi-Line Poem Title */}
+                    {poemTitle && (
+                      <h3
+                        className={`text-center font-black text-[#FFD166] [text-shadow:0_2px_8px_rgba(0,0,0,0.95),0_1px_2px_rgba(0,0,0,0.98)] mb-3 print:text-[#064E3B] print:[text-shadow:none] ${
+                          isUrdu
+                            ? 'font-nastaleeq text-xl sm:text-2xl leading-[1.9]'
+                            : isHindi
+                              ? 'font-hindi text-base sm:text-lg'
+                              : 'font-serif text-base sm:text-lg tracking-wide'
+                        }`}
+                      >
+                        {poemTitle}
+                      </h3>
+                    )}
+
+                    {/* Centered Urdu Nastaleeq Lines (with gentle stanza breaks for 6+ lines) */}
+                    <div
+                      lang="ur"
+                      dir="rtl"
+                      className={`text-center font-nastaleeq font-bold text-white [text-shadow:0_2px_10px_rgba(0,0,0,0.96),0_1px_3px_rgba(0,0,0,0.98),0_0_16px_rgba(0,0,0,0.65)] space-y-1 sm:space-y-1.5 print:text-[#1C1917] print:font-normal print:[text-shadow:none] ${urduSizeClass}`}
+                    >
+                      {renderStanzaLines(urLines, isLongStanza)}
+                    </div>
+
+                    {/* Optional Hindi Devanagari Transliteration */}
+                    {showHindi && (
+                      <div
+                        lang="hi"
+                        dir="ltr"
+                        className={`mt-4 pt-3 border-t border-dashed border-white/35 text-center font-hindi font-semibold text-white/95 [text-shadow:0_2px_8px_rgba(0,0,0,0.95),0_1px_2px_rgba(0,0,0,0.98)] space-y-0.5 print:border-[#DFD2B7] print:text-[#3A3126] print:[text-shadow:none] ${secondarySizeClass}`}
+                      >
+                        {renderStanzaLines(hiLines, isLongStanza)}
+                      </div>
+                    )}
+
+                    {/* Optional Roman Urdu Transliteration */}
+                    {showRoman && (
+                      <div
+                        lang="en"
+                        dir="ltr"
+                        className={`mt-3 pt-2.5 ${
+                          !showHindi ? 'border-t border-dashed border-white/35 print:border-[#DFD2B7]' : ''
+                        } text-center font-serif italic font-medium text-white/95 [text-shadow:0_2px_8px_rgba(0,0,0,0.95),0_1px_2px_rgba(0,0,0,0.98)] space-y-0.5 print:text-[#574936] print:[text-shadow:none] ${secondarySizeClass}`}
+                      >
+                        {renderStanzaLines(romanLines, isLongStanza)}
+                      </div>
+                    )}
+
+                    {/* Unboxed Poet Attribution & Source Line */}
+                    <div className="mt-5 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center">
+                      <span
+                        className={`font-black text-[#FFD166] [text-shadow:0_2px_8px_rgba(0,0,0,0.96),0_1px_2px_rgba(0,0,0,0.98)] print:text-[#064E3B] print:[text-shadow:none] ${
+                          isUrdu
+                            ? 'font-nastaleeq text-[17px] sm:text-lg leading-[1.8]'
+                            : isHindi
+                              ? 'font-hindi text-sm sm:text-base'
+                              : 'text-sm sm:text-base'
+                        }`}
+                      >
+                        — {isUrdu ? entry.poetUr : isHindi ? entry.poetHi : entry.poetEn}
+                      </span>
+                      {!isUrdu && (
                         <>
-                          <span aria-hidden="true" className="text-[#C9B794]">·</span>
-                          <span className={isUrdu ? 'font-nastaleeq text-[13px] leading-none text-[#78350F]' : 'text-[#78350F]'}>
-                            {isUrdu ? formMeta.ur : isHindi ? formMeta.hi : formMeta.en}
+                          <span aria-hidden="true" className="text-[#FFD166]/75 print:text-[#B45309]/60">·</span>
+                          <span className="font-nastaleeq text-base text-white/95 [text-shadow:0_2px_6px_rgba(0,0,0,0.95)] print:text-[#6B5B45] print:[text-shadow:none]" dir="rtl">
+                            {entry.poetUr}
                           </span>
-                          <span aria-hidden="true" className="text-[#C9B794]">·</span>
-                          <span className="tabular-nums text-[#7A6850]">
-                            {lineCount} {isUrdu ? 'مصرعے' : isHindi ? 'पंक्तियाँ' : 'lines'}
+                        </>
+                      )}
+                      {entry.sourceNote && (
+                        <>
+                          <span aria-hidden="true" className="text-[#FFD166]/75 print:text-[#B45309]/60">·</span>
+                          <span className="text-xs font-medium text-white/85 italic [text-shadow:0_1px_5px_rgba(0,0,0,0.95)] print:text-[#7A6850] print:[text-shadow:none]">
+                            {entry.sourceNote}
                           </span>
                         </>
                       )}
                     </div>
-                    <span className={isUrdu ? 'font-nastaleeq text-[13px] leading-none text-[#064E3B]/80' : 'text-[#064E3B]/80'}>
-                      {catMeta ? (isUrdu ? catMeta.ur : isHindi ? catMeta.hi : catMeta.en) : ''}
-                    </span>
-                  </div>
 
-                  {/* Optional Multi-Line Poem Title */}
-                  {poemTitle && (
-                    <h3
-                      className={`text-center font-black text-[#064E3B] mb-2.5 ${
-                        isUrdu
-                          ? 'font-nastaleeq text-xl sm:text-2xl leading-[1.9]'
-                          : isHindi
-                            ? 'font-hindi text-base sm:text-lg'
-                            : 'font-serif text-base sm:text-lg tracking-wide'
-                      }`}
-                    >
-                      {poemTitle}
-                    </h3>
-                  )}
-
-                  {/* Centered Urdu Nastaleeq Lines (with gentle stanza breaks for 6+ lines) */}
-                  <div
-                    lang="ur"
-                    dir="rtl"
-                    className={`text-center font-nastaleeq text-[#1C1917] space-y-1 sm:space-y-1.5 ${urduSizeClass}`}
-                  >
-                    {renderStanzaLines(urLines, isLongStanza)}
-                  </div>
-
-                  {/* Optional Hindi Devanagari Transliteration */}
-                  {showHindi && (
-                    <div
-                      lang="hi"
-                      dir="ltr"
-                      className={`mt-4 pt-3 border-t border-dashed border-[#DFD2B7] text-center font-hindi text-[#3A3126] space-y-0.5 ${secondarySizeClass}`}
-                    >
-                      {renderStanzaLines(hiLines, isLongStanza)}
-                    </div>
-                  )}
-
-                  {/* Optional Roman Urdu Transliteration */}
-                  {showRoman && (
-                    <div
-                      lang="en"
-                      dir="ltr"
-                      className={`mt-3 pt-2.5 ${
-                        !showHindi ? 'border-t border-dashed border-[#DFD2B7]' : ''
-                      } text-center font-serif italic text-[#574936] space-y-0.5 ${secondarySizeClass}`}
-                    >
-                      {renderStanzaLines(romanLines, isLongStanza)}
-                    </div>
-                  )}
-
-                  {/* Unboxed Poet Attribution & Source Line */}
-                  <div className="mt-4 flex flex-wrap items-center justify-center gap-x-2 gap-y-1 text-center">
-                    <span
-                      className={`font-black text-[#064E3B] ${
-                        isUrdu
-                          ? 'font-nastaleeq text-[17px] sm:text-lg leading-[1.8]'
-                          : isHindi
-                            ? 'font-hindi text-sm sm:text-base'
-                            : 'text-sm sm:text-base'
-                      }`}
-                    >
-                      — {isUrdu ? entry.poetUr : isHindi ? entry.poetHi : entry.poetEn}
-                    </span>
-                    {!isUrdu && (
-                      <>
-                        <span aria-hidden="true" className="text-[#B45309]/60">·</span>
-                        <span className="font-nastaleeq text-base text-[#6B5B45]" dir="rtl">
-                          {entry.poetUr}
-                        </span>
-                      </>
-                    )}
-                    {entry.sourceNote && (
-                      <>
-                        <span aria-hidden="true" className="text-[#B45309]/60">·</span>
-                        <span className="text-xs font-medium text-[#7A6850] italic">
-                          {entry.sourceNote}
-                        </span>
-                      </>
-                    )}
-                  </div>
-
-                  {/* Per-Poem Audio & Utility Bar (No Print) */}
-                  <div className="no-print mt-4 flex flex-wrap items-center justify-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePlayEntry(entry)}
-                      className={`min-h-[38px] px-3.5 rounded-xl text-xs sm:text-sm font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap ${
-                        isPlayingThis || isLoadingThis
-                          ? 'bg-[#064E3B] text-white'
-                          : isPausedThis
-                            ? 'bg-amber-700 text-white'
-                            : 'bg-[#F2E9D6] hover:bg-[#064E3B] text-[#064E3B] hover:text-white border border-[#C9B794]'
-                      }`}
-                    >
-                      {isLoadingThis ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                      ) : isPlayingThis ? (
-                        <Pause className="w-3.5 h-3.5 shrink-0" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5 shrink-0" />
-                      )}
-                      <span>
-                        {isLoadingThis
-                          ? isUrdu
-                            ? isMulti
-                              ? 'مکمل آواز بن رہی ہے...'
-                              : 'آواز بن رہی ہے...'
-                            : isHindi
-                              ? 'ऑडियो बन रहा है...'
-                              : 'Loading...'
-                          : isPlayingThis
-                            ? isUrdu
-                              ? 'وقفہ'
-                              : isHindi
-                                ? 'रोकें'
-                                : 'Pause'
+                    {/* Per-Poem Audio, Photo & Utility Bar (No Print) */}
+                    <div className="no-print mt-4 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleTogglePlayEntry(entry)}
+                        className={`min-h-[38px] px-3.5 rounded-xl text-xs sm:text-sm font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer whitespace-nowrap backdrop-blur-xs ${
+                          isPlayingThis || isLoadingThis
+                            ? 'bg-[#064E3B] text-white border border-[#FFD166]/55'
                             : isPausedThis
+                              ? 'bg-amber-700 text-white border border-[#FFD166]/55'
+                              : 'bg-black/48 hover:bg-[#064E3B] text-white border border-white/25 hover:border-[#FFD166]/50'
+                        }`}
+                      >
+                        {isLoadingThis ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                        ) : isPlayingThis ? (
+                          <Pause className="w-3.5 h-3.5 shrink-0" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 shrink-0" />
+                        )}
+                        <span>
+                          {isLoadingThis
+                            ? isUrdu
+                              ? isMulti
+                                ? 'مکمل آواز بن رہی ہے...'
+                                : 'آواز بن رہی ہے...'
+                              : isHindi
+                                ? 'ऑडियो बन रहा है...'
+                                : 'Loading...'
+                            : isPlayingThis
                               ? isUrdu
-                                ? 'جاری رکھیں'
+                                ? 'وقفہ'
                                 : isHindi
-                                  ? 'जारी रखें'
-                                  : 'Resume'
-                              : isMulti
+                                  ? 'रोकें'
+                                  : 'Pause'
+                              : isPausedThis
                                 ? isUrdu
-                                  ? 'مکمل سنیں'
+                                  ? 'جاری رکھیں'
                                   : isHindi
-                                    ? 'पूरा सुनें'
-                                    : 'Listen Full'
-                                : isUrdu
-                                  ? 'سنیں'
-                                  : isHindi
-                                    ? 'सुनें'
-                                    : 'Listen'}
-                      </span>
-                    </button>
+                                    ? 'जारी रखें'
+                                    : 'Resume'
+                                : isMulti
+                                  ? isUrdu
+                                    ? 'مکمل سنیں'
+                                    : isHindi
+                                      ? 'पूरा सुनें'
+                                      : 'Listen Full'
+                                  : isUrdu
+                                    ? 'سنیں'
+                                    : isHindi
+                                      ? 'सुनें'
+                                      : 'Listen'}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleDownloadWav(entry)}
-                      disabled={isDownloadingThis}
-                      aria-label={isUrdu ? 'WAV ڈاؤن لوڈ کریں' : 'Download WAV audio'}
-                      title={isUrdu ? 'آڈیو ڈاؤن لوڈ (WAV)' : 'Download WAV'}
-                      className="min-w-[38px] min-h-[38px] px-2.5 rounded-xl bg-white hover:bg-[#F5ECD9] border border-[#D8C9AA] text-[#574936] hover:text-[#064E3B] inline-flex items-center justify-center gap-1 text-xs font-bold cursor-pointer disabled:opacity-50"
-                    >
-                      {isDownloadingThis ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Download className="w-3.5 h-3.5" />
-                      )}
-                      <span className="hidden sm:inline font-mono text-[10px]">WAV</span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadWav(entry)}
+                        disabled={isDownloadingThis}
+                        aria-label={isUrdu ? 'WAV ڈاؤن لوڈ کریں' : 'Download WAV audio'}
+                        title={isUrdu ? 'آڈیو ڈاؤن لوڈ (WAV)' : 'Download WAV'}
+                        className="min-w-[38px] min-h-[38px] px-2.5 rounded-xl bg-black/48 hover:bg-[#064E3B] border border-white/25 text-white inline-flex items-center justify-center gap-1 text-xs font-bold cursor-pointer disabled:opacity-50 backdrop-blur-xs transition-colors"
+                      >
+                        {isDownloadingThis ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Download className="w-3.5 h-3.5" />
+                        )}
+                        <span className="hidden sm:inline font-mono text-[10px]">WAV</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleCopyEntry(entry)}
-                      aria-label={isUrdu ? 'کلام کاپی کریں' : 'Copy poem'}
-                      className="min-w-[38px] min-h-[38px] px-2.5 rounded-xl bg-white hover:bg-[#F5ECD9] border border-[#D8C9AA] text-[#574936] hover:text-[#064E3B] inline-flex items-center justify-center gap-1 text-xs font-bold cursor-pointer"
-                    >
-                      {isCopied ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-700" />
-                      ) : (
-                        <Copy className="w-3.5 h-3.5" />
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => setPhotoModalEntry(entry)}
+                        aria-label={isUrdu ? 'شعر کی تصویر ڈاؤن لوڈ کریں' : isHindi ? 'शेर फ़ोटो डाउनलोड करें' : 'Download sher photo card'}
+                        title={isUrdu ? 'HD تصویر ڈاؤن لوڈ کریں (1:1 / 9:16)' : isHindi ? 'HD फ़ोटो डाउनलोड करें (1:1 / 9:16)' : 'Download HD Photo (1:1 / 9:16)'}
+                        className="min-w-[38px] min-h-[38px] px-3 rounded-xl bg-[#FFD166]/90 hover:bg-[#FFD166] border border-[#FFD166] text-[#1C1917] inline-flex items-center justify-center gap-1.5 text-xs font-black cursor-pointer transition-colors shadow-sm"
+                      >
+                        <ImageDown className="w-3.5 h-3.5 shrink-0" />
+                        <span className={isUrdu ? 'font-nastaleeq text-[13px] leading-none' : ''}>
+                          {isUrdu ? 'تصویر' : isHindi ? 'फ़ोटो' : 'Photo'}
+                        </span>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => handleToggleBookmark(entry.id)}
-                      aria-label={
-                        isSaved
-                          ? isUrdu
-                            ? 'پسندیدہ سے ہٹائیں'
-                            : 'Remove bookmark'
-                          : isUrdu
-                            ? 'پسندیدہ میں محفوظ کریں'
-                            : 'Save poem'
-                      }
-                      className={`min-w-[38px] min-h-[38px] px-2.5 rounded-xl border inline-flex items-center justify-center cursor-pointer transition-colors ${
-                        isSaved
-                          ? 'bg-[#B45309] text-white border-[#B45309]'
-                          : 'bg-white hover:bg-[#F5ECD9] border-[#D8C9AA] text-[#574936] hover:text-[#B45309]'
-                      }`}
-                    >
-                      <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyEntry(entry)}
+                        aria-label={isUrdu ? 'کلام کاپی کریں' : 'Copy poem'}
+                        className="min-w-[38px] min-h-[38px] px-2.5 rounded-xl bg-black/48 hover:bg-[#064E3B] border border-white/25 text-white inline-flex items-center justify-center gap-1 text-xs font-bold cursor-pointer backdrop-blur-xs transition-colors"
+                      >
+                        {isCopied ? (
+                          <Check className="w-3.5 h-3.5 text-[#FFD166]" />
+                        ) : (
+                          <Copy className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleToggleBookmark(entry.id)}
+                        aria-label={
+                          isSaved
+                            ? isUrdu
+                              ? 'پسندیدہ سے ہٹائیں'
+                              : 'Remove bookmark'
+                            : isUrdu
+                              ? 'پسندیدہ میں محفوظ کریں'
+                              : 'Save poem'
+                        }
+                        className={`min-w-[38px] min-h-[38px] px-2.5 rounded-xl border inline-flex items-center justify-center cursor-pointer transition-colors backdrop-blur-xs ${
+                          isSaved
+                            ? 'bg-[#B45309] text-white border-[#FFD166]/65'
+                            : 'bg-black/48 hover:bg-[#B45309] border-white/25 text-white'
+                        }`}
+                      >
+                        <Bookmark className={`w-3.5 h-3.5 ${isSaved ? 'fill-current' : ''}`} />
+                      </button>
+                    </div>
                   </div>
                 </article>
               );
@@ -1461,6 +1510,11 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
       </IslamicBookPage>
         </>
       )}
+
+      <SherPhotoDownloadModal
+        entry={photoModalEntry}
+        onClose={() => setPhotoModalEntry(null)}
+      />
     </div>
   );
 };

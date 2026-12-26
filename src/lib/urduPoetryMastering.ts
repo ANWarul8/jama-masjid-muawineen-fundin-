@@ -84,8 +84,9 @@ interface MoodAmbienceProfile {
   rootHz: number;
   fifthHz: number;
   thirdHz: number;
-  /** Layer gains (kept calm and halal-safe, never competing with voice) */
+  /** Layer gains (100% halal-safe, zero instruments, copyright-free) */
   padGain: number;
+  humGain: number;
   airGain: number;
   rainGain: number;
   /** Warm smoothing coefficient for air/rain noise */
@@ -94,14 +95,15 @@ interface MoodAmbienceProfile {
 }
 
 const MOOD_PROFILES: Record<PoetryAmbientMood, MoodAmbienceProfile> = {
-  // Deep emotional melancholic warmth + faint rain shimmer (Walid, Alvida, Raaton Ko)
+  // Deep emotional melancholic warmth + soft breath hum + faint rain shimmer
   dard: {
     rootHz: 73.42, // D2
     fifthHz: 110.0, // A2
     thirdHz: 174.61, // F3 soft minor warmth
     padGain: 0.28,
+    humGain: 0.14,
     airGain: 0.14,
-    rainGain: 0.055,
+    rainGain: 0.06,
     airWarmth: 0.96,
     seedOffset: 101,
   },
@@ -110,7 +112,8 @@ const MOOD_PROFILES: Record<PoetryAmbientMood, MoodAmbienceProfile> = {
     rootHz: 110.0, // A2
     fifthHz: 164.81, // E3
     thirdHz: 220.0, // A3 octave shimmer
-    padGain: 0.26,
+    padGain: 0.27,
+    humGain: 0.13,
     airGain: 0.15,
     rainGain: 0.015,
     airWarmth: 0.955,
@@ -120,20 +123,22 @@ const MOOD_PROFILES: Record<PoetryAmbientMood, MoodAmbienceProfile> = {
     rootHz: 98.0, // G2
     fifthHz: 146.83, // D3
     thirdHz: 196.0, // G3
-    padGain: 0.27,
+    padGain: 0.28,
+    humGain: 0.15,
     airGain: 0.14,
     rainGain: 0.015,
     airWarmth: 0.96,
     seedOffset: 307,
   },
-  // Quiet late-night stillness + soft lantern room air
+  // Quiet late-night stillness + soft lantern room air + faint mist rain
   taubah: {
     rootHz: 82.41, // E2
     fifthHz: 123.47, // B2
     thirdHz: 164.81, // E3
-    padGain: 0.25,
+    padGain: 0.26,
+    humGain: 0.14,
     airGain: 0.16,
-    rainGain: 0.035,
+    rainGain: 0.045,
     airWarmth: 0.965,
     seedOffset: 409,
   },
@@ -142,7 +147,8 @@ const MOOD_PROFILES: Record<PoetryAmbientMood, MoodAmbienceProfile> = {
     rootHz: 98.0, // G2
     fifthHz: 146.83, // D3
     thirdHz: 220.0, // A3 gentle suspended warmth
-    padGain: 0.24,
+    padGain: 0.25,
+    humGain: 0.12,
     airGain: 0.15,
     rainGain: 0.02,
     airWarmth: 0.96,
@@ -152,7 +158,8 @@ const MOOD_PROFILES: Record<PoetryAmbientMood, MoodAmbienceProfile> = {
     rootHz: 110.0, // A2
     fifthHz: 164.81, // E3
     thirdHz: 246.94, // B3
-    padGain: 0.22,
+    padGain: 0.24,
+    humGain: 0.11,
     airGain: 0.16,
     rainGain: 0.012,
     airWarmth: 0.96,
@@ -162,7 +169,8 @@ const MOOD_PROFILES: Record<PoetryAmbientMood, MoodAmbienceProfile> = {
     rootHz: 87.31, // F2
     fifthHz: 130.81, // C3
     thirdHz: 196.0, // G3
-    padGain: 0.25,
+    padGain: 0.26,
+    humGain: 0.13,
     airGain: 0.15,
     rainGain: 0.015,
     airWarmth: 0.955,
@@ -230,6 +238,13 @@ export function createMehfilAmbienceBuffer(
       const padThird = Math.sin(2 * Math.PI * f3 * t + chPhase * 1.1 + 1.2) * 0.14 * shimmer;
       const pad = (padRoot + padFifth + padThird) * swell * profile.padGain;
 
+      // Gentle halal-safe wordless vocal-hum warmth (warm breathing chest resonance, zero instruments)
+      const humEnv = 0.5 + 0.5 * Math.sin(2 * Math.PI * lfo1 * t + chPhase + 1.8);
+      const humWave =
+        Math.sin(2 * Math.PI * f2 * t + Math.sin(2 * Math.PI * lfo2 * t) * 0.08 + chPhase) * 0.72 +
+        Math.sin(2 * Math.PI * (f2 * 1.5) * t + chPhase * 0.5) * 0.28;
+      const hum = humWave * humEnv * profile.humGain;
+
       // Gentle fade ends for perfectly seamless loop edges
       let env = 1;
       if (i < crossfadeSamples) env = Math.sin((i / crossfadeSamples) * Math.PI * 0.5);
@@ -237,7 +252,7 @@ export function createMehfilAmbienceBuffer(
         env = Math.sin(((length - i) / crossfadeSamples) * Math.PI * 0.5);
       }
 
-      data[i] = Math.max(-0.92, Math.min(0.92, (pad + air + rain) * 0.78 * env));
+      data[i] = Math.max(-0.92, Math.min(0.92, (pad + hum + air + rain) * 0.78 * env));
     }
   }
   return buffer;
@@ -466,8 +481,8 @@ export function startMehfilAmbienceBed(
   filter.Q.value = 0.65;
 
   const bedGain = ctx.createGain();
-  const baseLevel = 0.11; // Expressive mood soundscape during intro/outro & waqfa pauses
-  const duckedLevel = 0.048; // Warm atmospheric cushion clearly below spoken Urdu voice
+  const baseLevel = 0.14; // Swells softly during 0–3s hook, 1s pauses between sher & 2s outro
+  const duckedLevel = 0.056; // Soft ~15% perceived cushion beneath slow Taht-ul-Lafz voice
 
   bedGain.gain.setValueAtTime(0.0001, startAtCtxTime);
   bedGain.gain.linearRampToValueAtTime(baseLevel, startAtCtxTime + Math.min(1.0, durationSec * 0.15));

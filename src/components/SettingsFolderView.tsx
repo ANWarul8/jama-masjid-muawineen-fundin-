@@ -33,7 +33,6 @@ import { useMosque } from '../context/MosqueContext';
 import { usePrayerAlerts } from '../context/PrayerAlertContext';
 import { Currency } from '../types';
 import { TabType } from './Navigation';
-import { PWAInstallModal } from './PWAInstallModal';
 import { RolePinAndEmailManagerCard } from './RolePinAndEmailManagerCard';
 import { HomeAnnouncementsBanner } from './HomeAnnouncementsBanner';
 import { UserGuideModal } from './UserGuideModal';
@@ -906,10 +905,10 @@ export const SettingsFolderView: React.FC<SettingsFolderViewProps> = ({
           </h3>
           <p className="text-xs text-slate-500 mt-0.5">
             {language === 'ur'
-              ? 'صدر سیکیورٹی پورٹل، بیک اپ، فیڈبیک، زبان، کرنسی اور ایپ انسٹالیشن'
+              ? 'صدر سیکیورٹی پورٹل، بیک اپ، فیڈبیک، زبان اور کرنسی'
               : language === 'hi'
-                ? 'सदर सिक्योरिटी पोर्टल, बैकअप, फ़ीडबैक, भाषा, मुद्रा व ऐप इंस्टॉलेशन'
-                : 'Sadar security portal, data export, feedback, language, currency & install'}
+                ? 'सदर सिक्योरिटी पोर्टल, बैकअप, फ़ीडबैक, भाषा व मुद्रा'
+                : 'Sadar security portal, data export, feedback, language & currency'}
           </p>
         </div>
 
@@ -1160,38 +1159,6 @@ export const SettingsFolderView: React.FC<SettingsFolderViewProps> = ({
               </button>
             ))}
           </div>
-        </div>
-
-        {/* App Installation Card */}
-        <div className="rounded-3xl bg-white border border-slate-200 p-5 shadow-2xs flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center shrink-0">
-              <Smartphone className="w-5 h-5" />
-            </div>
-            <div>
-              <h4 className="text-sm font-black text-slate-900">
-                {language === 'ur'
-                  ? 'موبائل ایپ انسٹالیشن'
-                  : language === 'hi'
-                    ? 'मोबाइल ऐप इंस्टॉलेशन'
-                    : 'Mobile App Installation'}
-              </h4>
-              <p className="text-xs text-slate-500">
-                {isInstalled
-                  ? language === 'ur'
-                    ? 'ایپ آپ کے فون میں انسٹال ہے۔'
-                    : language === 'hi'
-                      ? 'ऐप आपके फ़ोन में इंस्टॉल है।'
-                      : 'App is installed on your device.'
-                  : language === 'ur'
-                    ? 'تیز رفتار استعمال اور آف لائن سپورٹ کے لیے فون میں انسٹال کریں'
-                    : language === 'hi'
-                      ? 'तेज़ उपयोग और ऑफ़लाइन सपोर्ट के लिए फ़ोन में इंस्टॉल करें'
-                      : 'Install on your phone for instant launch & offline support'}
-              </p>
-            </div>
-          </div>
-          <PWAInstallModal />
         </div>
       </section>
 

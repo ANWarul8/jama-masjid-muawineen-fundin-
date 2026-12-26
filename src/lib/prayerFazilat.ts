@@ -153,7 +153,7 @@ export function stopPrayerVoice(): void {
 }
 
 async function fetchStaticUrduFallbackWav(key: NamazAlertKey): Promise<ArrayBuffer | null> {
-  const urStaticUrl = `/audio/namaz/${key}_ur.wav`;
+  const urStaticUrl = `/audio/namaz/${key}_ur.mp3`;
 
   if (typeof window !== 'undefined' && 'caches' in window) {
     try {

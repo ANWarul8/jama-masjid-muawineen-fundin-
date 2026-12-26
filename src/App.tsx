@@ -16,11 +16,9 @@ import { StartupPermissionPrompt } from './components/StartupPermissionPrompt';
 import { hasActiveCtetSession } from './lib/ctet/sessionStorage';
 import { resolveCtetProgressScopeKey } from './lib/ctet/progressStorage';
 import { auth } from './lib/firebase';
-import { MandatoryInstallGate } from './components/MandatoryInstallGate';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { usePWAInstall } from './hooks/usePWAInstall';
 import { applyGlobalFontScale, loadGlobalFontScale } from './lib/fontScale';
-import { FloatingApkDownloadButton } from './components/FloatingApkDownloadButton';
 import { PrintBrandWatermark } from './components/PrintBrandWatermark';
 
 const CHUNK_RELOAD_GUARD_KEY = 'hisab_chunk_reload_guard_ts';
@@ -286,22 +284,7 @@ export const App: React.FC = () => {
     settingsLoaded: !loading,
   });
 
-  const {
-    isInstallable,
-    isInstalled,
-    justInstalled,
-    isPreviewIframe,
-    bypassInstallGate,
-    isIOS,
-    isAndroid,
-    isInAppBrowser,
-    install,
-    continueInBrowser,
-  } = usePWAInstall();
-
-  // Show install prompt only in standard browser tabs (auto-unlocked inside Play Store AAB,
-  // TWA, installed PWA, preview iframe, or after clicking "Continue in Browser").
-  const mustShowInstallGate = !isInstalled && !isPreviewIframe && !bypassInstallGate;
+  const { isInstalled } = usePWAInstall();
 
   // Launch directly into an unsubmitted active CTET exam if present for THIS user + device,
   // otherwise launch into public content (Hadith + Clock)
@@ -750,7 +733,6 @@ export const App: React.FC = () => {
 
   // Sync mobile hardware/gesture Back button (popstate) with in-app navigation stack
   useEffect(() => {
-    if (mustShowInstallGate) return;
 
     try {
       window.history.replaceState({ appRoot: true }, '');
@@ -800,7 +782,7 @@ export const App: React.FC = () => {
         window.clearTimeout(exitToastTimerRef.current);
       }
     };
-  }, [mustShowInstallGate, triggerInAppBack]);
+  }, [triggerInAppBack]);
 
   const handleBackFromSubView = () => {
     if (subViewBackHandlerRef.current && subViewBackHandlerRef.current()) {
@@ -843,21 +825,6 @@ export const App: React.FC = () => {
               : 'Loading application...'}
         </p>
       </div>
-    );
-  }
-
-  // Non-blocking install screen for direct browser visitors (Play Store app & TWA bypass automatically)
-  if (mustShowInstallGate) {
-    return (
-      <MandatoryInstallGate
-        isInstallable={isInstallable}
-        justInstalled={justInstalled}
-        isIOS={isIOS}
-        isAndroid={isAndroid}
-        isInAppBrowser={isInAppBrowser}
-        onInstall={install}
-        onContinueInBrowser={continueInBrowser}
-      />
     );
   }
 
@@ -1295,15 +1262,12 @@ export const App: React.FC = () => {
 
         {/* Bottom Navigation Bar + Instant AI Bar Directly Above All 8 Folders */}
         {activeTab === 'hadith' && activeLibraryBook === null ? (
-          <>
-            <FloatingApkDownloadButton />
-            <BottomFolderNav
-              activeTab={activeTab}
-              onSelectTab={handleSelectFolder}
-              onLogout={() => void handleLogout()}
-              onOpenAi={openInstantAi}
-            />
-          </>
+          <BottomFolderNav
+            activeTab={activeTab}
+            onSelectTab={handleSelectFolder}
+            onLogout={() => void handleLogout()}
+            onOpenAi={openInstantAi}
+          />
         ) : (
           <button
             type="button"

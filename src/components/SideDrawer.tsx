@@ -609,10 +609,10 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                           ? 'मुख्य खाते, वसूली शीट, नमाज़ अलर्ट, बैकअप व पोर्टल'
                           : 'Ledgers, Wasooli sheet, alerts, backup & portal'
                       : language === 'ur'
-                        ? 'نماز الرٹس، زبان، کرنسی، فیڈبیک اور ایپ انسٹال'
+                        ? 'نماز الرٹس، زبان، کرنسی اور فیڈبیک'
                         : language === 'hi'
-                          ? 'नमाज़ अलर्ट, भाषा, मुद्रा, फ़ीडबैक व ऐप इंस्टॉल'
-                          : 'Namaz alerts, language, currency, feedback & install'}
+                          ? 'नमाज़ अलर्ट, भाषा, मुद्रा व फ़ीडबैक'
+                          : 'Namaz alerts, language, currency & feedback'}
                   </span>
                 </div>
               </div>

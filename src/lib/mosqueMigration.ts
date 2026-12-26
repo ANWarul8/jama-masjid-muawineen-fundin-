@@ -8,7 +8,7 @@ import {
   setDoc,
   writeBatch,
 } from 'firebase/firestore';
-import { db, sanitizeForFirestore } from './firebase';
+import { db, getDocWithRetry, sanitizeForFirestore } from './firebase';
 import {
   ActiveFolderConfig,
   MigrationStatus,
@@ -58,9 +58,51 @@ export function isSharedCommunityEmail(
  * Returns null gracefully if the doc does not exist yet or if the current user is not
  * the shared community login or primary owner.
  */
+const ORG_BOOTSTRAP_CACHE_PREFIX = 'muawineen_org_bootstrap_cache_v1_';
+
+export interface CachedOrgBootstrap {
+  org: OrganizationProfile;
+  member: OrgMemberProfile;
+  mosqueProfile: MosqueProfile;
+  savedAt: string;
+}
+
+export function saveOrgBootstrapCache(
+  uid: string,
+  data: { org: OrganizationProfile; member: OrgMemberProfile; mosqueProfile: MosqueProfile }
+): void {
+  if (!uid || typeof localStorage === 'undefined') return;
+  try {
+    const payload: CachedOrgBootstrap = {
+      org: data.org,
+      member: data.member,
+      mosqueProfile: data.mosqueProfile,
+      savedAt: new Date().toISOString(),
+    };
+    localStorage.setItem(`${ORG_BOOTSTRAP_CACHE_PREFIX}${uid}`, JSON.stringify(payload));
+  } catch {
+    // Ignore storage quota or privacy restrictions
+  }
+}
+
+export function loadOrgBootstrapCache(uid: string): CachedOrgBootstrap | null {
+  if (!uid || typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`${ORG_BOOTSTRAP_CACHE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedOrgBootstrap>;
+    if (!parsed?.org?.orgId || !parsed?.org?.legacyMosqueId || !parsed?.member?.uid || !parsed?.mosqueProfile?.mosqueId) {
+      return null;
+    }
+    return parsed as CachedOrgBootstrap;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchSharedCommunityAccess(): Promise<SharedCommunityAccessDoc | null> {
   try {
-    const snap = await getDoc(doc(db, 'shared_community_access', 'default_mosque'));
+    const snap = await getDocWithRetry(doc(db, 'shared_community_access', 'default_mosque'), 2);
     if (!snap.exists()) return null;
     const data = snap.data() as Partial<SharedCommunityAccessDoc>;
     if (!data?.mosqueId || !data?.orgId || !data?.activeEmail) return null;
@@ -438,7 +480,7 @@ export async function ensureMosqueProfileAndMigrate(
   const profileRef = doc(db, 'mosques', mosqueId);
   const settingsRef = doc(db, 'mosques', mosqueId, 'settings', 'general');
 
-  const existingProfileSnap = await getDoc(profileRef);
+  const existingProfileSnap = await getDocWithRetry(profileRef);
   const existingProfile = existingProfileSnap.exists()
     ? (existingProfileSnap.data() as MosqueProfile)
     : null;
@@ -459,7 +501,7 @@ export async function ensureMosqueProfileAndMigrate(
       }
     } catch {}
 
-    const existingNewSettingsSnap = await getDoc(settingsRef);
+    const existingNewSettingsSnap = await getDocWithRetry(settingsRef);
     const existingNewSettings = existingNewSettingsSnap.exists()
       ? (existingNewSettingsSnap.data() as Partial<MosqueSettings>)
       : {};
@@ -574,7 +616,7 @@ export async function ensureMosqueProfileAndMigrate(
   }
 
   if (existingProfile) {
-    const setSnap = await getDoc(settingsRef);
+    const setSnap = await getDocWithRetry(settingsRef);
     if (!setSnap.exists()) {
       const bootstrapSettings: MosqueSettings = sanitizeForFirestore({
         ...initialMosqueSettings,
@@ -703,7 +745,7 @@ export async function ensureOrganizationAndMember(
     let fallbackCity = 'Dahrpur';
 
     try {
-      const pointerSnap = await getDoc(doc(db, 'public_portal', 'default_mosque'));
+      const pointerSnap = await getDocWithRetry(doc(db, 'public_portal', 'default_mosque'), 2);
       if (pointerSnap.exists()) {
         const ptr = pointerSnap.data() as PublicPortalPointer;
         if (ptr.mosqueId) {
@@ -721,7 +763,7 @@ export async function ensureOrganizationAndMember(
 
     if (!targetOrgId) {
       try {
-        const codeSnap = await getDoc(doc(db, 'org_codes', DEFAULT_DAHRPUR_ORG_CODE));
+        const codeSnap = await getDocWithRetry(doc(db, 'org_codes', DEFAULT_DAHRPUR_ORG_CODE), 2);
         if (codeSnap.exists()) {
           const codeData = codeSnap.data() as {
             orgId?: string;
@@ -841,7 +883,7 @@ export async function ensureOrganizationAndMember(
     };
   }
 
-  const userOrgSnap = await getDoc(userOrgRef);
+  const userOrgSnap = await getDocWithRetry(userOrgRef);
 
   // Case A: User is already linked to an organization
   if (userOrgSnap.exists() && !signupInfo?.joinOrgCode) {
@@ -850,8 +892,8 @@ export async function ensureOrganizationAndMember(
     const legacyMosqueId = link.legacyMosqueId || orgId;
 
     const [orgSnap, memberSnap] = await Promise.all([
-      getDoc(doc(db, 'organizations', orgId)),
-      getDoc(doc(db, 'organizations', orgId, 'members', uid)),
+      getDocWithRetry(doc(db, 'organizations', orgId)),
+      getDocWithRetry(doc(db, 'organizations', orgId, 'members', uid)),
     ]);
 
     if (orgSnap.exists() && memberSnap.exists()) {
@@ -873,7 +915,7 @@ export async function ensureOrganizationAndMember(
         mosqueProfile = res.profile;
         status = res.status;
       } else {
-        const mSnap = await getDoc(doc(db, 'mosques', legacyMosqueId));
+        const mSnap = await getDocWithRetry(doc(db, 'mosques', legacyMosqueId));
         mosqueProfile = mSnap.exists()
           ? (mSnap.data() as MosqueProfile)
           : {
@@ -897,7 +939,7 @@ export async function ensureOrganizationAndMember(
     if (!cleanCode) {
       throw new Error('Please enter a valid Mosque Organization Code.');
     }
-    const codeSnap = await getDoc(doc(db, 'org_codes', cleanCode));
+    const codeSnap = await getDocWithRetry(doc(db, 'org_codes', cleanCode));
     if (!codeSnap.exists()) {
       throw new Error(`Mosque Org Code "${cleanCode}" was not found. Ask your Sadar for the exact code.`);
     }
@@ -906,7 +948,7 @@ export async function ensureOrganizationAndMember(
     const targetMosqueId = codeData.legacyMosqueId || targetOrgId;
 
     const memberRef = doc(db, 'organizations', targetOrgId, 'members', uid);
-    const existingMemberSnap = await getDoc(memberRef);
+    const existingMemberSnap = await getDocWithRetry(memberRef);
 
     let member: OrgMemberProfile;
     if (existingMemberSnap.exists()) {
@@ -939,8 +981,8 @@ export async function ensureOrganizationAndMember(
     );
 
     const [orgSnap, mSnap] = await Promise.all([
-      getDoc(doc(db, 'organizations', targetOrgId)),
-      getDoc(doc(db, 'mosques', targetMosqueId)),
+      getDocWithRetry(doc(db, 'organizations', targetOrgId)),
+      getDocWithRetry(doc(db, 'mosques', targetMosqueId)),
     ]);
 
     const org: OrganizationProfile = orgSnap.exists()
@@ -994,7 +1036,7 @@ export async function ensureOrganizationAndMember(
 
   const orgId = uid;
   const orgRef = doc(db, 'organizations', orgId);
-  const existingOrgSnap = await getDoc(orgRef);
+  const existingOrgSnap = await getDocWithRetry(orgRef);
 
   const orgCode = existingOrgSnap.exists()
     ? String((existingOrgSnap.data() as OrganizationProfile).orgCode || DEFAULT_DAHRPUR_ORG_CODE)
@@ -1023,7 +1065,7 @@ export async function ensureOrganizationAndMember(
 
   // Register lookup code doc in /org_codes/{orgCode} so committee members can join via Org Code
   const codeDocRef = doc(db, 'org_codes', orgCode);
-  const codeSnap = await getDoc(codeDocRef);
+  const codeSnap = await getDocWithRetry(codeDocRef);
   if (!codeSnap.exists()) {
     try {
       await setDoc(
@@ -1043,7 +1085,7 @@ export async function ensureOrganizationAndMember(
   }
 
   const memberRef = doc(db, 'organizations', orgId, 'members', uid);
-  const memberSnap = await getDoc(memberRef);
+  const memberSnap = await getDocWithRetry(memberRef);
   let member: OrgMemberProfile;
 
   if (memberSnap.exists()) {

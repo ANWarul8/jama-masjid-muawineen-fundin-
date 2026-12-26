@@ -22,8 +22,13 @@ import {
   initializeFirestore,
   getFirestore,
   memoryLocalCache,
+  enableNetwork,
   doc,
+  getDoc,
   getDocFromServer,
+  type DocumentReference,
+  type DocumentSnapshot,
+  type DocumentData,
   type Firestore
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
@@ -75,7 +80,7 @@ function createFirestoreInstance(): Firestore {
       app,
       {
         localCache: memoryLocalCache(),
-        experimentalAutoDetectLongPolling: true,
+        experimentalForceLongPolling: true,
         ignoreUndefinedProperties: true,
       },
       firebaseConfig.firestoreDatabaseId
@@ -131,6 +136,52 @@ export function isQuotaExhaustedError(error: unknown): boolean {
     msg.includes('quota limit exceeded') ||
     msg.includes('quota exceeded')
   );
+}
+
+export function isOfflineFirestoreError(error: unknown): boolean {
+  if (!error) return false;
+  const code = String((error as { code?: string })?.code || '').toLowerCase();
+  const msg = (error instanceof Error ? error.message : String(error)).toLowerCase();
+  return (
+    code === 'unavailable' ||
+    msg.includes('client is offline') ||
+    msg.includes('could not reach cloud firestore backend') ||
+    msg.includes('network request failed') ||
+    msg.includes('failed to fetch') ||
+    (code === 'failed-precondition' && msg.includes('offline'))
+  );
+}
+
+export async function ensureFirestoreNetwork(): Promise<void> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  try {
+    await enableNetwork(db);
+  } catch {
+    // Ignore transient network re-enable failures
+  }
+}
+
+export async function getDocWithRetry<T = DocumentData>(
+  docRef: DocumentReference<T>,
+  maxAttempts: number = 3
+): Promise<DocumentSnapshot<T>> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      return await getDoc(docRef);
+    } catch (err) {
+      lastError = err;
+      const isOffline = isOfflineFirestoreError(err);
+      const browserOffline = typeof navigator !== 'undefined' && !navigator.onLine;
+      if (!isOffline || browserOffline || attempt >= maxAttempts - 1) {
+        throw err;
+      }
+      await ensureFirestoreNetwork();
+      const delayMs = attempt === 0 ? 500 : attempt === 1 ? 1200 : 2200;
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+  throw lastError;
 }
 
 export function markFirestoreQuotaExhausted(error?: unknown): void {
@@ -208,8 +259,11 @@ export async function testConnection() {
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('Client currently offline or initial connection pending:', error.message);
+    if (isOfflineFirestoreError(error)) {
+      console.warn(
+        'Client currently offline or initial connection pending:',
+        error instanceof Error ? error.message : String(error)
+      );
     }
   }
 }

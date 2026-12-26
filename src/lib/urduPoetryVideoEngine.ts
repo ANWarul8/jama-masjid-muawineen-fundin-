@@ -4,6 +4,7 @@ import type {
   KineticCue,
   PoetryVideoAspectRatio,
   PoetryVideoItem,
+  StoryShotConfig,
 } from './urduPoetryVideoCatalog';
 import {
   drawVideoCenterWatermark,
@@ -67,8 +68,8 @@ export interface VideoExportResult {
   durationSec: number;
 }
 
-export const VIDEO_INTRO_SEC = 2.8;
-export const VIDEO_OUTRO_SEC = 3.0;
+export const VIDEO_INTRO_SEC = 3.0;
+export const VIDEO_OUTRO_SEC = 2.5;
 export const VIDEO_VERSE_PAUSE_SEC = 1.65;
 
 const URDU_FONT_FAMILY = '"Jameel Noori Nastaleeq", "Noto Nastaliq Urdu", "Amiri", serif';
@@ -149,6 +150,40 @@ interface StarParticle {
   alpha: number;
 }
 
+interface RainStreak {
+  x: number;
+  y: number;
+  length: number;
+  speed: number;
+  alpha: number;
+}
+
+const RAIN_STREAKS: RainStreak[] = Array.from({ length: 34 }, (_, i) => ({
+  x: ((i * 53 + 11) % 100) / 100,
+  y: ((i * 37 + 23) % 100) / 100,
+  length: 28 + ((i * 17) % 36),
+  speed: 0.42 + ((i * 13) % 28) / 100,
+  alpha: 0.08 + ((i * 19) % 12) / 100,
+}));
+
+interface BokehOrb {
+  x: number;
+  y: number;
+  radius: number;
+  speedY: number;
+  phase: number;
+  alpha: number;
+}
+
+const BOKEH_ORBS: BokehOrb[] = Array.from({ length: 14 }, (_, i) => ({
+  x: ((i * 67 + 13) % 92) / 100 + 0.04,
+  y: ((i * 43 + 7) % 90) / 100 + 0.05,
+  radius: 16 + ((i * 23) % 28),
+  speedY: 0.005 + ((i * 7) % 8) / 1000,
+  phase: (i * 1.91) % (Math.PI * 2),
+  alpha: 0.055 + ((i * 11) % 7) / 100,
+}));
+
 const STAR_PARTICLES: StarParticle[] = Array.from({ length: 42 }, (_, i) => ({
   x: ((i * 73 + 17) % 100) / 100,
   y: ((i * 41 + 9) % 100) / 100,
@@ -157,6 +192,125 @@ const STAR_PARTICLES: StarParticle[] = Array.from({ length: 42 }, (_, i) => ({
   phase: (i * 1.37) % (Math.PI * 2),
   alpha: 0.16 + ((i * 29) % 50) / 100,
 }));
+
+/**
+ * Renders subtle mood-matched ambient motion layers behind typography:
+ *  - dard / taubah: soft diagonal rain streaks + gentle floating dust motes
+ *  - hamd / naat / sabr / hosla: angled golden dawn light rays + twinkling dust
+ *  - akhlaq: warm breathing lantern bokeh orbs + gentle dust
+ */
+function drawMoodAmbientParticles(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  currentSec: number,
+  mood: PoetryVideoItem['category']
+): void {
+  ctx.save();
+
+  // Soft angled golden dawn rays for uplifting/devotional moods
+  if (mood === 'hamd' || mood === 'naat' || mood === 'sabr' || mood === 'hosla') {
+    const rayPulse = 0.72 + Math.sin(currentSec * 0.55) * 0.28;
+    const rays = [0.16, 0.44, 0.72];
+    for (let i = 0; i < rays.length; i += 1) {
+      const topX = width * rays[i] + Math.sin(currentSec * 0.25 + i) * width * 0.03;
+      const spread = width * (0.11 + (i % 2) * 0.04);
+      const grad = ctx.createLinearGradient(topX, 0, topX + width * 0.24, height * 0.82);
+      grad.addColorStop(0, `rgba(255, 218, 122, ${0.09 * rayPulse})`);
+      grad.addColorStop(0.55, `rgba(255, 209, 102, ${0.035 * rayPulse})`);
+      grad.addColorStop(1, 'rgba(255, 209, 102, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(topX - spread * 0.35, 0);
+      ctx.lineTo(topX + spread * 0.55, 0);
+      ctx.lineTo(topX + width * 0.34 + spread, height * 0.9);
+      ctx.lineTo(topX + width * 0.14 - spread * 0.4, height * 0.9);
+      ctx.closePath();
+      ctx.fill();
+    }
+  }
+
+  // Warm breathing lantern bokeh orbs for akhlaq/family warmth
+  if (mood === 'akhlaq') {
+    for (const orb of BOKEH_ORBS) {
+      const oy = (((orb.y - currentSec * orb.speedY) % 1) + 1) % 1;
+      const ox = orb.x + Math.sin(currentSec * 0.4 + orb.phase) * 0.015;
+      const breathe = 0.65 + Math.sin(currentSec * 0.95 + orb.phase) * 0.35;
+      const cx = ox * width;
+      const cy = oy * height;
+      const r = orb.radius;
+      const grad = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
+      grad.addColorStop(0, `rgba(255, 209, 102, ${orb.alpha * breathe * 1.45})`);
+      grad.addColorStop(0.55, `rgba(255, 196, 86, ${orb.alpha * breathe * 0.5})`);
+      grad.addColorStop(1, 'rgba(255, 196, 86, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Soft diagonal rain streaks for reflective/longing moods
+  if (mood === 'dard' || mood === 'taubah') {
+    ctx.lineCap = 'round';
+    for (const drop of RAIN_STREAKS) {
+      const progressY = (((drop.y + currentSec * drop.speed) % 1.15) + 1.15) % 1.15 - 0.08;
+      const progressX = (((drop.x - currentSec * drop.speed * 0.18) % 1.15) + 1.15) % 1.15 - 0.08;
+      const x1 = progressX * width;
+      const y1 = progressY * height;
+      ctx.strokeStyle = `rgba(226, 232, 240, ${drop.alpha})`;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x1 - drop.length * 0.18, y1 + drop.length);
+      ctx.stroke();
+    }
+  }
+
+  // Subtle floating dust motes / stardust across all moods
+  for (const p of STAR_PARTICLES) {
+    const py = (((p.y - currentSec * p.speedY) % 1) + 1) % 1;
+    const twinkle = 0.52 + Math.sin(currentSec * 1.85 + p.phase) * 0.48;
+    ctx.fillStyle = `rgba(255, 224, 146, ${p.alpha * twinkle * 0.88})`;
+    ctx.beginPath();
+    ctx.arc(p.x * width, py * height, p.radius, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+
+/**
+ * Finds the largest Nastaleeq font size (down to `minSize`) so each misra stays
+ * cleanly on a single line (max 2 lines per sher inside the 9:16 Reels safe zone).
+ */
+function fitUrduLineFontSize(
+  ctx: CanvasRenderingContext2D,
+  lines: string[],
+  maxWidth: number,
+  startSize: number,
+  minSize: number
+): number {
+  let size = startSize;
+  while (size > minSize) {
+    ctx.font = `700 ${size}px ${URDU_FONT_FAMILY}`;
+    let fitsAll = true;
+    for (const raw of lines) {
+      const words = raw.trim().split(/\s+/).filter(Boolean);
+      const spaceW = ctx.measureText(' ').width * 1.15;
+      const lineW =
+        words.reduce((sum, w) => sum + ctx.measureText(w).width, 0) +
+        spaceW * Math.max(0, words.length - 1);
+      if (lineW > maxWidth) {
+        fitsAll = false;
+        break;
+      }
+    }
+    if (fitsAll) break;
+    size -= 2;
+  }
+  return size;
+}
 
 const sceneImageCache = new Map<string, HTMLImageElement>();
 const sceneImageInflight = new Map<string, Promise<HTMLImageElement | null>>();
@@ -348,6 +502,129 @@ function buildPoemSegmentsFromAudioBuffer(
   return segments;
 }
 
+const MIN_VIRAL_VIDEO_SEC = 61.5;
+
+/**
+ * Ensures shorter videos (4–6 sher) comfortably reach 60s+ with calm 7–10s
+ * visual holds per sher and natural breathing swells for the halal-safe
+ * ambience bed — without speeding, slowing, or distorting the narrator's voice.
+ */
+function expandBufferWithStanzaPauses(
+  audioCtx: AudioContext,
+  rawBuffer: AudioBuffer,
+  rawSegments: PreparedVideoSegment[],
+  speechStartBaseSec: number
+): { buffer: AudioBuffer; segments: PreparedVideoSegment[] } {
+  const rawTotal = speechStartBaseSec + rawBuffer.duration + VIDEO_OUTRO_SEC;
+  if (rawTotal >= MIN_VIRAL_VIDEO_SEC || rawSegments.length <= 1) {
+    return { buffer: rawBuffer, segments: rawSegments };
+  }
+
+  const neededExtra = MIN_VIRAL_VIDEO_SEC - rawTotal;
+  const gapCount = rawSegments.length - 1;
+  const extraPerGap = Math.min(3.6, neededExtra / gapCount);
+  const tailExtra = Math.max(0, neededExtra - extraPerGap * gapCount);
+
+  const sampleRate = rawBuffer.sampleRate;
+  const totalSamples = rawBuffer.length;
+  const ch0 = rawBuffer.getChannelData(0);
+  const winLen = Math.max(64, Math.floor(sampleRate * 0.04)); // 40ms energy window
+  const searchRadius = Math.floor(sampleRate * 1.1);
+
+  // Locate the quietest RMS valley near each inter-stanza boundary
+  const splitSamples: number[] = [];
+  for (let i = 0; i < gapCount; i += 1) {
+    const approxSec = Math.max(0.2, rawSegments[i].speechEndSec - speechStartBaseSec);
+    const centerSample = Math.min(totalSamples - winLen - 1, Math.max(winLen, Math.floor(approxSec * sampleRate)));
+    const prevSplit = i === 0 ? Math.floor(sampleRate * 0.25) : splitSamples[i - 1] + Math.floor(sampleRate * 0.5);
+    const lo = Math.max(prevSplit, centerSample - searchRadius);
+    const hi = Math.min(totalSamples - winLen - 1, centerSample + searchRadius);
+
+    let bestSample = centerSample;
+    let bestRms = Infinity;
+    for (let pos = lo; pos <= hi; pos += Math.floor(winLen / 2)) {
+      let sumSq = 0;
+      for (let s = 0; s < winLen; s += 1) {
+        const v = ch0[pos + s];
+        sumSq += v * v;
+      }
+      const rms = sumSq / winLen;
+      if (rms < bestRms) {
+        bestRms = rms;
+        bestSample = pos + Math.floor(winLen / 2);
+      }
+    }
+    splitSamples.push(bestSample);
+  }
+
+  const gapSamples = Math.floor(extraPerGap * sampleRate);
+  const tailSamples = Math.floor(tailExtra * sampleRate);
+  const newLength = totalSamples + gapSamples * gapCount + tailSamples;
+  const expanded = audioCtx.createBuffer(rawBuffer.numberOfChannels, newLength, sampleRate);
+  const fadeSamples = Math.min(Math.floor(sampleRate * 0.025), 1200);
+
+  for (let ch = 0; ch < rawBuffer.numberOfChannels; ch += 1) {
+    const src = rawBuffer.getChannelData(ch);
+    const dst = expanded.getChannelData(ch);
+    let srcCursor = 0;
+    let dstCursor = 0;
+
+    for (let i = 0; i < gapCount; i += 1) {
+      const split = splitSamples[i];
+      const chunkLen = Math.max(0, split - srcCursor);
+      if (chunkLen > 0) {
+        dst.set(src.subarray(srcCursor, split), dstCursor);
+        // Gentle micro-taper prevents clicks at splice boundaries
+        const fLen = Math.min(fadeSamples, Math.floor(chunkLen / 4));
+        if (i > 0) {
+          for (let f = 0; f < fLen; f += 1) dst[dstCursor + f] *= f / fLen;
+        }
+        for (let f = 0; f < fLen; f += 1) dst[dstCursor + chunkLen - 1 - f] *= f / fLen;
+        dstCursor += chunkLen;
+      }
+      dstCursor += gapSamples; // silence where halal-safe ambience softly swells
+      srcCursor = split;
+    }
+
+    const remLen = Math.max(0, totalSamples - srcCursor);
+    if (remLen > 0) {
+      dst.set(src.subarray(srcCursor, totalSamples), dstCursor);
+      const fLen = Math.min(fadeSamples, Math.floor(remLen / 4));
+      for (let f = 0; f < fLen; f += 1) dst[dstCursor + f] *= f / fLen;
+    }
+  }
+
+  // Shift every word/line/segment timestamp identically to stay locked to audio samples
+  const shifted: PreparedVideoSegment[] = rawSegments.map((seg, idx) => {
+    const shift = idx * extraPerGap;
+    const isLast = idx === rawSegments.length - 1;
+    const lines = seg.lines.map((ln) => ({
+      ...ln,
+      startSec: ln.startSec + shift,
+      endSec: ln.endSec + shift,
+      words: ln.words.map((w) => ({
+        ...w,
+        startSec: w.startSec + shift,
+        endSec: w.endSec + shift,
+      })),
+    }));
+    const speechStartSec = seg.speechStartSec + shift;
+    const speechEndSec = seg.speechEndSec + shift;
+    return {
+      ...seg,
+      lines,
+      startSec: idx === 0 ? seg.startSec : rawSegments[idx - 1].endSec + idx * extraPerGap,
+      speechStartSec,
+      speechEndSec,
+      endSec: isLast
+        ? speechStartBaseSec + expanded.duration
+        : seg.endSec + shift + extraPerGap,
+    };
+  });
+
+  return { buffer: expanded, segments: shifted };
+}
+
 export async function preparePoetryVideo(
   video: PoetryVideoItem,
   style: PoetryAudioStyle,
@@ -362,12 +639,19 @@ export async function preparePoetryVideo(
     throw new DOMException('Aborted', 'AbortError');
   }
 
-  // Single seamless API request for the whole 8–10 line Nazm (4x quota savings!)
+  // Single seamless API request for the whole 6–9 sher Nazm (4x quota savings!)
   const wavBytes = await fetchFullPoemWav(video, style, options?.signal);
-  const fullAudioBuffer = await audioCtx.decodeAudioData(wavBytes.slice(0));
+  const rawAudioBuffer = await audioCtx.decodeAudioData(wavBytes.slice(0));
 
-  const segments = buildPoemSegmentsFromAudioBuffer(video, fullAudioBuffer, VIDEO_INTRO_SEC);
-  const outroStartSec = segments[segments.length - 1]?.endSec ?? VIDEO_INTRO_SEC + fullAudioBuffer.duration;
+  const rawSegments = buildPoemSegmentsFromAudioBuffer(video, rawAudioBuffer, VIDEO_INTRO_SEC);
+  const { buffer: fullAudioBuffer, segments } = expandBufferWithStanzaPauses(
+    audioCtx,
+    rawAudioBuffer,
+    rawSegments,
+    VIDEO_INTRO_SEC
+  );
+  const outroStartSec =
+    segments[segments.length - 1]?.endSec ?? VIDEO_INTRO_SEC + fullAudioBuffer.duration;
   const totalDurationSec = outroStartSec + VIDEO_OUTRO_SEC;
 
   options?.onSegmentReady?.(video.stanzas.length, video.stanzas.length);
@@ -651,22 +935,34 @@ function drawSyncedUrduRow(
     const isActive = currentSec >= item.startSec && currentSec <= item.endSec;
     const isPast = currentSec > item.endSec;
 
-    // Deep cinematic drop halo keeps bold Nastaleeq crisp on both painted scenes & emerald gradients
+    // Outdoor high-contrast Nastaleeq: crisp rounded dark outline + razor-sharp white / glowing soft gold (#FFD166)
+    ctx.lineJoin = 'round';
+    ctx.miterLimit = 2;
+    ctx.strokeStyle = overPainting ? 'rgba(0, 0, 0, 0.78)' : 'rgba(0, 0, 0, 0.42)';
+    ctx.lineWidth = overPainting ? 4.4 : 2.6;
+
+    // Pass 1: Crisp dark stroke + deep anchor drop shadow
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.94)';
+    ctx.shadowBlur = overPainting ? 18 : 12;
+    ctx.shadowOffsetY = 3;
+    ctx.strokeText(item.word, cursorX, y);
+
+    // Pass 2: Clean vibrant fill (active word blooms in #FFD166)
     if (isActive) {
-      ctx.shadowColor = 'rgba(255, 224, 130, 0.96)';
-      ctx.shadowBlur = overPainting ? 28 : 24;
-      ctx.shadowOffsetY = 2;
-      ctx.fillStyle = '#FFE9A3';
+      ctx.shadowColor = 'rgba(255, 209, 102, 0.92)';
+      ctx.shadowBlur = overPainting ? 26 : 22;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = '#FFD166';
     } else if (isPast) {
-      ctx.shadowColor = overPainting ? 'rgba(0, 0, 0, 0.92)' : 'rgba(0, 0, 0, 0.72)';
-      ctx.shadowBlur = overPainting ? 20 : 12;
-      ctx.shadowOffsetY = 3;
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
       ctx.fillStyle = '#FFFFFF';
     } else {
-      ctx.shadowColor = overPainting ? 'rgba(0, 0, 0, 0.88)' : 'rgba(0, 0, 0, 0.56)';
-      ctx.shadowBlur = overPainting ? 16 : 9;
-      ctx.shadowOffsetY = 2;
-      ctx.fillStyle = overPainting ? 'rgba(248, 250, 252, 0.78)' : 'rgba(226, 232, 240, 0.56)';
+      ctx.shadowColor = 'transparent';
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+      ctx.fillStyle = overPainting ? 'rgba(255, 255, 255, 0.92)' : 'rgba(241, 245, 249, 0.78)';
     }
 
     ctx.fillText(item.word, cursorX, y);
@@ -676,7 +972,7 @@ function drawSyncedUrduRow(
   ctx.restore();
 }
 
-const SCENE_CROSSFADE_SEC = 0.85;
+const SCENE_CROSSFADE_SEC = 1.25;
 
 /**
  * Draws a preloaded painted scene image with aspect-safe cover cropping and
@@ -689,26 +985,192 @@ function drawCoverKenBurnsImage(
   height: number,
   progress: number,
   sceneIndex: number,
-  alpha: number
+  alpha: number,
+  shot?: StoryShotConfig,
+  currentSec: number = 0
 ): void {
   if (alpha <= 0.005 || img.naturalWidth <= 0 || img.naturalHeight <= 0) return;
 
   const clamped = Math.max(0, Math.min(1, progress));
-  const zoomDir = sceneIndex % 2 === 0 ? 1 : -1;
-  const zoom =
-    zoomDir === 1 ? 1.03 + clamped * 0.095 : 1.125 - clamped * 0.085;
-  const driftX = (sceneIndex % 3 === 0 ? 1 : sceneIndex % 3 === 1 ? -1 : 0.4) * (clamped - 0.5) * width * 0.028;
-  const driftY = (sceneIndex % 2 === 0 ? -1 : 1) * (clamped - 0.5) * height * 0.022;
+  // Smooth ease-in-out curve for cinematic story camera moves
+  const eased = clamped < 0.5 ? 2 * clamped * clamped : 1 - Math.pow(-2 * clamped + 2, 2) / 2;
+
+  let zoom: number;
+  let driftX: number;
+  let driftY: number;
+  let focusX = 0.5;
+  let focusY = 0.5;
+  let filterStr = 'brightness(1.06) contrast(1.08) saturate(1.16)';
+
+  if (shot) {
+    zoom = shot.zoomFrom + (shot.zoomTo - shot.zoomFrom) * eased;
+    focusX = Math.max(0.1, Math.min(0.9, shot.focusX));
+    focusY = Math.max(0.1, Math.min(0.9, shot.focusY));
+    const px = (shot.panXFrom ?? 0) + ((shot.panXTo ?? 0) - (shot.panXFrom ?? 0)) * eased;
+    const py = (shot.panYFrom ?? 0) + ((shot.panYTo ?? 0) - (shot.panYFrom ?? 0)) * eased;
+    driftX = px * width;
+    driftY = py * height;
+    if (shot.filter) filterStr = shot.filter;
+    if (shot.shake && shot.shake > 0) {
+      // Initial rumble settling gently (ideal for ignition start & sudden brake halt)
+      const decay = shot.fx === 'brake_dust' ? Math.max(0, 1 - clamped * 2.4) : 0.45 + 0.35 * Math.sin(currentSec * 1.8);
+      const amp = shot.shake * decay * Math.min(width, height) * 0.0065;
+      driftX += Math.sin(currentSec * 37.3 + sceneIndex) * amp;
+      driftY += Math.cos(currentSec * 43.1 + sceneIndex * 2) * amp * 0.7;
+    }
+  } else {
+    const zoomDir = sceneIndex % 2 === 0 ? 1 : -1;
+    zoom = zoomDir === 1 ? 1.03 + clamped * 0.095 : 1.125 - clamped * 0.085;
+    driftX = (sceneIndex % 3 === 0 ? 1 : sceneIndex % 3 === 1 ? -1 : 0.4) * (clamped - 0.5) * width * 0.028;
+    driftY = (sceneIndex % 2 === 0 ? -1 : 1) * (clamped - 0.5) * height * 0.022;
+  }
 
   const baseScale = Math.max(width / img.naturalWidth, height / img.naturalHeight);
   const drawW = img.naturalWidth * baseScale * zoom;
   const drawH = img.naturalHeight * baseScale * zoom;
-  const drawX = (width - drawW) / 2 + driftX;
-  const drawY = (height - drawH) / 2 + driftY;
+
+  // Position image around normalized focal point, clamped safely to avoid black edges
+  let drawX = width * 0.5 - drawW * focusX + driftX;
+  let drawY = height * 0.5 - drawH * focusY + driftY;
+  drawX = Math.min(0, Math.max(width - drawW, drawX));
+  drawY = Math.min(0, Math.max(height - drawH, drawY));
 
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+  if ('filter' in ctx) {
+    ctx.filter = filterStr;
+  }
   ctx.drawImage(img, drawX, drawY, drawW, drawH);
+  if ('filter' in ctx) {
+    ctx.filter = 'none';
+  }
+  ctx.restore();
+}
+
+/**
+ * Renders animated story-specific lighting & atmospheric FX overlays
+ * (key sparks, headlight beams, braking dust puffs, lantern glow, heaven sunbeams).
+ */
+function drawStoryShotFx(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  currentSec: number,
+  shot: StoryShotConfig,
+  progress: number
+): void {
+  if (shot.fx === 'none') return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'screen';
+
+  if (shot.fx === 'spark') {
+    const pulse = 0.72 + 0.28 * Math.sin(currentSec * 6.5);
+    const sx = width * (shot.focusX > 0.6 ? 0.62 : 0.54);
+    const sy = height * (shot.focusY > 0.5 ? 0.56 : 0.42);
+    const r = Math.min(width, height) * (0.28 + 0.06 * Math.sin(currentSec * 4.2));
+    const grad = ctx.createRadialGradient(sx, sy, 0, sx, sy, r);
+    grad.addColorStop(0, `rgba(255, 244, 196, ${0.42 * pulse})`);
+    grad.addColorStop(0.35, `rgba(255, 198, 92, ${0.22 * pulse})`);
+    grad.addColorStop(1, 'rgba(255, 160, 40, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+    // Subtle shimmering starburst rays
+    ctx.translate(sx, sy);
+    ctx.rotate(currentSec * 0.28);
+    ctx.strokeStyle = `rgba(255, 232, 152, ${0.24 * pulse})`;
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 6; i += 1) {
+      const len = r * (i % 2 === 0 ? 0.68 : 0.42);
+      ctx.beginPath();
+      ctx.moveTo(-len, 0);
+      ctx.lineTo(len, 0);
+      ctx.stroke();
+      ctx.rotate(Math.PI / 6);
+    }
+  } else if (shot.fx === 'headlights') {
+    const sweep = Math.sin(currentSec * 1.4) * width * 0.03;
+    const beam = ctx.createRadialGradient(
+      width * 0.66 + sweep,
+      height * 0.5,
+      Math.min(width, height) * 0.04,
+      width * 0.85 + sweep,
+      height * 0.56,
+      Math.max(width, height) * 0.62
+    );
+    beam.addColorStop(0, 'rgba(255, 242, 188, 0.34)');
+    beam.addColorStop(0.42, 'rgba(255, 200, 102, 0.16)');
+    beam.addColorStop(1, 'rgba(255, 168, 56, 0)');
+    ctx.fillStyle = beam;
+    ctx.fillRect(0, 0, width, height);
+  } else if (shot.fx === 'brake_dust') {
+    ctx.globalCompositeOperation = 'source-over';
+    const lift = Math.min(1, progress * 1.6);
+    for (let i = 0; i < 7; i += 1) {
+      const cx = width * (0.08 + i * 0.14) + Math.sin(currentSec * 0.9 + i * 1.7) * width * 0.04;
+      const cy = height * (0.86 - lift * 0.14) + Math.cos(currentSec * 0.7 + i * 1.3) * height * 0.03;
+      const r = Math.min(width, height) * (0.18 + (i % 3) * 0.06);
+      const puff = ctx.createRadialGradient(cx, cy, 0, cx, cy, r);
+      const a = 0.16 * (1 - lift * 0.35);
+      puff.addColorStop(0, `rgba(232, 186, 122, ${a})`);
+      puff.addColorStop(1, 'rgba(180, 124, 62, 0)');
+      ctx.fillStyle = puff;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (shot.fx === 'sunbeams') {
+    const ox = width * 0.52;
+    const oy = height * 0.18;
+    const rayCount = 7;
+    const maxLen = Math.max(width, height) * 1.15;
+    for (let i = 0; i < rayCount; i += 1) {
+      const baseAngle = Math.PI * 0.18 + (i / (rayCount - 1)) * Math.PI * 0.64;
+      const sway = Math.sin(currentSec * 0.45 + i * 1.1) * 0.04;
+      const spread = 0.075;
+      const alpha = 0.07 + 0.05 * Math.sin(currentSec * 0.8 + i * 1.9);
+      const grad = ctx.createLinearGradient(
+        ox,
+        oy,
+        ox + Math.cos(baseAngle + sway) * maxLen,
+        oy + Math.sin(baseAngle + sway) * maxLen
+      );
+      grad.addColorStop(0, `rgba(255, 232, 148, ${alpha * 1.8})`);
+      grad.addColorStop(0.55, `rgba(255, 206, 102, ${alpha * 0.6})`);
+      grad.addColorStop(1, 'rgba(255, 196, 84, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(ox, oy);
+      ctx.lineTo(ox + Math.cos(baseAngle + sway - spread) * maxLen, oy + Math.sin(baseAngle + sway - spread) * maxLen);
+      ctx.lineTo(ox + Math.cos(baseAngle + sway + spread) * maxLen, oy + Math.sin(baseAngle + sway + spread) * maxLen);
+      ctx.closePath();
+      ctx.fill();
+    }
+  } else if (shot.fx === 'lantern') {
+    const flicker = 0.84 + 0.16 * (Math.sin(currentSec * 5.2) * 0.6 + Math.sin(currentSec * 11.7) * 0.4);
+    const lx = width * 0.5;
+    const ly = height * 0.25;
+    const r = Math.min(width, height) * 0.56;
+    const glow = ctx.createRadialGradient(lx, ly, 0, lx, ly, r);
+    glow.addColorStop(0, `rgba(255, 214, 118, ${0.26 * flicker})`);
+    glow.addColorStop(0.5, `rgba(245, 158, 42, ${0.1 * flicker})`);
+    glow.addColorStop(1, 'rgba(245, 130, 20, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, width, height);
+  } else if (shot.fx === 'dust') {
+    ctx.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < 18; i += 1) {
+      const seed = (i + 1) * 97.3;
+      const x = (((seed * 13.7 + currentSec * (14 + (i % 4) * 5)) % width) + width) % width;
+      const y = (((seed * 7.3 - currentSec * (8 + (i % 3) * 4)) % height) + height) % height;
+      const size = 1.4 + (i % 3) * 1.1;
+      const alpha = 0.22 + 0.18 * Math.sin(currentSec * 1.6 + seed);
+      ctx.fillStyle = `rgba(255, 224, 152, ${alpha})`;
+      ctx.beginPath();
+      ctx.arc(x, y, size, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
   ctx.restore();
 }
 
@@ -777,15 +1239,29 @@ function resolveLineSceneState(
     };
   }
 
+  // When a video holds more unique symbolic scenes than stanzas (e.g. 6 bright scenes on a 4–5 sher poem),
+  // distribute all unique scenes evenly across the poem timeline so every single scene visibly appears.
+  const activeSpans: Array<{ startSec: number; endSec: number }> =
+    count > timelineSpans.length
+      ? Array.from({ length: count }, (_, i) => {
+          const spanTotal = Math.max(1, outroStart - introEnd);
+          const step = spanTotal / count;
+          return {
+            startSec: introEnd + i * step,
+            endSec: introEnd + (i + 1) * step,
+          };
+        })
+      : timelineSpans;
+
   let activeIdx = 0;
-  for (let i = 0; i < timelineSpans.length; i += 1) {
-    if (currentSec >= timelineSpans[i].startSec) {
+  for (let i = 0; i < activeSpans.length; i += 1) {
+    if (currentSec >= activeSpans[i].startSec) {
       activeIdx = Math.min(count - 1, i);
     }
   }
 
-  const curStart = timelineSpans[activeIdx]?.startSec ?? introEnd;
-  const nextStart = timelineSpans[activeIdx + 1]?.startSec ?? outroStart;
+  const curStart = activeSpans[activeIdx]?.startSec ?? introEnd;
+  const nextStart = activeSpans[activeIdx + 1]?.startSec ?? outroStart;
   const lineSpan = Math.max(0.8, nextStart - curStart);
   const elapsedInLine = Math.max(0, currentSec - curStart);
   const activeProgress = Math.max(0, Math.min(1, elapsedInLine / lineSpan));
@@ -1000,9 +1476,21 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
 
     const prevImg = sceneState.prevIdx !== null ? getCachedSceneImage(sceneUrls[sceneState.prevIdx]) : null;
     const activeImg = getCachedSceneImage(sceneUrls[sceneState.activeIdx]);
+    const prevShot = sceneState.prevIdx !== null ? video.storyShots?.[sceneState.prevIdx] : undefined;
+    const activeShot = video.storyShots?.[sceneState.activeIdx];
 
     if (prevImg) {
-      drawCoverKenBurnsImage(ctx, prevImg, width, height, sceneState.prevProgress, sceneState.prevIdx ?? 0, 1);
+      drawCoverKenBurnsImage(
+        ctx,
+        prevImg,
+        width,
+        height,
+        sceneState.prevProgress,
+        sceneState.prevIdx ?? 0,
+        1,
+        prevShot,
+        currentSec
+      );
       renderedPaintedScene = true;
     }
     if (activeImg) {
@@ -1013,31 +1501,64 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
         height,
         sceneState.activeProgress,
         sceneState.activeIdx,
-        prevImg ? sceneState.blendAlpha : 1
+        prevImg ? sceneState.blendAlpha : 1,
+        activeShot,
+        currentSec
       );
       renderedPaintedScene = true;
     }
 
-    // Layered atmospheric twilight scrim preserves glowing painting edges while ensuring razor-sharp calligraphy
-    const scrim = ctx.createLinearGradient(0, 0, 0, height);
-    scrim.addColorStop(0, 'rgba(2, 16, 12, 0.52)');
-    scrim.addColorStop(0.24, 'rgba(2, 14, 11, 0.34)');
-    scrim.addColorStop(0.48, 'rgba(2, 12, 10, 0.58)');
-    scrim.addColorStop(0.72, 'rgba(2, 12, 10, 0.50)');
-    scrim.addColorStop(1, 'rgba(2, 14, 11, 0.78)');
-    ctx.fillStyle = scrim;
-    ctx.fillRect(0, 0, width, height);
+    if (activeShot) {
+      drawStoryShotFx(ctx, width, height, currentSec, activeShot, sceneState.activeProgress);
+    }
+
+    if (video.isAnimatedStory) {
+      // Story mode: keep upper 65% crystal-clear for 3D animated characters & action;
+      // apply smooth lower safe-zone scrim behind bold bilingual narration subtitles.
+      const storyScrim = ctx.createLinearGradient(0, 0, 0, height);
+      storyScrim.addColorStop(0, 'rgba(10, 6, 4, 0.36)');
+      storyScrim.addColorStop(0.14, 'rgba(10, 6, 4, 0.04)');
+      storyScrim.addColorStop(0.54, 'rgba(10, 6, 4, 0.0)');
+      storyScrim.addColorStop(0.70, 'rgba(10, 6, 4, 0.44)');
+      storyScrim.addColorStop(0.86, 'rgba(10, 6, 4, 0.72)');
+      storyScrim.addColorStop(1, 'rgba(10, 6, 4, 0.86)');
+      ctx.fillStyle = storyScrim;
+      ctx.fillRect(0, 0, width, height);
+    } else {
+      // Outdoor sunlit contrast system: keep skies, domes & lanterns bright and vibrant,
+      // using only a light edge safe-frame + subtle focused center shadow band behind Urdu lines.
+      const edgeScrim = ctx.createLinearGradient(0, 0, 0, height);
+      edgeScrim.addColorStop(0, 'rgba(4, 14, 12, 0.34)');
+      edgeScrim.addColorStop(0.18, 'rgba(4, 14, 12, 0.04)');
+      edgeScrim.addColorStop(0.32, 'rgba(4, 14, 12, 0.0)');
+      edgeScrim.addColorStop(0.66, 'rgba(4, 14, 12, 0.0)');
+      edgeScrim.addColorStop(0.82, 'rgba(4, 14, 12, 0.24)');
+      edgeScrim.addColorStop(1, 'rgba(4, 14, 12, 0.50)');
+      ctx.fillStyle = edgeScrim;
+      ctx.fillRect(0, 0, width, height);
+
+      const centerBandY = height * (isPortrait ? 0.45 : 0.44);
+      const bandHalfH = height * (isPortrait ? 0.19 : 0.22);
+      const centerBand = ctx.createLinearGradient(0, centerBandY - bandHalfH, 0, centerBandY + bandHalfH);
+      centerBand.addColorStop(0, 'rgba(4, 14, 12, 0)');
+      centerBand.addColorStop(0.28, 'rgba(4, 14, 12, 0.28)');
+      centerBand.addColorStop(0.5, 'rgba(4, 14, 12, 0.40)');
+      centerBand.addColorStop(0.72, 'rgba(4, 14, 12, 0.28)');
+      centerBand.addColorStop(1, 'rgba(4, 14, 12, 0)');
+      ctx.fillStyle = centerBand;
+      ctx.fillRect(0, centerBandY - bandHalfH, width, bandHalfH * 2);
+    }
 
     const vignette = ctx.createRadialGradient(
       width * 0.5,
       height * 0.46,
-      Math.min(width, height) * 0.24,
+      Math.min(width, height) * 0.34,
       width * 0.5,
       height * 0.5,
-      Math.max(width, height) * 0.78
+      Math.max(width, height) * 0.82
     );
-    vignette.addColorStop(0, 'rgba(2, 10, 8, 0.08)');
-    vignette.addColorStop(1, 'rgba(1, 10, 8, 0.52)');
+    vignette.addColorStop(0, 'rgba(0, 0, 0, 0)');
+    vignette.addColorStop(1, 'rgba(4, 14, 12, 0.22)');
     ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, width, height);
   }
@@ -1067,17 +1588,8 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
     );
   }
 
-  // 3. Drifting Golden Stardust Particles
-  ctx.save();
-  for (const p of STAR_PARTICLES) {
-    const py = (((p.y - currentSec * p.speedY) % 1) + 1) % 1;
-    const twinkle = 0.55 + Math.sin(currentSec * 1.9 + p.phase) * 0.45;
-    ctx.fillStyle = `rgba(243, 221, 160, ${p.alpha * twinkle})`;
-    ctx.beginPath();
-    ctx.arc(p.x * width, py * height, p.radius, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  ctx.restore();
+  // 3. Mood-Aware Ambient Motion Layer (rain streaks, dawn light rays, lantern bokeh & dust motes)
+  drawMoodAmbientParticles(ctx, width, height, currentSec, video.category);
 
   // 4. Refined Double Islamic Frame & Corner Filigree
   const pad = isPortrait ? 30 : 28;
@@ -1233,17 +1745,26 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
     return;
   }
 
-  // 5. Top Arch / Bismillah & Mood Heading (Standard & Alvida Painted Editions)
+  // 5. Top Arch / Bismillah & Mood Heading (High-Contrast Outdoor Legibility)
   ctx.save();
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.direction = 'rtl';
-  ctx.fillStyle = 'rgba(243, 221, 160, 0.88)';
-  ctx.font = `500 ${isPortrait ? 34 : 30}px "Scheherazade New", "Amiri", serif`;
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.68)';
+  ctx.lineWidth = 3;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.88)';
+  ctx.shadowBlur = 14;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = '#FFE9A3';
+  ctx.font = `600 ${isPortrait ? 34 : 30}px "Scheherazade New", "Amiri", serif`;
+  ctx.strokeText('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ', width / 2, isPortrait ? 110 : 78);
   ctx.fillText('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ', width / 2, isPortrait ? 110 : 78);
 
-  ctx.fillStyle = 'rgba(229, 193, 104, 0.72)';
-  ctx.font = `400 ${isPortrait ? 26 : 22}px ${URDU_FONT_FAMILY}`;
+  ctx.lineWidth = 2.6;
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `700 ${isPortrait ? 26 : 22}px ${URDU_FONT_FAMILY}`;
+  ctx.strokeText(video.moodBadgeUr, width / 2, isPortrait ? 168 : 122);
   ctx.fillText(video.moodBadgeUr, width / 2, isPortrait ? 168 : 122);
   ctx.restore();
 
@@ -1264,67 +1785,118 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
   // 6. Scene Phase: Intro / Active 2-Line Couplet / Outro
 
   if (isIntro) {
-    const t = Math.min(1, currentSec / 0.7);
+    // 0–3s viral visual hook: warm light-ray reveal + strongest opening emotional line
+    const t = Math.min(1, currentSec / 0.65);
     const fadeOut = currentSec > introEnd - 0.55 ? (introEnd - currentSec) / 0.55 : 1;
     const alpha = Math.max(0, Math.min(1, t * fadeOut));
+    const hookLine = (video.stanzas[0]?.[0] || video.titleUr).trim();
 
     ctx.save();
+    // Warm golden reveal flare
+    const flareAlpha = Math.max(0, Math.min(1, Math.sin((currentSec / Math.max(0.5, introEnd)) * Math.PI)));
+    const flare = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.45,
+      Math.min(width, height) * 0.04,
+      width * 0.5,
+      height * 0.45,
+      Math.min(width, height) * 0.62
+    );
+    flare.addColorStop(0, `rgba(255, 209, 102, ${0.24 * flareAlpha})`);
+    flare.addColorStop(0.45, `rgba(255, 209, 102, ${0.08 * flareAlpha})`);
+    flare.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = flare;
+    ctx.fillRect(0, 0, width, height);
+
     ctx.globalAlpha = alpha;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.direction = 'rtl';
 
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.85)';
-    ctx.shadowBlur = 24;
-    ctx.shadowOffsetY = 3;
-    ctx.fillStyle = '#FFE89B';
-    ctx.font = `700 ${isPortrait ? 66 : 60}px ${URDU_FONT_FAMILY}`;
-    ctx.fillText(video.titleUr, width / 2, height * 0.44);
+    const maxHookWidth = width * (isPortrait ? 0.86 : 0.82);
+    const hookFontSize = fitUrduLineFontSize(
+      ctx,
+      [hookLine],
+      maxHookWidth,
+      isPortrait ? 60 : 54,
+      isPortrait ? 38 : 34
+    );
 
-    ctx.shadowBlur = 14;
-    ctx.fillStyle = 'rgba(248, 250, 252, 0.94)';
-    ctx.font = `700 ${isPortrait ? 42 : 34}px ${URDU_FONT_FAMILY}`;
-    ctx.fillText(`— ${video.penNameUr}`, width / 2, height * (isPortrait ? 0.55 : 0.59));
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.78)';
+    ctx.lineWidth = 4.4;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.94)';
+    ctx.shadowBlur = 20;
+    ctx.shadowOffsetY = 3;
+    ctx.font = `700 ${hookFontSize}px ${URDU_FONT_FAMILY}`;
+    ctx.strokeText(hookLine, width / 2, height * (isPortrait ? 0.43 : 0.42));
+    ctx.shadowColor = 'rgba(255, 209, 102, 0.78)';
+    ctx.shadowBlur = 26;
+    ctx.shadowOffsetY = 0;
+    ctx.fillStyle = '#FFD166';
+    ctx.fillText(hookLine, width / 2, height * (isPortrait ? 0.43 : 0.42));
+
+    ctx.lineWidth = 3.6;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.92)';
+    ctx.shadowBlur = 16;
+    ctx.shadowOffsetY = 2;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${isPortrait ? 44 : 36}px ${URDU_FONT_FAMILY}`;
+    ctx.strokeText(video.titleUr, width / 2, height * (isPortrait ? 0.55 : 0.56));
+    ctx.fillText(video.titleUr, width / 2, height * (isPortrait ? 0.55 : 0.56));
 
     ctx.shadowBlur = 10;
     ctx.direction = 'ltr';
-    ctx.fillStyle = 'rgba(229, 193, 104, 0.92)';
-    ctx.font = `700 ${isPortrait ? 21 : 18}px ${DISPLAY_FONT_FAMILY}`;
+    ctx.lineWidth = 2.4;
+    ctx.fillStyle = '#FFD166';
+    ctx.font = `700 ${isPortrait ? 20 : 17}px ${DISPLAY_FONT_FAMILY}`;
+    ctx.strokeText(video.penNameEn.toUpperCase(), width / 2, height * (isPortrait ? 0.62 : 0.65));
     ctx.fillText(
-      video.featured
-        ? style === 'tarannum'
-          ? 'ORIGINAL EDITION  ·  TARANNUM'
-          : 'ORIGINAL EDITION  ·  TAHT-UL-LAFZ'
-        : style === 'tarannum'
-          ? 'TARANNUM  ·  RUHANI MUSHAIRA'
-          : 'TAHT-UL-LAFZ  ·  RUHANI MUSHAIRA',
+      video.penNameEn.toUpperCase(),
       width / 2,
-      height * (isPortrait ? 0.63 : 0.68)
+      height * (isPortrait ? 0.62 : 0.65)
     );
     ctx.restore();
   } else if (isOutro) {
-    const fadeIn = Math.min(1, (currentSec - outroStart) / 0.7);
+    // 2.5s reflective fade outro + minimal share prompt (keeps bright scene softly visible)
+    const fadeIn = Math.min(1, (currentSec - outroStart) / 0.75);
     ctx.save();
+    ctx.fillStyle = `rgba(4, 14, 12, ${0.38 * fadeIn})`;
+    ctx.fillRect(0, 0, width, height);
+
     ctx.globalAlpha = fadeIn;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.direction = 'rtl';
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.76)';
 
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.86)';
-    ctx.shadowBlur = 22;
+    ctx.lineWidth = 4;
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.9)';
+    ctx.shadowBlur = 18;
     ctx.shadowOffsetY = 3;
-    ctx.fillStyle = '#FFE89B';
-    ctx.font = `700 ${isPortrait ? 56 : 50}px ${URDU_FONT_FAMILY}`;
-    ctx.fillText('جزاک اللہ خیراً', width / 2, height * 0.42);
+    ctx.fillStyle = '#FFD166';
+    ctx.font = `700 ${isPortrait ? 60 : 52}px ${URDU_FONT_FAMILY}`;
+    ctx.strokeText('جزاک اللہ خیراً', width / 2, height * 0.41);
+    ctx.fillText('جزاک اللہ خیراً', width / 2, height * 0.41);
 
-    ctx.fillStyle = '#F8FAFC';
-    ctx.font = `700 ${isPortrait ? 40 : 34}px ${URDU_FONT_FAMILY}`;
-    ctx.fillText(`— ${video.penNameUr}`, width / 2, height * 0.53);
+    ctx.lineWidth = 3.2;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${isPortrait ? 42 : 34}px ${URDU_FONT_FAMILY}`;
+    ctx.strokeText(`— ${video.penNameUr}`, width / 2, height * 0.52);
+    ctx.fillText(`— ${video.penNameUr}`, width / 2, height * 0.52);
 
     ctx.direction = 'ltr';
-    ctx.fillStyle = 'rgba(229, 193, 104, 0.88)';
-    ctx.font = `700 ${isPortrait ? 20 : 18}px ${DISPLAY_FONT_FAMILY}`;
-    ctx.fillText('KITAB-O-HADEES  ·  URDU POETRY VIDEO', width / 2, height * 0.62);
+    ctx.lineWidth = 2.6;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `600 ${isPortrait ? 21 : 18}px ${LATIN_FONT_FAMILY}`;
+    ctx.strokeText('Apne waldain / doston ke sath share karein', width / 2, height * 0.61);
+    ctx.fillText('Apne waldain / doston ke sath share karein', width / 2, height * 0.61);
+
+    ctx.fillStyle = '#FFD166';
+    ctx.font = `700 ${isPortrait ? 18 : 16}px ${DISPLAY_FONT_FAMILY}`;
+    ctx.strokeText('MUAWINEEN UNIFIED HUB', width / 2, height * 0.67);
+    ctx.fillText('MUAWINEEN UNIFIED HUB', width / 2, height * 0.67);
     ctx.restore();
   } else {
     // Active 2-Line Couplet Stanza Display
@@ -1346,22 +1918,33 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       currentSec >= (activeSeg?.speechStartSec ?? 0) &&
       currentSec <= (activeSeg?.speechEndSec ?? 0);
 
-    // Subtle couplet cross-fade transition
+    // Smooth couplet cross-fade transition
     let verseAlpha = 1;
     if (activeSeg) {
       const sinceStart = currentSec - activeSeg.startSec;
       const untilEnd = activeSeg.endSec - currentSec;
-      if (sinceStart < 0.35) verseAlpha = Math.max(0.05, sinceStart / 0.35);
-      if (untilEnd < 0.35) verseAlpha = Math.max(0.05, untilEnd / 0.35);
+      if (sinceStart < 0.4) verseAlpha = Math.max(0.05, sinceStart / 0.4);
+      if (untilEnd < 0.4) verseAlpha = Math.max(0.05, untilEnd / 0.4);
     }
 
     if (displayStanza) {
-      const maxTextWidth = width * (isPortrait ? 0.87 : 0.85);
-      const baseFontSize = isPortrait ? 58 : 54;
+      const isStory = Boolean(video.isAnimatedStory);
+      const maxTextWidth = width * (isPortrait ? 0.86 : 0.84);
+      // +30% extra-bold Nastaleeq size, auto-fitted so each misra stays on 1 clean line (2 lines max per beat)
+      const targetFontSize = isStory ? (isPortrait ? 60 : 52) : isPortrait ? 72 : 64;
+      const minFontSize = isStory ? (isPortrait ? 38 : 34) : isPortrait ? 42 : 38;
+      const rawPair = [displayStanza[0], displayStanza[1]];
 
       ctx.save();
       ctx.globalAlpha = verseAlpha;
-      ctx.font = `700 ${baseFontSize}px ${URDU_FONT_FAMILY}`;
+      const fittedFontSize = fitUrduLineFontSize(
+        ctx,
+        rawPair,
+        maxTextWidth,
+        targetFontSize,
+        minFontSize
+      );
+      ctx.font = `700 ${fittedFontSize}px ${URDU_FONT_FAMILY}`;
 
       const visualRows: WordTiming[][] = [];
       if (activeSeg) {
@@ -1378,9 +1961,9 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
         }
       }
 
-      const lineHeight = baseFontSize * (isPortrait ? 2.08 : 1.92);
+      const lineHeight = fittedFontSize * (isStory ? (isPortrait ? 1.82 : 1.72) : isPortrait ? 2.02 : 1.88);
       const blockHeight = visualRows.length * lineHeight;
-      const centerZoneY = height * (isPortrait ? 0.47 : 0.45);
+      const centerZoneY = isStory ? height * (isPortrait ? 0.72 : 0.72) : height * (isPortrait ? 0.45 : 0.44);
       const startY = centerZoneY - blockHeight / 2 + lineHeight / 2;
 
       for (let r = 0; r < visualRows.length; r += 1) {
@@ -1394,35 +1977,62 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
         );
       }
 
-      // Bold dignified pen-name clearly visible below every couplet
-      const poetY = Math.min(
-        height - (isPortrait ? 225 : 138),
-        startY + blockHeight + (isPortrait ? 48 : 30)
-      );
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.direction = 'rtl';
-      ctx.shadowColor = 'rgba(0,0,0,0.88)';
-      ctx.shadowBlur = renderedPaintedScene ? 18 : 12;
-      ctx.shadowOffsetY = 2;
-      ctx.fillStyle = '#FFE89B';
-      ctx.font = `700 ${isPortrait ? 42 : 34}px ${URDU_FONT_FAMILY}`;
-      ctx.fillText(`— ${video.penNameUr}`, width / 2, poetY);
+      if (isStory && video.captionHiLines && video.captionHiLines[activeIdx]) {
+        const hiLine = video.captionHiLines[activeIdx];
+        const hiFontSize = isPortrait ? 27 : 23;
+        const hiY = Math.min(
+          height - (isPortrait ? 196 : 114),
+          startY + blockHeight + (isPortrait ? 18 : 10)
+        );
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.direction = 'ltr';
+        ctx.font = `700 ${hiFontSize}px 'Noto Sans Devanagari', 'Hind', system-ui, sans-serif`;
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
+        ctx.lineWidth = isPortrait ? 6 : 5;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.9)';
+        ctx.strokeText(hiLine, width / 2, hiY, maxTextWidth);
+        ctx.fillStyle = '#FFD166';
+        ctx.fillText(hiLine, width / 2, hiY, maxTextWidth);
 
-      ctx.shadowBlur = renderedPaintedScene ? 12 : 6;
-      ctx.direction = 'ltr';
-      ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
-      ctx.font = `700 ${isPortrait ? 19 : 16}px ${DISPLAY_FONT_FAMILY}`;
-      ctx.fillText(video.penNameEn.toUpperCase(), width / 2, poetY + (isPortrait ? 44 : 34));
+        ctx.lineWidth = 4;
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.85)';
+        ctx.font = `700 ${isPortrait ? 16 : 14}px ${DISPLAY_FONT_FAMILY}`;
+        ctx.strokeText(video.penNameEn.toUpperCase(), width / 2, hiY + (isPortrait ? 38 : 28));
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+        ctx.fillText(video.penNameEn.toUpperCase(), width / 2, hiY + (isPortrait ? 38 : 28));
+      } else {
+        // Bold dignified pen-name clearly visible below every couplet
+        const poetY = Math.min(
+          height - (isPortrait ? 268 : 162),
+          startY + blockHeight + (isPortrait ? 48 : 30)
+        );
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.direction = 'rtl';
+        ctx.shadowColor = 'rgba(0,0,0,0.92)';
+        ctx.shadowBlur = renderedPaintedScene ? 20 : 12;
+        ctx.shadowOffsetY = 2;
+        ctx.fillStyle = '#FFD166';
+        ctx.font = `700 ${isPortrait ? 40 : 32}px ${URDU_FONT_FAMILY}`;
+        ctx.fillText(`— ${video.penNameUr}`, width / 2, poetY);
+
+        ctx.shadowBlur = renderedPaintedScene ? 12 : 6;
+        ctx.direction = 'ltr';
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+        ctx.font = `700 ${isPortrait ? 18 : 15}px ${DISPLAY_FONT_FAMILY}`;
+        ctx.fillText(video.penNameEn.toUpperCase(), width / 2, poetY + (isPortrait ? 40 : 32));
+      }
       ctx.restore();
     }
 
-    // Scene / Stanza progress indicator dots (tracks each painted scene for bespoke videos)
+    // Scene / Stanza progress indicator dots (positioned inside Facebook Reels safe zone)
     const dotCount = sceneUrls ? sceneUrls.length : prepared?.segments.length ?? video.totalVerses;
     const dotActive = sceneUrls ? activeLineSceneIdx : activeIdx;
     if (dotCount > 1) {
       const dotGap = 16;
-      const dotY = height - (isPortrait ? 148 : 92);
+      const dotY = height - (isPortrait ? 162 : 84);
       const startX = width / 2 - ((dotCount - 1) * dotGap) / 2;
       ctx.save();
       for (let d = 0; d < dotCount; d += 1) {
@@ -1430,10 +2040,10 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
         ctx.arc(startX + d * dotGap, dotY, d === dotActive ? 5 : 3, 0, Math.PI * 2);
         ctx.fillStyle =
           d === dotActive
-            ? '#E5C168'
+            ? '#FFD166'
             : d < dotActive
-              ? 'rgba(243,221,160,0.6)'
-              : 'rgba(255,255,255,0.28)';
+              ? 'rgba(255,209,102,0.62)'
+              : 'rgba(255,255,255,0.3)';
         ctx.fill();
       }
       ctx.restore();
@@ -1443,12 +2053,26 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
     drawWaveformBar(
       ctx,
       width / 2,
-      height - (isPortrait ? 98 : 58),
-      isPortrait ? 260 : 280,
+      height - (isPortrait ? 120 : 48),
+      isPortrait ? 240 : 260,
       currentSec,
       audioLevel,
       isSpeaking
     );
+  }
+
+  // 6b. Subtle lower safe-area watermark (clear of Facebook Reels bottom UI bar)
+  if (!isOutro) {
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.direction = 'ltr';
+    ctx.shadowColor = 'rgba(0,0,0,0.75)';
+    ctx.shadowBlur = 8;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+    ctx.font = `600 ${isPortrait ? 15 : 13}px ${DISPLAY_FONT_FAMILY}`;
+    ctx.fillText('MUAWINEEN UNIFIED HUB', width / 2, height - (isPortrait ? 196 : 112));
+    ctx.restore();
   }
 
   // 7. Subtle linear golden progress bar along bottom inner border
@@ -1759,6 +2383,7 @@ export async function exportPoetryVideo(options: {
       headers: {
         'Content-Type': 'application/octet-stream',
         'X-Expected-Duration': totalSec.toFixed(2),
+        'X-Video-Aspect': aspect,
       },
       body: rawBlob,
       signal,

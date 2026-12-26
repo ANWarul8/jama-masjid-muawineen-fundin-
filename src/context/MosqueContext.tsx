@@ -30,6 +30,7 @@ import {
   reauthenticateWithPopup,
   signOut,
   googleProvider,
+  isOfflineFirestoreError,
   sanitizeForFirestore,
   type ConfirmationResult,
 } from '../lib/firebase';
@@ -58,6 +59,8 @@ import {
   ALL_ORG_FOLDERS,
   ensureMosqueProfileAndMigrate,
   ensureOrganizationAndMember,
+  loadOrgBootstrapCache,
+  saveOrgBootstrapCache,
   MosqueSignupBootstrap,
 } from '../lib/mosqueMigration';
 import {
@@ -1338,55 +1341,132 @@ export const MosqueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       );
     };
 
-    const bootstrapOrgAndMosque = async () => {
-      setMigrationStatus((prev) => ({ ...prev, running: true, error: undefined }));
-      setMemberLoaded(false);
+    let retryTimer: number | null = null;
+    let offlineRetryCount = 0;
+    let listenersAttached = false;
+
+    const applyBootstrappedState = (
+      org: OrganizationProfile,
+      member: OrgMemberProfile,
+      profile: MosqueProfile,
+      status: MigrationStatus
+    ) => {
+      setActiveOrg(org);
+      setCurrentMember(member);
+      setMemberLoaded(true);
+      setMosqueProfile(profile);
+      setMigrationStatus(status);
+
+      const lockedTenant: TenantDirectoryProfile = {
+        id: org.legacyMosqueId,
+        code: org.orgCode,
+        nameUrdu: org.nameUrdu || org.nameEnglish,
+        nameHindi: org.nameHindi || org.nameEnglish,
+        nameEnglish: org.nameEnglish,
+        city: org.city || '',
+        isDefault: org.nameEnglish.toLowerCase().includes('dahrpur'),
+        createdAt: org.createdAt,
+        updatedAt: org.updatedAt,
+      };
+      setTenants([lockedTenant]);
       try {
-        const signupInfo = pendingSignupInfoRef.current;
-        pendingSignupInfoRef.current = undefined;
+        localStorage.setItem('mosque_tenants_directory_cache', JSON.stringify([lockedTenant]));
+      } catch {}
+
+      if (!listenersAttached) {
+        listenersAttached = true;
+        attachOrgAndMosqueListeners(org.orgId, org.legacyMosqueId);
+      }
+    };
+
+    const scheduleOfflineRetry = () => {
+      if (cancelled || retryTimer !== null || offlineRetryCount >= 2) return;
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      offlineRetryCount += 1;
+      const delayMs = offlineRetryCount === 1 ? 6000 : 15000;
+      retryTimer = window.setTimeout(() => {
+        retryTimer = null;
+        if (!cancelled) {
+          void bootstrapOrgAndMosque(true);
+        }
+      }, delayMs);
+    };
+
+    const bootstrapOrgAndMosque = async (isRetry: boolean = false) => {
+      if (!isRetry) {
+        setMigrationStatus((prev) => ({ ...prev, running: true, error: undefined }));
+        setMemberLoaded(false);
+      }
+      const signupInfo = pendingSignupInfoRef.current;
+      pendingSignupInfoRef.current = undefined;
+      try {
         const { org, member, mosqueProfile: profile, status } = await ensureOrganizationAndMember(
           currentUser,
           signupInfo
         );
         if (cancelled) return;
-        setActiveOrg(org);
-        setCurrentMember(member);
-        setMemberLoaded(true);
-        setMosqueProfile(profile);
-        setMigrationStatus(status);
-
-        const lockedTenant: TenantDirectoryProfile = {
-          id: org.legacyMosqueId,
-          code: org.orgCode,
-          nameUrdu: org.nameUrdu || org.nameEnglish,
-          nameHindi: org.nameHindi || org.nameEnglish,
-          nameEnglish: org.nameEnglish,
-          city: org.city || '',
-          isDefault: org.nameEnglish.toLowerCase().includes('dahrpur'),
-          createdAt: org.createdAt,
-          updatedAt: org.updatedAt,
-        };
-        setTenants([lockedTenant]);
-        try {
-          localStorage.setItem('mosque_tenants_directory_cache', JSON.stringify([lockedTenant]));
-        } catch {}
-
-        attachOrgAndMosqueListeners(org.orgId, org.legacyMosqueId);
+        saveOrgBootstrapCache(currentUser.uid, { org, member, mosqueProfile: profile });
+        applyBootstrappedState(org, member, profile, status);
+        setSyncStatus('synced');
       } catch (err: any) {
         if (cancelled) return;
-        console.error('Organization/Mosque bootstrap error:', err);
-        setMemberLoaded(true);
-        setMigrationStatus((prev) => ({
-          ...prev,
-          running: false,
-          error: err?.message || 'Could not initialize organization profile.',
-        }));
+        if (isOfflineFirestoreError(err)) {
+          if (signupInfo && !pendingSignupInfoRef.current) {
+            pendingSignupInfoRef.current = signupInfo;
+          }
+          console.warn(
+            'Organization/Mosque bootstrap deferred while offline:',
+            err?.message || String(err)
+          );
+          setSyncStatus('offline');
+          const cached = loadOrgBootstrapCache(currentUser.uid);
+          if (cached) {
+            applyBootstrappedState(cached.org, cached.member, cached.mosqueProfile, {
+              running: false,
+              completed: true,
+              migratedTransactions: 0,
+              migratedMembers: 0,
+              migratedAnnouncements: 0,
+              deletedMadinaCount: 0,
+            });
+          } else {
+            setMemberLoaded(true);
+            setMigrationStatus((prev) => ({
+              ...prev,
+              running: false,
+              error: undefined,
+            }));
+          }
+          scheduleOfflineRetry();
+        } else {
+          console.error('Organization/Mosque bootstrap error:', err);
+          setMemberLoaded(true);
+          setMigrationStatus((prev) => ({
+            ...prev,
+            running: false,
+            error: err?.message || 'Could not initialize organization profile.',
+          }));
+        }
       } finally {
         if (!cancelled) {
           setLoading(false);
         }
       }
     };
+
+    const handleOnlineRetry = () => {
+      if (cancelled) return;
+      offlineRetryCount = 0;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      void bootstrapOrgAndMosque(true);
+    };
+    if (typeof window !== 'undefined') {
+      window.addEventListener('online', handleOnlineRetry);
+    }
+
     void bootstrapOrgAndMosque();
 
     // Authenticated utility listeners (Primary Owner Orders & Group Meetings)
@@ -1439,6 +1519,12 @@ export const MosqueProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     return () => {
       cancelled = true;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('online', handleOnlineRetry);
+      }
       unsubs.forEach((u) => u());
     };
   }, [firebaseAuthReady, currentUser, persistSession]);

@@ -11,7 +11,6 @@ import {
 import { realtimeClient } from '../lib/realtimeClient';
 import { Language, TenantRole } from '../types';
 import { TabType } from './Navigation';
-import { PWAInstallModal } from './PWAInstallModal';
 import { sanitizeInstitutionalLabel } from '../lib/privacySanitizer';
 import {
   ShieldCheck,
@@ -1784,9 +1783,8 @@ export const LoginMoreView: React.FC<LoginMoreViewProps> = ({
           </button>
         </div>
 
-        {/* App Install & Feedback Footer Row */}
-        <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100">
-          <PWAInstallModal />
+        {/* Feedback Footer Row */}
+        <div className="pt-2 flex flex-wrap items-center justify-end gap-3 border-t border-slate-100">
           <button
             type="button"
             onClick={onOpenFeedback}
