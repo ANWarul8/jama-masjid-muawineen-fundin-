@@ -5,6 +5,7 @@ export type VideoDownloadPhase =
   | 'idle'
   | 'preparing'
   | 'recording'
+  | 'uploading'
   | 'processing'
   | 'downloading'
   | 'retrying'
@@ -30,6 +31,10 @@ export interface VideoDownloadState {
   downloadedBytes: number;
   totalBytes: number;
   speedBytesPerSec: number;
+  uploadDoneBytes?: number;
+  uploadTotalBytes?: number;
+  encodePercent?: number;
+  rawFallbackAvailable?: boolean;
   currentSec: number;
   totalSec: number;
   completedSegments: number;

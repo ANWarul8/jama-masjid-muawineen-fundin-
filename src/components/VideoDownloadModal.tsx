@@ -25,6 +25,7 @@ interface VideoDownloadModalProps {
   onCancel: () => void;
   onRetry: () => void;
   onSaveAgain: () => void;
+  onSaveRawFallback?: () => void;
   onClose: () => void;
 }
 
@@ -33,22 +34,24 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
     return {
       modalTitle: '9:16 ویڈیو ڈاؤن لوڈ',
       preparing: 'آڈیو اور مناظر تیار ہو رہے ہیں...',
-      recording: 'ایچ ڈی ویڈیو ریکارڈ ہو رہی ہے...',
-      processing: 'ویڈیو پراسیس اور محفوظ کی جا رہی ہے...',
-      processingHint: 'براہِ کرم اطمینان رکھیں — بڑی 9:16 ویڈیو فائنل ہو رہی ہے، رکی نہیں ہے۔',
+      recording: '720p ایچ ڈی ویڈیو ریکارڈ ہو رہی ہے...',
+      uploading: 'محفوظ حصوں میں اپ لوڈ ہو رہی ہے...',
+      processing: '720p MP4 تیار ہو رہی ہے...',
+      processingHint: 'آپ کی ویڈیو چھوٹے حصوں میں سرور پر تیز رفتاری سے MP4 بن رہی ہے — بالکل نہیں رکی۔',
       saving: 'ویڈیو محفوظ کی جا رہی ہے...',
       savingHint: 'فائل جوڑی جا رہی ہے اور آپ کے فون میں محفوظ ہو رہی ہے...',
       downloading: 'بیک گراؤنڈ ڈاؤن لوڈ جاری ہے',
       retrying: 'دوبارہ کنیکٹ ہو رہا ہے...',
       offline: 'انٹرنیٹ بند ہے — کنکشن کا انتظار ہے',
       complete: 'ڈاؤن لوڈ مکمل ہو گیا!',
-      completeHint: 'آپ کی 9:16 MP4 ویڈیو کامیابی سے محفوظ ہو چکی ہے۔',
-      failed: 'ڈاؤن لوڈ مکمل نہ ہو سکا',
+      completeHint: 'آپ کی 720p HD MP4 ویڈیو کامیابی سے محفوظ ہو چکی ہے۔',
+      failed: 'MP4 کنورژن مکمل نہ ہو سکا',
       minimize: 'چھوٹا کریں',
       restore: 'کھولیں',
       cancel: 'منسوخ کریں',
-      retry: 'دوبارہ ڈاؤن لوڈ کریں',
+      retry: 'دوبارہ کوشش کریں',
       saveAgain: 'دوبارہ محفوظ کریں',
+      saveRaw: 'ریکارڈ شدہ ویڈیو براہِ راست محفوظ کریں',
       close: 'بند کریں',
       attempt: 'کوشش',
       speed: 'رفتار',
@@ -62,22 +65,24 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
     return {
       modalTitle: '9:16 वीडियो डाउनलोड',
       preparing: 'ऑडियो और सीन तैयार हो रहे हैं...',
-      recording: 'HD वीडियो रिकॉर्ड हो रही है...',
-      processing: 'वीडियो प्रोसेस और सेव हो रही है...',
-      processingHint: 'कृपया प्रतीक्षा करें — बड़ी 9:16 वीडियो फ़ाइनल हो रही है, अटकी नहीं है।',
+      recording: '720p HD वीडियो रिकॉर्ड हो रही है...',
+      uploading: 'सुरक्षित चंक्स में अपलोड हो रही है...',
+      processing: '720p MP4 तैयार हो रही है...',
+      processingHint: 'आपकी वीडियो तेज़ी से WhatsApp-रेडी 720p MP4 बन रही है — बिल्कुल नहीं अटकी है।',
       saving: 'वीडियो सेव हो रही है...',
       savingHint: 'फ़ाइल जोड़ी जा रही है और आपके फ़ोन में सहेजी जा रही है...',
       downloading: 'बैकग्राउंड डाउनलोड जारी है',
       retrying: 'दोबारा कनेक्ट हो रहा है...',
       offline: 'इंटरनेट बंद है — कनेक्शन की प्रतीक्षा है',
       complete: 'डाउनलोड पूरा हुआ!',
-      completeHint: 'आपकी 9:16 MP4 वीडियो सफलतापूर्वक सेव हो चुकी है।',
-      failed: 'डाउनलोड पूरा नहीं हो सका',
+      completeHint: 'आपकी 720p HD MP4 वीडियो सफलतापूर्वक सेव हो चुकी है।',
+      failed: 'MP4 कन्वर्ज़न पूरा नहीं हो सका',
       minimize: 'छोटा करें',
       restore: 'खोलें',
       cancel: 'रद्द करें',
-      retry: 'दोबारा डाउनलोड करें',
+      retry: 'फिर से कोशिश करें',
       saveAgain: 'फिर से सेव करें',
+      saveRaw: 'रिकॉर्ड वीडियो सीधे सेव करें',
       close: 'बंद करें',
       attempt: 'कोशिश',
       speed: 'स्पीड',
@@ -90,22 +95,24 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
   return {
     modalTitle: '9:16 Video Download',
     preparing: 'Preparing audio & scenes...',
-    recording: 'Rendering HD video frames...',
-    processing: 'Processing / Saving Video...',
-    processingHint: 'Please wait — your 9:16 HD video is finalizing smoothly and has not frozen.',
+    recording: 'Recording 720p HD video...',
+    uploading: 'Uploading in 2 MB chunks...',
+    processing: 'Encoding 720p HD MP4...',
+    processingHint: 'Finalizing smoothly in the background — your video has not frozen.',
     saving: 'Processing / Saving Video...',
     savingHint: 'Assembling buffered chunks and saving the MP4 to your device...',
     downloading: 'Downloading in background',
     retrying: 'Reconnecting to resume...',
     offline: 'You are offline — waiting to reconnect',
     complete: 'Download Complete!',
-    completeHint: 'Your 9:16 vertical MP4 video has been saved cleanly.',
-    failed: 'Download Interrupted',
+    completeHint: 'Your 720p HD MP4 video has been saved cleanly.',
+    failed: 'MP4 Conversion Interrupted',
     minimize: 'Minimize',
     restore: 'Expand',
     cancel: 'Cancel',
-    retry: 'Retry Download',
+    retry: 'Retry MP4 Conversion',
     saveAgain: 'Save / Open Again',
+    saveRaw: 'Save Recorded Video Directly',
     close: 'Close',
     attempt: 'Attempt',
     speed: 'Speed',
@@ -122,6 +129,8 @@ function getHeadline(state: VideoDownloadState, c: ReturnType<typeof getCopy>): 
       return c.preparing;
     case 'recording':
       return c.recording;
+    case 'uploading':
+      return c.uploading;
     case 'processing':
       return c.processing;
     case 'saving':
@@ -147,6 +156,7 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
   onCancel,
   onRetry,
   onSaveAgain,
+  onSaveRawFallback,
   onClose,
 }) => {
   if (state.phase === 'idle' || state.phase === 'cancelled') return null;
@@ -161,6 +171,7 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
   const isBusy =
     state.phase === 'preparing' ||
     state.phase === 'recording' ||
+    state.phase === 'uploading' ||
     state.phase === 'processing' ||
     state.phase === 'downloading' ||
     state.phase === 'retrying' ||
@@ -368,13 +379,20 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
             <div className="flex items-baseline justify-between gap-3 tabular-nums">
               <span className="text-2xl font-bold text-[#F4C430]">{clampedPercent}%</span>
               <span dir="ltr" className="text-xs font-semibold text-[#E5EFE9]">
-                {state.phase === 'downloading' || state.phase === 'saving' || state.phase === 'complete' || state.phase === 'retrying'
-                  ? `${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes || state.job?.sizeBytes || 0)}`
-                  : state.phase === 'recording'
-                    ? `${Math.round(state.currentSec)}s / ${Math.round(state.totalSec)}s`
-                    : state.phase === 'preparing'
-                      ? `${state.completedSegments} / ${state.totalSegments}`
-                      : 'MP4'}
+                {state.phase === 'uploading'
+                  ? `${formatBytes(state.uploadDoneBytes || 0)} / ${formatBytes(state.uploadTotalBytes || 0)}`
+                  : state.phase === 'processing'
+                    ? `MP4 ${Math.round(state.encodePercent || 0)}%`
+                    : state.phase === 'downloading' ||
+                        state.phase === 'saving' ||
+                        state.phase === 'complete' ||
+                        state.phase === 'retrying'
+                      ? `${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes || state.job?.sizeBytes || 0)}`
+                      : state.phase === 'recording'
+                        ? `${Math.round(state.currentSec)}s / ${Math.round(state.totalSec)}s`
+                        : state.phase === 'preparing'
+                          ? `${state.completedSegments} / ${state.totalSegments}`
+                          : 'MP4'}
               </span>
             </div>
 
@@ -382,7 +400,14 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
               {isFinalizingSpinner ? (
                 <div
                   className="h-full bg-gradient-to-r from-[#D4AF37] via-[#F4C430] to-[#D4AF37] transition-transform duration-300 origin-left motion-reduce:transition-none"
-                  style={{ transform: `scaleX(${Math.max(0.92, clampedPercent / 100)})` }}
+                  style={{
+                    transform: `scaleX(${Math.max(
+                      0.12,
+                      state.phase === 'processing' && typeof state.encodePercent === 'number'
+                        ? state.encodePercent / 100
+                        : clampedPercent / 100
+                    )})`,
+                  }}
                 />
               ) : (
                 <div
@@ -445,23 +470,35 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
             )}
 
             {state.phase === 'error' && (
-              <>
-                <button
-                  type="button"
-                  onClick={onRetry}
-                  className="flex-1 min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#F4C430] hover:brightness-105 text-[#082116] font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-[filter,transform] active:scale-[0.98]"
-                >
-                  <RefreshCw className="w-4 h-4 shrink-0" />
-                  <span className="whitespace-nowrap">{c.retry}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={onCancel}
-                  className="min-h-[48px] px-5 rounded-xl bg-[#103F2A] hover:bg-rose-900/60 border border-[#D4AF37]/25 text-[#F8F5EC] font-semibold text-sm cursor-pointer transition-colors whitespace-nowrap"
-                >
-                  {c.cancel}
-                </button>
-              </>
+              <div className="w-full space-y-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={onRetry}
+                    className="flex-1 min-h-[48px] px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#F4C430] hover:brightness-105 text-[#082116] font-bold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-[filter,transform] active:scale-[0.98]"
+                  >
+                    <RefreshCw className="w-4 h-4 shrink-0" />
+                    <span className="whitespace-nowrap">{c.retry}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onCancel}
+                    className="min-h-[48px] px-5 rounded-xl bg-[#103F2A] hover:bg-rose-900/60 border border-[#D4AF37]/25 text-[#F8F5EC] font-semibold text-sm cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    {c.cancel}
+                  </button>
+                </div>
+                {state.rawFallbackAvailable && onSaveRawFallback && (
+                  <button
+                    type="button"
+                    onClick={onSaveRawFallback}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-[#103F2A] hover:bg-[#175539] border border-[#D4AF37]/40 text-[#F4C430] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  >
+                    <Download className="w-4 h-4 shrink-0" />
+                    <span>{c.saveRaw}</span>
+                  </button>
+                )}
+              </div>
             )}
 
             {isBusy && (

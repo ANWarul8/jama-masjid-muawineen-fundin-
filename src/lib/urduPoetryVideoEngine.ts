@@ -52,12 +52,15 @@ export interface PreparedPoetryVideo {
 }
 
 export interface VideoExportProgress {
-  phase: 'audio' | 'recording' | 'finalizing';
+  phase: 'audio' | 'recording' | 'uploading' | 'finalizing';
   percent: number;
   currentSec: number;
   totalSec: number;
   completedSegments: number;
   totalSegments: number;
+  uploadDoneBytes?: number;
+  uploadTotalBytes?: number;
+  encodePercent?: number;
 }
 
 export interface VideoExportResult {
@@ -2127,6 +2130,15 @@ export interface FinalizedVideoJob {
   supportsRange: boolean;
 }
 
+export interface RecordedPoetryVideoRaw {
+  rawBlob: Blob;
+  mimeType: string;
+  extension: 'mp4' | 'webm';
+  fileName: string;
+  durationSec: number;
+  aspect: PoetryVideoAspectRatio;
+}
+
 interface PoetryVideoExportOptions {
   video: PoetryVideoItem;
   style: PoetryAudioStyle;
@@ -2145,20 +2157,281 @@ export async function exportPoetryVideo(
 }
 
 /**
- * Records the poetry video on client canvas and uploads it to the server's
- * FFmpeg fast-start MP4 finalizer, returning a 30-minute HTTP Range-resumable
- * download job descriptor instead of holding the finalized MP4 blob in RAM.
+ * Records the poetry video at fast WhatsApp-friendly 720p HD and returns the raw
+ * blob so callers can run chunked server MP4 conversion with retry AND keep a
+ * direct save fallback if the server is temporarily unreachable.
  */
+export async function recordPoetryVideoRaw(
+  options: PoetryVideoExportOptions
+): Promise<RecordedPoetryVideoRaw> {
+  return (await runPoetryVideoExportPipeline(options, 'raw')) as RecordedPoetryVideoRaw;
+}
+
+/**
+ * Uploads a recorded blob in resilient 2 MB chunks (avoiding proxy size caps),
+ * starts background 720p HD FFmpeg encoding, and polls live encode progress %
+ * until the 30-min Range-resumable MP4 job is ready.
+ */
+export async function uploadAndEncodePoetryVideo(options: {
+  raw: RecordedPoetryVideoRaw;
+  signal?: AbortSignal;
+  onProgress?: (progress: VideoExportProgress) => void;
+}): Promise<FinalizedVideoJob> {
+  const { raw, signal, onProgress } = options;
+  const totalBytes = raw.rawBlob.size;
+
+  const initResp = await fetch('/api/poetry-video/upload/init', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      expectedBytes: totalBytes,
+      expectedDurationSec: raw.durationSec,
+      aspect: raw.aspect,
+      fileName: raw.fileName,
+    }),
+    signal,
+  });
+
+  if (!initResp.ok) {
+    if (initResp.status === 413) throw new Error('VIDEO_TOO_LARGE');
+    if (initResp.status === 429) throw new Error('RATE_LIMITED');
+    throw new Error('VIDEO_FINALIZE_FAILED');
+  }
+
+  const initData = (await initResp.json()) as {
+    uploadId: string;
+    token: string;
+    chunkSizeBytes: number;
+    fileName?: string;
+  };
+  const chunkSize = Math.max(256 * 1024, Number(initData.chunkSizeBytes || 2 * 1024 * 1024));
+  const uploadId = initData.uploadId;
+  const uploadToken = initData.token;
+
+  const cleanupUpload = () => {
+    void fetch(
+      `/api/poetry-video/upload/${encodeURIComponent(uploadId)}?token=${encodeURIComponent(uploadToken)}`,
+      { method: 'DELETE' }
+    ).catch(() => {});
+  };
+
+  let offset = 0;
+  let chunkIndex = 0;
+  try {
+    while (offset < totalBytes) {
+      if (signal?.aborted) {
+        cleanupUpload();
+        throw new Error('CANCELLED');
+      }
+      const end = Math.min(offset + chunkSize, totalBytes);
+      const slice = raw.rawBlob.slice(offset, end);
+
+      let uploaded = false;
+      let lastErr: Error | null = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        if (signal?.aborted) {
+          cleanupUpload();
+          throw new Error('CANCELLED');
+        }
+        if (attempt > 0) {
+          await new Promise((r) => window.setTimeout(r, 1200 * attempt));
+        }
+        try {
+          const putResp = await fetch(
+            `/api/poetry-video/upload/${encodeURIComponent(uploadId)}/chunk?index=${chunkIndex}&token=${encodeURIComponent(uploadToken)}`,
+            {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/octet-stream' },
+              body: slice,
+              signal,
+            }
+          );
+          if (!putResp.ok) {
+            if (putResp.status === 413) throw new Error('VIDEO_TOO_LARGE');
+            if (putResp.status === 404) throw new Error('UPLOAD_EXPIRED');
+            throw new Error(`CHUNK_HTTP_${putResp.status}`);
+          }
+          uploaded = true;
+          break;
+        } catch (err) {
+          if (signal?.aborted) {
+            cleanupUpload();
+            throw new Error('CANCELLED');
+          }
+          lastErr = err instanceof Error ? err : new Error('CHUNK_UPLOAD_FAILED');
+          if (lastErr.message === 'VIDEO_TOO_LARGE' || lastErr.message === 'UPLOAD_EXPIRED') {
+            break;
+          }
+        }
+      }
+
+      if (!uploaded) {
+        cleanupUpload();
+        throw lastErr || new Error('CHUNK_UPLOAD_FAILED');
+      }
+
+      offset = end;
+      chunkIndex += 1;
+      const uploadRatio = offset / Math.max(1, totalBytes);
+      onProgress?.({
+        phase: 'uploading',
+        percent: Math.min(90, 80 + Math.round(uploadRatio * 10)),
+        currentSec: raw.durationSec,
+        totalSec: raw.durationSec,
+        completedSegments: chunkIndex,
+        totalSegments: Math.ceil(totalBytes / chunkSize),
+        uploadDoneBytes: offset,
+        uploadTotalBytes: totalBytes,
+      });
+    }
+
+    // Kick off non-blocking background 720p HD FFmpeg encode (< 100ms response)
+    const completeResp = await fetch(
+      `/api/poetry-video/upload/${encodeURIComponent(uploadId)}/complete?token=${encodeURIComponent(uploadToken)}`,
+      { method: 'POST', signal }
+    );
+    if (!completeResp.ok) {
+      throw new Error('VIDEO_FINALIZE_FAILED');
+    }
+
+    const jobInit = (await completeResp.json()) as { jobId: string; token: string };
+    if (!jobInit.jobId || !jobInit.token) {
+      throw new Error('VIDEO_FINALIZE_FAILED');
+    }
+
+    onProgress?.({
+      phase: 'finalizing',
+      percent: 90,
+      currentSec: raw.durationSec,
+      totalSec: raw.durationSec,
+      completedSegments: 1,
+      totalSegments: 1,
+      encodePercent: 2,
+    });
+
+    // Poll live FFmpeg encoding % every 1.2s (survives proxy idle timeouts completely)
+    const deadline = Date.now() + 200_000;
+    let consecutivePollErrors = 0;
+
+    while (Date.now() < deadline) {
+      if (signal?.aborted) throw new Error('CANCELLED');
+      await new Promise<void>((resolve, reject) => {
+        const timer = window.setTimeout(resolve, 1200);
+        const onAbort = () => {
+          window.clearTimeout(timer);
+          reject(new Error('CANCELLED'));
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
+
+      try {
+        const statusResp = await fetch(
+          `/api/poetry-video/status/${encodeURIComponent(jobInit.jobId)}?token=${encodeURIComponent(jobInit.token)}`,
+          { cache: 'no-store', signal }
+        );
+        if (statusResp.status === 404) {
+          throw new Error('DOWNLOAD_EXPIRED');
+        }
+        if (!statusResp.ok) {
+          throw new Error(`STATUS_${statusResp.status}`);
+        }
+        consecutivePollErrors = 0;
+
+        const data = (await statusResp.json()) as {
+          status: 'encoding' | 'ready' | 'failed';
+          encodePercent?: number;
+          errorCode?: string;
+          jobId?: string;
+          token?: string;
+          downloadUrl?: string;
+          sizeBytes?: number;
+          durationSec?: number;
+          fileName?: string;
+          aspect?: PoetryVideoAspectRatio;
+          expiresAt?: number;
+          supportsRange?: boolean;
+        };
+
+        if (data.status === 'ready' && data.jobId && data.token && data.downloadUrl && data.sizeBytes) {
+          onProgress?.({
+            phase: 'finalizing',
+            percent: 99,
+            currentSec: Number(data.durationSec || raw.durationSec),
+            totalSec: Number(data.durationSec || raw.durationSec),
+            completedSegments: 1,
+            totalSegments: 1,
+            encodePercent: 100,
+          });
+          return {
+            jobId: data.jobId,
+            token: data.token,
+            downloadUrl: data.downloadUrl,
+            sizeBytes: Number(data.sizeBytes),
+            durationSec: Number(data.durationSec || raw.durationSec),
+            fileName: data.fileName || raw.fileName,
+            aspect: data.aspect || raw.aspect,
+            expiresAt: Number(data.expiresAt || Date.now() + 30 * 60 * 1000),
+            supportsRange: data.supportsRange !== false,
+          };
+        }
+
+        if (data.status === 'failed') {
+          throw new Error(data.errorCode || 'VIDEO_FINALIZE_FAILED');
+        }
+
+        const encPct = Math.max(2, Math.min(99, Number(data.encodePercent || 2)));
+        onProgress?.({
+          phase: 'finalizing',
+          percent: Math.min(99, 90 + Math.round((encPct / 100) * 9)),
+          currentSec: raw.durationSec,
+          totalSec: raw.durationSec,
+          completedSegments: 1,
+          totalSegments: 1,
+          encodePercent: encPct,
+        });
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
+          throw new Error('CANCELLED');
+        }
+        if (
+          err instanceof Error &&
+          (err.message === 'VIDEO_FINALIZE_FAILED' ||
+            err.message === 'VIDEO_FINALIZE_TIMEOUT' ||
+            err.message === 'DOWNLOAD_EXPIRED')
+        ) {
+          throw err;
+        }
+        consecutivePollErrors += 1;
+        if (consecutivePollErrors >= 6) {
+          throw new Error('VIDEO_FINALIZE_FAILED');
+        }
+      }
+    }
+
+    throw new Error('VIDEO_FINALIZE_TIMEOUT');
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
+      throw new Error('CANCELLED');
+    }
+    throw err;
+  }
+}
+
 export async function prepareAndFinalizePoetryVideo(
   options: PoetryVideoExportOptions
 ): Promise<FinalizedVideoJob> {
-  return (await runPoetryVideoExportPipeline(options, 'json')) as FinalizedVideoJob;
+  const raw = await recordPoetryVideoRaw(options);
+  return await uploadAndEncodePoetryVideo({
+    raw,
+    signal: options.signal,
+    onProgress: options.onProgress,
+  });
 }
 
 async function runPoetryVideoExportPipeline(
   options: PoetryVideoExportOptions,
-  mode: 'blob' | 'json'
-): Promise<VideoExportResult | FinalizedVideoJob> {
+  mode: 'blob' | 'json' | 'raw'
+): Promise<VideoExportResult | FinalizedVideoJob | RecordedPoetryVideoRaw> {
   const { video, style, aspect, mushairaWarmth = true, signal, onProgress } = options;
 
   if (typeof MediaRecorder === 'undefined') {
@@ -2235,10 +2508,11 @@ async function runPoetryVideoExportPipeline(
       ...audioDest.stream.getAudioTracks(),
     ]);
 
-    const { mimeType } = chooseCaptureMimeType();
+    const { mimeType, extension } = chooseCaptureMimeType();
+    // Ultra-fast WhatsApp-optimized 720p HD bitrate (keeps uploads small & reliable on mobile)
     const recorder = new MediaRecorder(combinedStream, {
       mimeType,
-      videoBitsPerSecond: aspect === '9:16' ? 3_200_000 : 3_800_000,
+      videoBitsPerSecond: aspect === '9:16' ? 1_800_000 : 2_000_000,
     });
 
     const chunks: Blob[] = [];
@@ -2416,60 +2690,30 @@ async function runPoetryVideoExportPipeline(
     const styleTag = style === 'tarannum' ? 'tarannum' : 'taht-ul-lafz';
     const fileName = `urdu-poetry-${video.id}-${aspectTag}-${styleTag}.mp4`;
 
+    if (mode === 'raw') {
+      return {
+        rawBlob,
+        mimeType,
+        extension,
+        fileName,
+        durationSec: totalSec,
+        aspect,
+      };
+    }
+
     if (mode === 'json') {
-      const finalizeAbort = new AbortController();
-      const onParentAbort = () => finalizeAbort.abort();
-      signal?.addEventListener('abort', onParentAbort, { once: true });
-      // Generous 190s timeout slightly above server FFmpeg 180s ceiling
-      const finalizeTimeout = window.setTimeout(() => finalizeAbort.abort(), 190_000);
-
-      try {
-        const resp = await fetch('/api/poetry-video/finalize?mode=json', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream',
-            'X-Response-Mode': 'json',
-            'X-Expected-Duration': totalSec.toFixed(2),
-            'X-Video-Aspect': aspect,
-            'X-File-Name': fileName,
-          },
-          body: rawBlob,
-          signal: finalizeAbort.signal,
-        });
-
-        if (!resp.ok) {
-          if (resp.status === 413) throw new Error('VIDEO_TOO_LARGE');
-          if (resp.status === 504) throw new Error('VIDEO_FINALIZE_TIMEOUT');
-          if (resp.status === 429) throw new Error('RATE_LIMITED');
-          throw new Error('VIDEO_FINALIZE_FAILED');
-        }
-
-        const data = (await resp.json()) as Partial<FinalizedVideoJob>;
-        if (!data.jobId || !data.token || !data.downloadUrl || !data.sizeBytes) {
-          throw new Error('VIDEO_FINALIZE_FAILED');
-        }
-
-        return {
-          jobId: data.jobId,
-          token: data.token,
-          downloadUrl: data.downloadUrl,
-          sizeBytes: Number(data.sizeBytes),
-          durationSec: Number(data.durationSec || totalSec),
-          fileName: data.fileName || fileName,
+      return await uploadAndEncodePoetryVideo({
+        raw: {
+          rawBlob,
+          mimeType,
+          extension,
+          fileName,
+          durationSec: totalSec,
           aspect,
-          expiresAt: Number(data.expiresAt || Date.now() + 30 * 60 * 1000),
-          supportsRange: data.supportsRange !== false,
-        };
-      } catch (err) {
-        if (signal?.aborted) throw new Error('CANCELLED');
-        if (err instanceof Error && err.name === 'AbortError') {
-          throw new Error('VIDEO_FINALIZE_TIMEOUT');
-        }
-        throw err;
-      } finally {
-        window.clearTimeout(finalizeTimeout);
-        signal?.removeEventListener('abort', onParentAbort);
-      }
+        },
+        signal,
+        onProgress,
+      });
     }
 
     const finalizeResp = await fetch('/api/poetry-video/finalize', {
