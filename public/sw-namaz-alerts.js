@@ -247,6 +247,63 @@ self.addEventListener('message', (event) => {
     return;
   }
 
+  if (data.type === 'VIDEO_DOWNLOAD_NOTIFY' && data.payload) {
+    const p = data.payload;
+    const dlId = String(p.id || 'video');
+    const tag = `video-dl-${dlId}`;
+    event.waitUntil(
+      (async () => {
+        try {
+          if (self.Notification && self.Notification.permission !== 'granted') return;
+          const isComplete = p.status === 'complete';
+          const isError = p.status === 'error';
+          await self.registration.showNotification(String(p.title || '9:16 Video Download'), {
+            body: String(p.body || ''),
+            icon: '/pwa-192x192.png',
+            badge: '/pwa-192x192.png',
+            tag,
+            silent: !isComplete && !isError,
+            renotify: isComplete || isError,
+            requireInteraction: isError,
+            actions: isError
+              ? [
+                  { action: 'retry_video_download', title: 'Retry Download' },
+                  { action: 'dismiss_video_download', title: 'Dismiss' },
+                ]
+              : isComplete
+                ? [{ action: 'open_video_download', title: 'Open' }]
+                : [],
+            data: {
+              type: 'video_download',
+              id: dlId,
+              status: String(p.status || 'downloading'),
+              fileName: String(p.fileName || ''),
+              url: '/?openPoetryVideoDownload=' + encodeURIComponent(dlId),
+            },
+          });
+        } catch {
+          // ignore notification permission revocation
+        }
+      })()
+    );
+    return;
+  }
+
+  if (data.type === 'VIDEO_DOWNLOAD_CLOSE_NOTIF' && data.id) {
+    const targetTag = `video-dl-${String(data.id)}`;
+    event.waitUntil(
+      (async () => {
+        try {
+          const list = await self.registration.getNotifications({ tag: targetTag });
+          for (const n of list) n.close();
+        } catch {
+          // ignore
+        }
+      })()
+    );
+    return;
+  }
+
   if (data.type === 'SYNC_PUSH_META' && data.payload) {
     event.waitUntil(
       (async () => {
@@ -598,6 +655,150 @@ self.addEventListener('push', (event) => {
   );
 });
 
+const VIDEO_BG_CACHE_NAME = 'muawineen-video-downloads-v1';
+
+async function broadcastToClients(message) {
+  try {
+    const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of clientList) {
+      if ('postMessage' in client) {
+        client.postMessage(message);
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+self.addEventListener('backgroundfetchsuccess', (event) => {
+  const bgFetch = event.registration;
+  const dlId = String(bgFetch.id || 'video');
+  event.waitUntil(
+    (async () => {
+      try {
+        const records = await bgFetch.matchAll();
+        const cache = await caches.open(VIDEO_BG_CACHE_NAME);
+        let storedUrl = '';
+        let sizeBytes = 0;
+
+        for (const record of records) {
+          const resp = await record.responseReady;
+          if (resp && resp.ok) {
+            storedUrl = record.request.url;
+            const cl = Number(resp.headers.get('content-length') || 0);
+            if (Number.isFinite(cl) && cl > 0) sizeBytes = cl;
+            await cache.put(record.request, resp.clone());
+          }
+        }
+
+        if (typeof event.updateUI === 'function') {
+          await event.updateUI({ title: 'Download Complete – Tap to open' }).catch(() => {});
+        }
+
+        await broadcastToClients({
+          type: 'VIDEO_BG_FETCH_SUCCESS',
+          id: dlId,
+          cacheName: VIDEO_BG_CACHE_NAME,
+          storedUrl,
+          sizeBytes,
+        });
+
+        await self.registration.showNotification('Download Complete – Tap to open', {
+          body: 'Your 9:16 poetry video is ready to save.',
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag: `video-dl-${dlId}`,
+          renotify: true,
+          actions: [{ action: 'open_video_download', title: 'Open Video' }],
+          data: {
+            type: 'video_download',
+            id: dlId,
+            status: 'complete',
+            storedUrl,
+            url: '/?openPoetryVideoDownload=' + encodeURIComponent(dlId),
+          },
+        });
+      } catch {
+        await broadcastToClients({ type: 'VIDEO_BG_FETCH_FAIL', id: dlId, reason: 'SAVE_ERROR' });
+      }
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchfail', (event) => {
+  const bgFetch = event.registration;
+  const dlId = String(bgFetch.id || 'video');
+  event.waitUntil(
+    (async () => {
+      if (typeof event.updateUI === 'function') {
+        await event.updateUI({ title: 'Download interrupted — tap to retry' }).catch(() => {});
+      }
+      await broadcastToClients({
+        type: 'VIDEO_BG_FETCH_FAIL',
+        id: dlId,
+        reason: bgFetch.failureReason || 'NETWORK_ERROR',
+      });
+      try {
+        await self.registration.showNotification('Video Download Interrupted', {
+          body: 'Connection dropped while downloading your 9:16 video.',
+          icon: '/pwa-192x192.png',
+          badge: '/pwa-192x192.png',
+          tag: `video-dl-${dlId}`,
+          renotify: true,
+          requireInteraction: true,
+          actions: [
+            { action: 'retry_video_download', title: 'Retry Download' },
+            { action: 'dismiss_video_download', title: 'Dismiss' },
+          ],
+          data: {
+            type: 'video_download',
+            id: dlId,
+            status: 'error',
+            url: '/?openPoetryVideoDownload=' + encodeURIComponent(dlId),
+          },
+        });
+      } catch {
+        // ignore permission loss
+      }
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchabort', (event) => {
+  const bgFetch = event.registration;
+  const dlId = String(bgFetch.id || 'video');
+  event.waitUntil(
+    (async () => {
+      await broadcastToClients({ type: 'VIDEO_BG_FETCH_ABORT', id: dlId });
+      try {
+        const list = await self.registration.getNotifications({ tag: `video-dl-${dlId}` });
+        for (const n of list) n.close();
+      } catch {
+        // ignore
+      }
+    })()
+  );
+});
+
+self.addEventListener('backgroundfetchclick', (event) => {
+  const dlId = String((event.registration && event.registration.id) || '');
+  event.waitUntil(
+    (async () => {
+      const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+      for (const client of clientList) {
+        if ('focus' in client) {
+          client.postMessage({ type: 'OPEN_VIDEO_DOWNLOAD', id: dlId });
+          await client.focus();
+          return;
+        }
+      }
+      if (self.clients.openWindow) {
+        await self.clients.openWindow('/?openPoetryVideoDownload=' + encodeURIComponent(dlId));
+      }
+    })()
+  );
+});
+
 self.addEventListener('notificationclick', (event) => {
   const notif = event.notification;
   const tag = notif && notif.tag ? notif.tag : '';
@@ -605,6 +806,36 @@ self.addEventListener('notificationclick', (event) => {
   const isMeeting = tag.startsWith('meeting-') || data.type === 'meeting_started';
   const isNamaz = tag.startsWith('namaz-') || data.type === 'namaz_alert';
   const isAnnouncement = tag.startsWith('announcement-') || data.type === 'announcement_alert';
+  const isVideoDownload = tag.startsWith('video-dl-') || data.type === 'video_download';
+
+  if (isVideoDownload) {
+    notif.close();
+    if (event.action === 'dismiss_video_download') return;
+    const isRetry = event.action === 'retry_video_download';
+    const dlId = String(data.id || '');
+    event.waitUntil(
+      (async () => {
+        const clientList = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of clientList) {
+          if ('focus' in client) {
+            client.postMessage({
+              type: isRetry ? 'RETRY_VIDEO_DOWNLOAD' : 'OPEN_VIDEO_DOWNLOAD',
+              id: dlId,
+              storedUrl: data.storedUrl || '',
+            });
+            await client.focus();
+            return;
+          }
+        }
+        if (self.clients.openWindow) {
+          await self.clients.openWindow(
+            '/?openPoetryVideoDownload=' + encodeURIComponent(dlId) + (isRetry ? '&retry=1' : '')
+          );
+        }
+      })()
+    );
+    return;
+  }
 
   if (!isMeeting && !isNamaz && !isAnnouncement) return;
 

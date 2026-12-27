@@ -374,17 +374,22 @@ object TokenUploader {
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.print.PrintAttributes
 import android.print.PrintManager
 import android.provider.Settings
+import org.json.JSONObject
 import android.webkit.CookieManager
 import android.webkit.PermissionRequest
 import android.webkit.URLUtil
@@ -404,6 +409,92 @@ class MainActivity : AppCompatActivity() {
     private lateinit var webView: WebView
     private var latestFcmToken: String? = null
     private var pendingWebPermissionRequest: PermissionRequest? = null
+    private val downloadHandler = Handler(Looper.getMainLooper())
+    private val trackedVideoDownloads = mutableSetOf<Long>()
+    private var videoDownloadReceiverRegistered = false
+    private var videoProgressPollScheduled = false
+
+    private val videoDownloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != DownloadManager.ACTION_DOWNLOAD_COMPLETE) return
+            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+            if (id <= 0L || !trackedVideoDownloads.contains(id)) return
+            trackedVideoDownloads.remove(id)
+            emitVideoDownloadStatus(id, isFinal = true)
+        }
+    }
+
+    private val videoProgressPoller = object : Runnable {
+        override fun run() {
+            videoProgressPollScheduled = false
+            val snapshot = trackedVideoDownloads.toList()
+            for (id in snapshot) {
+                emitVideoDownloadStatus(id, isFinal = false)
+            }
+            if (trackedVideoDownloads.isNotEmpty()) {
+                videoProgressPollScheduled = true
+                downloadHandler.postDelayed(this, 850L)
+            }
+        }
+    }
+
+    private fun scheduleVideoProgressPoll() {
+        if (!videoProgressPollScheduled && trackedVideoDownloads.isNotEmpty()) {
+            videoProgressPollScheduled = true
+            downloadHandler.postDelayed(videoProgressPoller, 500L)
+        }
+    }
+
+    private fun emitVideoDownloadStatus(downloadId: Long, isFinal: Boolean) {
+        try {
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val query = DownloadManager.Query().setFilterById(downloadId)
+            dm.query(query)?.use { cursor ->
+                if (!cursor.moveToFirst()) return
+                val statusIdx = cursor.getColumnIndex(DownloadManager.COLUMN_STATUS)
+                val soFarIdx = cursor.getColumnIndex(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                val totalIdx = cursor.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
+                val reasonIdx = cursor.getColumnIndex(DownloadManager.COLUMN_REASON)
+
+                val status = if (statusIdx >= 0) cursor.getInt(statusIdx) else DownloadManager.STATUS_PENDING
+                val soFar = if (soFarIdx >= 0) cursor.getLong(soFarIdx) else 0L
+                val total = if (totalIdx >= 0) cursor.getLong(totalIdx) else -1L
+                val reason = if (reasonIdx >= 0) cursor.getInt(reasonIdx) else 0
+
+                val stateStr = when (status) {
+                    DownloadManager.STATUS_SUCCESSFUL -> "complete"
+                    DownloadManager.STATUS_FAILED -> "error"
+                    DownloadManager.STATUS_PAUSED -> "paused"
+                    DownloadManager.STATUS_RUNNING -> "downloading"
+                    else -> "pending"
+                }
+
+                if (status == DownloadManager.STATUS_SUCCESSFUL || status == DownloadManager.STATUS_FAILED) {
+                    trackedVideoDownloads.remove(downloadId)
+                }
+
+                val payload = JSONObject().apply {
+                    put("downloadId", downloadId.toString())
+                    put("status", stateStr)
+                    put("downloadedBytes", if (soFar > 0L) soFar else 0L)
+                    put("totalBytes", if (total > 0L) total else 0L)
+                    put("reason", reason)
+                    put("isFinal", isFinal || stateStr == "complete" || stateStr == "error")
+                }.toString()
+
+                val escaped = payload.replace("\\\\", "\\\\\\\\").replace("'", "\\\\'")
+                runOnUiThread {
+                    if (this@MainActivity::webView.isInitialized) {
+                        webView.evaluateJavascript(
+                            "window.__MASJID_VIDEO_DOWNLOAD_EVENT__ && window.__MASJID_VIDEO_DOWNLOAD_EVENT__('\$escaped');",
+                            null
+                        )
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -451,6 +542,15 @@ class MainActivity : AppCompatActivity() {
         requestCallAndMediaPermissions()
         promptBatteryOptimizationBypassOnce()
         registerFcmDeviceToken()
+        if (!videoDownloadReceiverRegistered) {
+            val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(videoDownloadReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(videoDownloadReceiver, filter)
+            }
+            videoDownloadReceiverRegistered = true
+        }
 
         webView.settings.apply {
             javaScriptEnabled = true
@@ -578,6 +678,72 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+
+        @android.webkit.JavascriptInterface
+        fun downloadVideo(url: String?, fileName: String?, mimeType: String?, title: String?): String {
+            return try {
+                val safeUrl = (url ?: "").trim()
+                if (!safeUrl.startsWith("https://") && !safeUrl.startsWith("http://")) {
+                    return JSONObject().put("ok", false).put("error", "INVALID_URL").toString()
+                }
+                val rawName = (fileName ?: "poetry-video.mp4")
+                    .replace("\\\\", "/")
+                    .substringAfterLast("/")
+                    .replace(Regex("[^a-zA-Z0-9._-]"), "-")
+                    .trim('-', '.')
+                    .take(96)
+                val safeFileName = when {
+                    rawName.isBlank() -> "poetry-video.mp4"
+                    rawName.lowercase().endsWith(".mp4") -> rawName
+                    else -> "\$rawName.mp4"
+                }
+                val safeMime = (mimeType ?: "video/mp4").trim().ifBlank { "video/mp4" }
+                val safeTitle = (title ?: safeFileName).trim().ifBlank { safeFileName }.take(80)
+
+                val request = DownloadManager.Request(Uri.parse(safeUrl)).apply {
+                    setMimeType(safeMime)
+                    val cookies = CookieManager.getInstance().getCookie(safeUrl)
+                    if (!cookies.isNullOrBlank()) addRequestHeader("cookie", cookies)
+                    setTitle(safeTitle)
+                    setDescription("Downloading 9:16 video...")
+                    setAllowedOverMetered(true)
+                    setAllowedOverRoaming(true)
+                    setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeFileName)
+                    allowScanningByMediaScanner()
+                }
+
+                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                val downloadId = dm.enqueue(request)
+                trackedVideoDownloads.add(downloadId)
+                scheduleVideoProgressPoll()
+                runOnUiThread {
+                    Toast.makeText(this@MainActivity, "Downloading \$safeFileName...", Toast.LENGTH_SHORT).show()
+                }
+                JSONObject()
+                    .put("ok", true)
+                    .put("downloadId", downloadId.toString())
+                    .put("fileName", safeFileName)
+                    .toString()
+            } catch (e: Exception) {
+                JSONObject()
+                    .put("ok", false)
+                    .put("error", e.message ?: "DOWNLOAD_MANAGER_FAILED")
+                    .toString()
+            }
+        }
+
+        @android.webkit.JavascriptInterface
+        fun cancelVideoDownload(downloadIdStr: String?): Boolean {
+            return try {
+                val id = downloadIdStr?.toLongOrNull() ?: return false
+                trackedVideoDownloads.remove(id)
+                val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                dm.remove(id) > 0
+            } catch (_: Exception) {
+                false
+            }
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -638,6 +804,18 @@ class MainActivity : AppCompatActivity() {
             } catch (_: Exception) {
             }
         }
+    }
+
+    override fun onDestroy() {
+        downloadHandler.removeCallbacks(videoProgressPoller)
+        if (videoDownloadReceiverRegistered) {
+            try {
+                unregisterReceiver(videoDownloadReceiver)
+            } catch (_: Exception) {
+            }
+            videoDownloadReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")

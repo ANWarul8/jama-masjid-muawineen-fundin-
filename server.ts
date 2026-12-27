@@ -3219,9 +3219,100 @@ async function startServer() {
     }
   });
 
-  // ── UNIVERSAL H.264/AAC FAST-START MP4 FINALIZER (Android Gallery & WhatsApp Safe) ──
+  // ── UNIVERSAL H.264/AAC FAST-START MP4 FINALIZER + 30-MIN RANGE-RESUMABLE CACHE ──
   const poetryVideoFinalizeRateMap = new Map<string, { count: number; resetAt: number }>();
-  const MAX_FINALIZE_BYTES = 80 * 1024 * 1024; // 80 MB ceiling for up to ~90s HD recordings
+  const poetryVideoFileRateMap = new Map<string, { count: number; resetAt: number }>();
+  const MAX_FINALIZE_BYTES = 80 * 1024 * 1024; // 80 MB ceiling for up to ~120s HD recordings
+  const VIDEO_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+  const MAX_VIDEO_CACHE_BYTES = 450 * 1024 * 1024; // 450 MB temp disk ceiling
+  const POETRY_VIDEO_CACHE_DIR = path.resolve(os.tmpdir(), 'muawineen-poetry-videos-v1');
+  const UUID_JOB_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  interface CachedPoetryVideoJob {
+    id: string;
+    token: string;
+    filePath: string;
+    fileName: string;
+    sizeBytes: number;
+    durationSec: number;
+    aspect: '9:16' | '16:9';
+    createdAt: number;
+    expiresAt: number;
+  }
+
+  const poetryVideoJobRegistry = new Map<string, CachedPoetryVideoJob>();
+
+  function sanitizeVideoFileName(raw: string, fallbackId: string): string {
+    const base = path
+      .basename(String(raw || '').replace(/\\/g, '/'))
+      .replace(/[^a-zA-Z0-9._-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^[.-]+/, '')
+      .slice(0, 96);
+    if (!base) return `urdu-poetry-${fallbackId.slice(0, 8)}.mp4`;
+    return base.toLowerCase().endsWith('.mp4') ? base : `${base.replace(/\.[^.]+$/, '')}.mp4`;
+  }
+
+  function safeResolveVideoCachePath(fileName: string): string | null {
+    const resolved = path.resolve(POETRY_VIDEO_CACHE_DIR, fileName);
+    if (!resolved.startsWith(POETRY_VIDEO_CACHE_DIR + path.sep)) return null;
+    return resolved;
+  }
+
+  function tokensMatchConstantTime(expectedHex: string, providedHex: string): boolean {
+    if (!expectedHex || !providedHex) return false;
+    const a = Buffer.from(expectedHex, 'utf8');
+    const b = Buffer.from(providedHex, 'utf8');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  async function ensureVideoCacheDir(): Promise<void> {
+    await fs.mkdir(POETRY_VIDEO_CACHE_DIR, { recursive: true });
+  }
+
+  async function deleteCachedVideoJob(jobId: string): Promise<void> {
+    const job = poetryVideoJobRegistry.get(jobId);
+    poetryVideoJobRegistry.delete(jobId);
+    if (job) {
+      await fs.unlink(job.filePath).catch(() => {});
+    }
+  }
+
+  async function sweepPoetryVideoCache(): Promise<void> {
+    const now = Date.now();
+    const expiredIds: string[] = [];
+    for (const [id, job] of poetryVideoJobRegistry.entries()) {
+      if (job.expiresAt <= now) {
+        expiredIds.push(id);
+      }
+    }
+    for (const id of expiredIds) {
+      await deleteCachedVideoJob(id);
+    }
+
+    // Enforce total cache disk ceiling by evicting oldest jobs first
+    let totalBytes = 0;
+    const remaining = Array.from(poetryVideoJobRegistry.values()).sort(
+      (a, b) => a.createdAt - b.createdAt
+    );
+    for (const job of remaining) {
+      totalBytes += job.sizeBytes;
+    }
+    for (const job of remaining) {
+      if (totalBytes <= MAX_VIDEO_CACHE_BYTES) break;
+      totalBytes -= job.sizeBytes;
+      await deleteCachedVideoJob(job.id);
+    }
+  }
+
+  // Sweep expired temporary MP4s every 5 minutes without keeping the event loop alive
+  const videoCacheSweepTimer = setInterval(() => {
+    void sweepPoetryVideoCache();
+  }, 5 * 60 * 1000);
+  if (typeof videoCacheSweepTimer.unref === 'function') {
+    videoCacheSweepTimer.unref();
+  }
 
   function checkVideoFinalizeRateLimit(ip: string): boolean {
     const now = Date.now();
@@ -3231,6 +3322,18 @@ async function startServer() {
       return true;
     }
     if (rec.count >= 15) return false;
+    rec.count += 1;
+    return true;
+  }
+
+  function checkVideoFileRateLimit(ip: string): boolean {
+    const now = Date.now();
+    const rec = poetryVideoFileRateMap.get(ip);
+    if (!rec || now > rec.resetAt) {
+      poetryVideoFileRateMap.set(ip, { count: 1, resetAt: now + 60_000 });
+      return true;
+    }
+    if (rec.count >= 120) return false;
     rec.count += 1;
     return true;
   }
@@ -3282,6 +3385,31 @@ async function startServer() {
     });
   }
 
+  function parseSingleHttpRange(
+    rangeHeader: string,
+    totalSize: number
+  ): { start: number; end: number } | 'invalid' {
+    const match = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+    if (!match) return 'invalid';
+    const [, rawStart, rawEnd] = match;
+    if (!rawStart && !rawEnd) return 'invalid';
+
+    if (!rawStart && rawEnd) {
+      // Suffix range: bytes=-N
+      const suffixLength = Number(rawEnd);
+      if (!Number.isFinite(suffixLength) || suffixLength <= 0) return 'invalid';
+      const start = Math.max(0, totalSize - suffixLength);
+      return { start, end: totalSize - 1 };
+    }
+
+    const start = Number(rawStart);
+    const end = rawEnd ? Math.min(Number(rawEnd), totalSize - 1) : totalSize - 1;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= totalSize || start > end) {
+      return 'invalid';
+    }
+    return { start, end };
+  }
+
   app.post('/api/poetry-video/finalize', async (req: Request, res: Response) => {
     const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
       .split(',')[0]
@@ -3291,18 +3419,35 @@ async function startServer() {
       return;
     }
 
-    const jobId = crypto.randomUUID();
-    const inputPath = path.join(os.tmpdir(), `poetry-in-${jobId}.bin`);
-    const outputPath = path.join(os.tmpdir(), `poetry-out-${jobId}.mp4`);
-    let cleaned = false;
+    await ensureVideoCacheDir();
+    await sweepPoetryVideoCache();
 
-    const cleanupFiles = async () => {
-      if (cleaned) return;
-      cleaned = true;
-      await Promise.all([
-        fs.unlink(inputPath).catch(() => {}),
-        fs.unlink(outputPath).catch(() => {}),
-      ]);
+    const jobId = crypto.randomUUID();
+    const token = crypto.randomBytes(24).toString('hex');
+    const inputPath = safeResolveVideoCachePath(`poetry-in-${jobId}.bin`);
+    const outputPath = safeResolveVideoCachePath(`poetry-out-${jobId}.mp4`);
+    if (!inputPath || !outputPath) {
+      res.status(500).json({ error: 'CACHE_PATH_INVALID' });
+      return;
+    }
+
+    const wantsJson =
+      String(req.headers['x-response-mode'] || '').toLowerCase() === 'json' ||
+      String(req.query.mode || '').toLowerCase() === 'json';
+
+    let cleanedInput = false;
+    let cleanedOutput = false;
+
+    const cleanupInput = async () => {
+      if (cleanedInput) return;
+      cleanedInput = true;
+      await fs.unlink(inputPath).catch(() => {});
+    };
+
+    const cleanupOutput = async () => {
+      if (cleanedOutput) return;
+      cleanedOutput = true;
+      await fs.unlink(outputPath).catch(() => {});
     };
 
     try {
@@ -3344,7 +3489,7 @@ async function startServer() {
       });
 
       if (receivedBytes < 1024) {
-        await cleanupFiles();
+        await cleanupInput();
         res.status(400).json({ error: 'EMPTY_VIDEO_UPLOAD' });
         return;
       }
@@ -3357,10 +3502,16 @@ async function startServer() {
           : null;
 
       const rawAspect = String(req.headers['x-video-aspect'] || '9:16').trim();
+      const aspect: '9:16' | '16:9' = rawAspect === '16:9' ? '16:9' : '9:16';
       const targetScale =
-        rawAspect === '16:9'
+        aspect === '16:9'
           ? 'scale=1920:1080:flags=lanczos'
           : 'scale=1080:1920:flags=lanczos';
+
+      const requestedFileName = sanitizeVideoFileName(
+        String(req.headers['x-file-name'] || ''),
+        jobId
+      );
 
       // Re-encode to Full HD 1080p 30fps CFR H.264 (yuv420p) + AAC-LC 44.1kHz stereo normalized to -14 LUFS
       const ffmpegArgs = [
@@ -3389,7 +3540,9 @@ async function startServer() {
         outputPath,
       ];
 
-      await runProcessWithTimeout('ffmpeg', ffmpegArgs, 120_000);
+      // Generous 180s timeout so large 9:16 vertical videos never abort mid-finalize
+      await runProcessWithTimeout('ffmpeg', ffmpegArgs, 180_000);
+      await cleanupInput();
 
       // Verify exact finalized MP4 container duration with ffprobe
       let verifiedDuration = expectedSec || 0;
@@ -3417,15 +3570,50 @@ async function startServer() {
         throw new Error('EMPTY_FINALIZED_MP4');
       }
 
+      // Register in 30-min Range-resumable temp cache
+      const now = Date.now();
+      const expiresAt = now + VIDEO_CACHE_TTL_MS;
+      const downloadUrl = `/api/poetry-video/file/${encodeURIComponent(jobId)}?token=${encodeURIComponent(token)}`;
+      poetryVideoJobRegistry.set(jobId, {
+        id: jobId,
+        token,
+        filePath: outputPath,
+        fileName: requestedFileName,
+        sizeBytes: stat.size,
+        durationSec: verifiedDuration,
+        aspect,
+        createdAt: now,
+        expiresAt,
+      });
+
+      if (wantsJson) {
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).json({
+          jobId,
+          token,
+          downloadUrl,
+          sizeBytes: stat.size,
+          durationSec: Number(verifiedDuration.toFixed(2)),
+          fileName: requestedFileName,
+          aspect,
+          expiresAt,
+          supportsRange: true,
+        });
+        return;
+      }
+
+      // Legacy direct-stream fallback when caller does not request JSON descriptor
       res.setHeader('Content-Type', 'video/mp4');
       res.setHeader('Content-Length', String(stat.size));
+      res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Video-Duration', verifiedDuration.toFixed(2));
+      res.setHeader('X-Video-Job-Id', jobId);
+      res.setHeader('X-Video-Download-Url', downloadUrl);
 
       const readStream = createReadStream(outputPath);
       res.on('close', () => {
         readStream.destroy();
-        void cleanupFiles();
       });
       readStream.on('error', () => {
         if (!res.headersSent) {
@@ -3433,19 +3621,135 @@ async function startServer() {
         } else {
           res.destroy();
         }
-        void cleanupFiles();
       });
       readStream.pipe(res);
     } catch (err) {
-      await cleanupFiles();
+      await cleanupInput();
+      await cleanupOutput();
+      poetryVideoJobRegistry.delete(jobId);
       const msg = err instanceof Error ? err.message : 'FINALIZE_FAILED';
       console.error('[POST /api/poetry-video/finalize] Error:', msg);
       if (msg === 'FILE_TOO_LARGE') {
         res.status(413).json({ error: 'FILE_TOO_LARGE' });
+      } else if (msg === 'ffmpeg_TIMEOUT') {
+        res.status(504).json({ error: 'FINALIZE_TIMEOUT' });
       } else {
         res.status(500).json({ error: 'VIDEO_FINALIZE_FAILED' });
       }
     }
+  });
+
+  // HEAD & GET endpoint supporting HTTP Range (206 Partial Content) for Background Fetch,
+  // Android DownloadManager, and exponential-backoff resume.
+  const serveCachedPoetryVideo = async (req: Request, res: Response, isHead: boolean) => {
+    const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
+      .split(',')[0]
+      .trim();
+    if (!checkVideoFileRateLimit(clientIp)) {
+      res.status(429).json({ error: 'RATE_LIMITED' });
+      return;
+    }
+
+    const jobId = String(req.params.jobId || '').trim();
+    const token = String(req.query.token || '').trim();
+    if (!UUID_JOB_REGEX.test(jobId) || !token) {
+      res.status(400).json({ error: 'INVALID_DOWNLOAD_REQUEST' });
+      return;
+    }
+
+    const job = poetryVideoJobRegistry.get(jobId);
+    if (!job) {
+      res.status(404).json({ error: 'DOWNLOAD_EXPIRED_OR_NOT_FOUND' });
+      return;
+    }
+
+    if (job.expiresAt <= Date.now()) {
+      await deleteCachedVideoJob(jobId);
+      res.status(410).json({ error: 'DOWNLOAD_EXPIRED' });
+      return;
+    }
+
+    if (!tokensMatchConstantTime(job.token, token)) {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+
+    // Double-check filesystem path confinement before opening
+    const resolvedPath = path.resolve(job.filePath);
+    if (!resolvedPath.startsWith(POETRY_VIDEO_CACHE_DIR + path.sep)) {
+      res.status(403).json({ error: 'FORBIDDEN' });
+      return;
+    }
+
+    let fileSize = job.sizeBytes;
+    try {
+      const stat = await fs.stat(resolvedPath);
+      fileSize = stat.size;
+    } catch {
+      await deleteCachedVideoJob(jobId);
+      res.status(404).json({ error: 'DOWNLOAD_EXPIRED_OR_NOT_FOUND' });
+      return;
+    }
+
+    const inlineMode = String(req.query.inline || '') === '1';
+    res.setHeader('Content-Type', 'video/mp4');
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, max-age=1800');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Video-Duration', job.durationSec.toFixed(2));
+    res.setHeader(
+      'Content-Disposition',
+      `${inlineMode ? 'inline' : 'attachment'}; filename="${job.fileName}"`
+    );
+
+    const rangeHeader = String(req.headers.range || '').trim();
+    if (rangeHeader) {
+      const parsed = parseSingleHttpRange(rangeHeader, fileSize);
+      if (parsed === 'invalid') {
+        res.status(416);
+        res.setHeader('Content-Range', `bytes */${fileSize}`);
+        res.end();
+        return;
+      }
+      const chunkLen = parsed.end - parsed.start + 1;
+      res.status(206);
+      res.setHeader('Content-Range', `bytes ${parsed.start}-${parsed.end}/${fileSize}`);
+      res.setHeader('Content-Length', String(chunkLen));
+      if (isHead) {
+        res.end();
+        return;
+      }
+      const stream = createReadStream(resolvedPath, { start: parsed.start, end: parsed.end });
+      res.on('close', () => stream.destroy());
+      stream.on('error', () => {
+        if (!res.headersSent) res.status(500).end();
+        else res.destroy();
+      });
+      stream.pipe(res);
+      return;
+    }
+
+    res.status(200);
+    res.setHeader('Content-Length', String(fileSize));
+    if (isHead) {
+      res.end();
+      return;
+    }
+    const stream = createReadStream(resolvedPath);
+    res.on('close', () => stream.destroy());
+    stream.on('error', () => {
+      if (!res.headersSent) res.status(500).end();
+      else res.destroy();
+    });
+    stream.pipe(res);
+  };
+
+  app.head('/api/poetry-video/file/:jobId', (req: Request, res: Response) => {
+    void serveCachedPoetryVideo(req, res, true);
+  });
+
+  app.get('/api/poetry-video/file/:jobId', (req: Request, res: Response) => {
+    void serveCachedPoetryVideo(req, res, false);
   });
 
   // ── 30–40 MIN JUMU'AH BAYAN CHAPTER GENERATOR (gemini-helium · Permanent Disk Cache) ──

@@ -1,10 +1,12 @@
 export const DEFAULT_APK_DOWNLOAD_PATH = '/download/Hisab-O-Kitab.apk';
 export const DEFAULT_APK_FILENAME = 'Hisab-O-Kitab.apk';
 
-interface MasjidAndroidBridgeApi {
+export interface MasjidAndroidBridgeApi {
   isNativeApk?: () => boolean;
   syncNamazAlarms?: (payloadJson: string) => void;
   printPage?: (jobName?: string) => void;
+  downloadVideo?: (url: string, fileName: string, mimeType: string, title: string) => string;
+  cancelVideoDownload?: (downloadId: string) => boolean;
 }
 
 declare global {
