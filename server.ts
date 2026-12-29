@@ -876,8 +876,8 @@ async function startServer() {
     next();
   });
 
-  // Scoped 4MB JSON parser strictly for multimodal photo Q&A on /api/ai/stream
-  app.use('/api/ai/stream', express.json({ limit: '4mb' }));
+  // Scoped 10MB JSON parser strictly for multimodal photo & PDF/document Q&A on /api/ai/stream
+  app.use('/api/ai/stream', express.json({ limit: '10mb' }));
   app.use(express.json({ limit: '64kb' }));
 
   app.get('/api/health', (_req: Request, res: Response) => {
@@ -3293,11 +3293,90 @@ async function startServer() {
     await fs.mkdir(POETRY_VIDEO_CACHE_DIR, { recursive: true });
   }
 
+  function getJobMetaPath(jobId: string): string | null {
+    if (!UUID_JOB_REGEX.test(jobId)) return null;
+    return safeResolveVideoCachePath(`poetry-meta-${jobId}.json`);
+  }
+
+  async function persistJobMeta(job: CachedPoetryVideoJob): Promise<void> {
+    const metaPath = getJobMetaPath(job.id);
+    if (!metaPath) return;
+    try {
+      await fs.writeFile(
+        metaPath,
+        JSON.stringify({
+          id: job.id,
+          token: job.token,
+          filePath: job.filePath,
+          fileName: job.fileName,
+          sizeBytes: job.sizeBytes,
+          durationSec: job.durationSec,
+          aspect: job.aspect,
+          createdAt: job.createdAt,
+          expiresAt: job.expiresAt,
+          status: job.status,
+          encodePercent: job.encodePercent,
+          errorCode: job.errorCode,
+        }),
+        'utf8'
+      );
+    } catch {
+      // Sidecar persistence is best-effort
+    }
+  }
+
+  async function getOrRestorePoetryVideoJob(jobId: string): Promise<CachedPoetryVideoJob | null> {
+    const existing = poetryVideoJobRegistry.get(jobId);
+    if (existing) return existing;
+    const metaPath = getJobMetaPath(jobId);
+    if (!metaPath) return null;
+    try {
+      const raw = await fs.readFile(metaPath, 'utf8');
+      const parsed = JSON.parse(raw) as Partial<CachedPoetryVideoJob>;
+      if (
+        !parsed.id ||
+        !UUID_JOB_REGEX.test(parsed.id) ||
+        !parsed.token ||
+        !parsed.filePath ||
+        !parsed.expiresAt
+      ) {
+        return null;
+      }
+      const resolvedFile = path.resolve(String(parsed.filePath));
+      if (!resolvedFile.startsWith(POETRY_VIDEO_CACHE_DIR + path.sep)) return null;
+      const restored: CachedPoetryVideoJob = {
+        id: parsed.id,
+        token: String(parsed.token),
+        filePath: resolvedFile,
+        fileName: sanitizeVideoFileName(String(parsed.fileName || ''), parsed.id),
+        sizeBytes: Math.max(0, Number(parsed.sizeBytes || 0)),
+        durationSec: Math.max(1, Number(parsed.durationSec || 60)),
+        aspect: parsed.aspect === '16:9' ? '16:9' : '9:16',
+        createdAt: Number(parsed.createdAt || Date.now()),
+        expiresAt: Number(parsed.expiresAt),
+        status:
+          parsed.status === 'ready' || parsed.status === 'failed' || parsed.status === 'encoding'
+            ? parsed.status
+            : 'failed',
+        encodePercent: Math.max(0, Math.min(100, Number(parsed.encodePercent || 0))),
+        errorCode: typeof parsed.errorCode === 'string' ? parsed.errorCode : undefined,
+      };
+      poetryVideoJobRegistry.set(restored.id, restored);
+      return restored;
+    } catch {
+      return null;
+    }
+  }
+
   async function deleteCachedVideoJob(jobId: string): Promise<void> {
     const job = poetryVideoJobRegistry.get(jobId);
     poetryVideoJobRegistry.delete(jobId);
     if (job) {
       await fs.unlink(job.filePath).catch(() => {});
+    }
+    const metaPath = getJobMetaPath(jobId);
+    if (metaPath) {
+      await fs.unlink(metaPath).catch(() => {});
     }
   }
 
@@ -3329,6 +3408,28 @@ async function startServer() {
     }
     for (const id of expiredUploads) {
       await deleteUploadSession(id);
+    }
+
+    // Sweep orphaned files left in the temp cache directory after restarts
+    try {
+      const entries = await fs.readdir(POETRY_VIDEO_CACHE_DIR);
+      for (const name of entries) {
+        if (
+          !name.startsWith('poetry-out-') &&
+          !name.startsWith('poetry-up-') &&
+          !name.startsWith('poetry-meta-')
+        ) {
+          continue;
+        }
+        const full = safeResolveVideoCachePath(name);
+        if (!full) continue;
+        const st = await fs.stat(full).catch(() => null);
+        if (st && now - st.mtimeMs > VIDEO_CACHE_TTL_MS + 5 * 60 * 1000) {
+          await fs.unlink(full).catch(() => {});
+        }
+      }
+    } catch {
+      // Cache dir may not exist yet
     }
 
     // Enforce total cache disk ceiling by evicting oldest ready jobs first
@@ -3715,7 +3816,7 @@ async function startServer() {
       return;
     }
 
-    const job = poetryVideoJobRegistry.get(jobId);
+    const job = await getOrRestorePoetryVideoJob(jobId);
     if (!job) {
       res.status(404).json({ error: 'DOWNLOAD_EXPIRED_OR_NOT_FOUND' });
       return;
@@ -3810,16 +3911,26 @@ async function startServer() {
     void serveCachedPoetryVideo(req, res, false);
   });
 
-  // ── 2 MB CHUNKED UPLOAD + ASYNC 720p HD FFMPEG ENCODING (Prevents 94% Proxy Timeout / 32 MB Limit) ──
+  // ── 2 MB CHUNKED UPLOAD + ASYNC 720p HD FFMPEG ENCODING (Prevents 90–94% Proxy Timeout / Mobile WebM Failures) ──
   function runAsyncPoetryVideoEncode(job: CachedPoetryVideoJob, inputPath: string): void {
     const targetScale =
       job.aspect === '16:9'
-        ? 'scale=1280:720:flags=bilinear'
-        : 'scale=720:1280:flags=bilinear';
+        ? 'scale=1280:720:force_original_aspect_ratio=decrease:flags=bilinear,pad=1280:720:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p'
+        : 'scale=720:1280:force_original_aspect_ratio=decrease:flags=bilinear,pad=720:1280:(ow-iw)/2:(oh-ih)/2:black,format=yuv420p';
     const expectedMs = Math.max(1000, Math.round((job.durationSec || 60) * 1000));
+    let lastPersistedPct = -1;
 
-    const runAttempt = (withAudioFilter: boolean): Promise<void> =>
+    const maybePersistProgress = () => {
+      if (job.encodePercent >= lastPersistedPct + 10) {
+        lastPersistedPct = job.encodePercent;
+        void persistJobMeta(job);
+      }
+    };
+
+    const runAttempt = (mode: 'filtered' | 'plain' | 'safe-baseline'): Promise<void> =>
       new Promise((resolve, reject) => {
+        const useFilter = mode === 'filtered';
+        const isBaseline = mode === 'safe-baseline';
         const args = [
           '-y',
           '-hide_banner',
@@ -3831,19 +3942,21 @@ async function startServer() {
           '-map', '0:v:0',
           '-map', '0:a:0?',
           '-c:v', 'libx264',
-          '-preset', 'superfast',
-          '-crf', '24',
-          '-profile:v', 'main',
+          '-preset', isBaseline ? 'ultrafast' : 'superfast',
+          '-crf', isBaseline ? '26' : '24',
+          '-profile:v', isBaseline ? 'baseline' : 'main',
           '-level', '3.1',
           '-pix_fmt', 'yuv420p',
           '-vf', targetScale,
-          '-r', '30',
+          '-r', isBaseline ? '24' : '30',
           '-vsync', 'cfr',
+          '-avoid_negative_ts', 'make_zero',
+          '-max_muxing_queue_size', '1024',
           '-c:a', 'aac',
           '-b:a', '96k',
-          '-ar', '44100',
+          '-ar', isBaseline ? '48000' : '44100',
           '-ac', '2',
-          ...(withAudioFilter ? ['-af', 'aresample=async=1:first_pts=0,dynaudnorm=f=150:g=15'] : []),
+          ...(useFilter ? ['-af', 'aresample=async=1:first_pts=0,dynaudnorm=f=150:g=15'] : []),
           '-movflags', '+faststart',
           job.filePath,
         ];
@@ -3875,6 +3988,7 @@ async function startServer() {
               if (Number.isFinite(outMs) && outMs > 0) {
                 const pct = Math.min(97, Math.max(job.encodePercent, Math.round((outMs / expectedMs) * 97)));
                 job.encodePercent = pct;
+                maybePersistProgress();
               }
             }
           }
@@ -3901,13 +4015,20 @@ async function startServer() {
       });
 
     void (async () => {
+      await persistJobMeta(job);
       try {
         try {
-          await runAttempt(true);
+          await runAttempt('filtered');
         } catch (firstErr) {
           console.warn('[AsyncVideoEncode] Filter pass failed, retrying plain AAC:', firstErr);
-          job.encodePercent = Math.max(job.encodePercent, 10);
-          await runAttempt(false);
+          job.encodePercent = Math.max(job.encodePercent, 12);
+          try {
+            await runAttempt('plain');
+          } catch (secondErr) {
+            console.warn('[AsyncVideoEncode] Plain pass failed, retrying safe baseline:', secondErr);
+            job.encodePercent = Math.max(job.encodePercent, 20);
+            await runAttempt('safe-baseline');
+          }
         }
 
         // Verify exact container duration with ffprobe (non-fatal fallback)
@@ -3939,11 +4060,13 @@ async function startServer() {
         job.encodePercent = 100;
         job.status = 'ready';
         job.expiresAt = Date.now() + VIDEO_CACHE_TTL_MS;
+        await persistJobMeta(job);
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'VIDEO_FINALIZE_FAILED';
         console.error('[AsyncVideoEncode] Failed:', msg);
         job.status = 'failed';
         job.errorCode = msg === 'ffmpeg_TIMEOUT' ? 'VIDEO_FINALIZE_TIMEOUT' : 'VIDEO_FINALIZE_FAILED';
+        await persistJobMeta(job);
         await fs.unlink(job.filePath).catch(() => {});
       } finally {
         await fs.unlink(inputPath).catch(() => {});
@@ -4197,7 +4320,7 @@ async function startServer() {
     });
   });
 
-  app.get('/api/poetry-video/status/:jobId', (req: Request, res: Response) => {
+  app.get('/api/poetry-video/status/:jobId', async (req: Request, res: Response) => {
     const clientIp = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || 'unknown')
       .split(',')[0]
       .trim();
@@ -4213,7 +4336,7 @@ async function startServer() {
       return;
     }
 
-    const job = poetryVideoJobRegistry.get(jobId);
+    const job = await getOrRestorePoetryVideoJob(jobId);
     if (!job || job.expiresAt <= Date.now()) {
       res.status(404).json({ error: 'JOB_EXPIRED' });
       return;
@@ -4948,8 +5071,54 @@ async function startServer() {
       };
     }
 
-    if (!rawPrompt && !validatedImage) {
-      res.status(400).json({ ok: false, error: 'Please type a question, speak, or attach a photo.' });
+    let validatedPdf: { mimeType: 'application/pdf'; data: string; fileName: string } | null = null;
+    let validatedTextDoc: { fileName: string; textContent: string } | null = null;
+
+    if (req.body?.document && typeof req.body.document === 'object') {
+      const docKind = String(req.body.document.kind || '').trim().toLowerCase();
+      const docMime = String(req.body.document.mimeType || '').trim().toLowerCase();
+      const docName = String(req.body.document.fileName || 'document')
+        .replace(/[^\w.\-\u0600-\u06FF\u0900-\u097F ]+/g, '_')
+        .slice(0, 120);
+
+      if (docKind === 'pdf' && docMime === 'application/pdf') {
+        const rawPdf = String(req.body.document.base64 || req.body.document.data || '')
+          .replace(/^data:application\/pdf;base64,/, '')
+          .replace(/\s+/g, '');
+        if (!rawPdf || rawPdf.length > 8_400_000 || !/^[A-Za-z0-9+/=]+$/.test(rawPdf)) {
+          res.status(400).json({
+            ok: false,
+            error: 'Invalid PDF file or file too large (max ~6 MB).',
+          });
+          return;
+        }
+        validatedPdf = { mimeType: 'application/pdf', data: rawPdf, fileName: docName || 'document.pdf' };
+      } else if (
+        docKind === 'text' &&
+        (docMime === 'text/plain' || docMime === 'text/markdown' || docMime === 'text/csv')
+      ) {
+        const rawText = typeof req.body.document.textContent === 'string'
+          ? req.body.document.textContent.trim().slice(0, 24000)
+          : '';
+        if (!rawText) {
+          res.status(400).json({
+            ok: false,
+            error: 'Attached document is empty or unreadable.',
+          });
+          return;
+        }
+        validatedTextDoc = { fileName: docName || 'notes.txt', textContent: rawText };
+      } else {
+        res.status(400).json({
+          ok: false,
+          error: 'Unsupported document format. Please attach a PDF, TXT, MD, or CSV file.',
+        });
+        return;
+      }
+    }
+
+    if (!rawPrompt && !validatedImage && !validatedPdf && !validatedTextDoc) {
+      res.status(400).json({ ok: false, error: 'Please type a question, speak, or attach a photo/document.' });
       return;
     }
 
@@ -4960,11 +5129,13 @@ async function startServer() {
 
     const effectivePrompt =
       rawPrompt ||
-      (mode === 'ctet'
-        ? 'Read the question shown in this photo and solve it clearly with the correct answer and short explanation.'
-        : mode === 'translate_names'
-          ? 'Read the text shown in this photo and translate/explain it clearly.'
-          : 'Read this photo carefully and answer or explain what is shown clearly.');
+      (validatedPdf || validatedTextDoc
+        ? 'Read this attached document carefully and provide a clear summary and key answers/takeaways.'
+        : mode === 'ctet'
+          ? 'Read the question shown in this photo and solve it clearly with the correct answer and short explanation.'
+          : mode === 'translate_names'
+            ? 'Read the text shown in this photo and translate/explain it clearly.'
+            : 'Read this photo carefully and answer or explain what is shown clearly.');
 
     type HistoryItem = { role: 'user' | 'assistant'; text: string };
     const sanitizedHistory: HistoryItem[] = [];
@@ -4979,13 +5150,15 @@ async function startServer() {
       }
     }
 
+    type MultimodalContentBlock =
+      | { type: 'text'; text: string }
+      | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
+      | { type: 'document'; mime_type: 'application/pdf'; data: string };
+
     const inputSteps: Array<
       | {
           type: 'user_input';
-          content: Array<
-            | { type: 'text'; text: string }
-            | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
-          >;
+          content: MultimodalContentBlock[];
         }
       | { type: 'model_output'; content: Array<{ type: 'text'; text: string }> }
     > = [];
@@ -4998,15 +5171,25 @@ async function startServer() {
       }
     }
 
-    const currentUserContent: Array<
-      | { type: 'text'; text: string }
-      | { type: 'image'; mime_type: 'image/jpeg' | 'image/png' | 'image/webp'; data: string }
-    > = [];
+    const currentUserContent: MultimodalContentBlock[] = [];
     if (validatedImage) {
       currentUserContent.push({
         type: 'image',
         mime_type: validatedImage.mimeType,
         data: validatedImage.data,
+      });
+    }
+    if (validatedPdf) {
+      currentUserContent.push({
+        type: 'document',
+        mime_type: 'application/pdf',
+        data: validatedPdf.data,
+      });
+    }
+    if (validatedTextDoc) {
+      currentUserContent.push({
+        type: 'text',
+        text: `Attached Document (${validatedTextDoc.fileName}):\n"""\n${validatedTextDoc.textContent}\n"""`,
       });
     }
     currentUserContent.push({ type: 'text', text: effectivePrompt });

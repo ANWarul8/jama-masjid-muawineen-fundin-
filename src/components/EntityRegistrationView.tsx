@@ -785,7 +785,7 @@ export const EntityRegistrationView: React.FC<EntityRegistrationViewProps> = ({
                 <label className="block text-sm font-bold text-slate-800">
                   {isUrdu ? 'پاس ورڈ *' : isHindi ? 'पासवर्ड *' : 'Password *'}
                 </label>
-                <div className="relative">
+                <div className="relative" dir="ltr">
                   <Lock className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type={showPassword ? 'text' : 'password'}
@@ -795,7 +795,7 @@ export const EntityRegistrationView: React.FC<EntityRegistrationViewProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Min. 6 characters"
-                    className="w-full min-h-[48px] ps-10 pe-11 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-700"
+                    className="w-full min-h-[48px] ps-10 pe-14 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-700"
                   />
                   <button
                     type="button"
@@ -812,7 +812,7 @@ export const EntityRegistrationView: React.FC<EntityRegistrationViewProps> = ({
                 <label className="block text-sm font-bold text-slate-800">
                   {isUrdu ? 'پاس ورڈ کی تصدیق *' : isHindi ? 'पासवर्ड कन्फ़र्म करें *' : 'Confirm Password *'}
                 </label>
-                <div className="relative">
+                <div className="relative" dir="ltr">
                   <Lock className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type={showPassword ? 'text' : 'password'}

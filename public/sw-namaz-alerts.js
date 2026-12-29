@@ -257,13 +257,14 @@ self.addEventListener('message', (event) => {
           if (self.Notification && self.Notification.permission !== 'granted') return;
           const isComplete = p.status === 'complete';
           const isError = p.status === 'error';
+          const isCancelled = p.status === 'cancelled';
           await self.registration.showNotification(String(p.title || '9:16 Video Download'), {
             body: String(p.body || ''),
             icon: '/pwa-192x192.png',
             badge: '/pwa-192x192.png',
             tag,
             silent: !isComplete && !isError,
-            renotify: isComplete || isError,
+            renotify: isComplete || isError || isCancelled,
             requireInteraction: isError,
             actions: isError
               ? [

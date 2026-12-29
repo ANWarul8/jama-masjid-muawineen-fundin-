@@ -3382,7 +3382,7 @@ export const ShoppingStoreView: React.FC<ShoppingStoreViewProps> = ({ initialTab
                 <label className="block text-sm font-bold text-slate-800 mb-1.5">
                   {language === 'ur' ? 'ایڈمن پاس ورڈ *' : language === 'hi' ? 'एडमिन पासवर्ड *' : 'Admin Password *'}
                 </label>
-                <div className="relative">
+                <div className="relative" dir="ltr">
                   <input
                     type={showStoreAdminPass ? 'text' : 'password'}
                     required
@@ -3391,7 +3391,7 @@ export const ShoppingStoreView: React.FC<ShoppingStoreViewProps> = ({ initialTab
                     value={storeAdminPass}
                     onChange={(e) => setStoreAdminPass(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full min-h-[48px] ps-4 pe-12 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-base font-mono font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                    className="w-full min-h-[48px] ps-4 pe-14 py-2.5 rounded-xl bg-slate-50 border border-slate-300 text-base font-mono font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                   <button
                     type="button"

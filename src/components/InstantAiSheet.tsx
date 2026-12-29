@@ -3,16 +3,20 @@ import {
   Camera,
   Check,
   Copy,
+  FileText,
   ImagePlus,
   Loader2,
   Mic,
   MicOff,
+  Paperclip,
   RotateCcw,
   SendHorizontal,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Trash2,
+  Upload,
   X,
   Zap,
   BookOpen,
@@ -21,6 +25,7 @@ import { useMosque } from '../context/MosqueContext';
 import {
   AI_MODE_CONFIGS,
   type AiAssistantMode,
+  type AiAttachedDocument,
   type AiAttachedImage,
   type AiChatMessage,
   type AiSpeedMode,
@@ -28,10 +33,13 @@ import {
   clearAiChatHistory,
   compressImageForAi,
   detectRtlText,
+  formatBytesShort,
   loadAiChatHistory,
+  processDocumentForAi,
   saveAiChatHistory,
   streamInstantAi,
 } from '../lib/instantAiClient';
+import { AiImageEditorModal } from './AiImageEditorModal';
 
 // Browser Web Speech API lightweight typing
 interface SpeechRecognitionLike {
@@ -132,7 +140,7 @@ const FormattedAiText: React.FC<{ text: string; isStreaming?: boolean }> = ({
       {isStreaming && (
         <span
           aria-hidden="true"
-          className="inline-block w-1.5 h-4 align-middle bg-emerald-600 rounded-xs animate-pulse ml-0.5"
+          className="inline-block w-1.5 h-4 align-middle bg-emerald-600 rounded-xs animate-pulse ms-0.5"
         />
       )}
     </div>
@@ -145,6 +153,7 @@ export interface InstantAiLaunchRequest {
   autoSend?: boolean;
   startVoice?: boolean;
   attachedImage?: AiAttachedImage | null;
+  attachedDocument?: AiAttachedDocument | null;
   preferredMode?: AiAssistantMode;
 }
 
@@ -186,14 +195,30 @@ export const InstantAiDockBar: React.FC<InstantAiDockBarProps> = ({ onOpenSheet 
     if (!file) return;
     setCompressing(true);
     try {
-      const compressed = await compressImageForAi(file);
+      const lower = (file.name || '').toLowerCase();
+      const isDoc =
+        file.type === 'application/pdf' ||
+        file.type === 'text/plain' ||
+        file.type === 'text/markdown' ||
+        file.type === 'text/csv' ||
+        /\.(pdf|txt|md|markdown|csv)$/.test(lower);
       const draft = quickDraft.trim();
       setQuickDraft('');
-      onOpenSheet({
-        initialPrompt: draft,
-        attachedImage: compressed,
-        autoSend: false,
-      });
+      if (isDoc) {
+        const doc = await processDocumentForAi(file);
+        onOpenSheet({
+          initialPrompt: draft,
+          attachedDocument: doc,
+          autoSend: false,
+        });
+      } else {
+        const compressed = await compressImageForAi(file);
+        onOpenSheet({
+          initialPrompt: draft,
+          attachedImage: compressed,
+          autoSend: false,
+        });
+      }
     } catch {
       onOpenSheet({});
     } finally {
@@ -210,17 +235,29 @@ export const InstantAiDockBar: React.FC<InstantAiDockBarProps> = ({ onOpenSheet 
         <input
           ref={fileInputRef}
           type="file"
-          accept="image/*"
+          accept="image/*,.pdf,.txt,.md,.csv"
           onChange={(e) => void handlePickPhoto(e)}
           className="hidden"
-          aria-label="Upload photo for AI"
+          aria-label={
+            language === 'ur'
+              ? 'AI کے لیے فوٹو یا فائل منتخب کریں'
+              : language === 'hi'
+                ? 'AI के लिए फोटो या फ़ाइल चुनें'
+                : 'Upload photo or file for AI'
+          }
         />
 
         {/* Tap AI badge to open sheet immediately */}
         <button
           type="button"
           onClick={() => onOpenSheet({})}
-          aria-label="Open All-in-One Instant AI"
+          aria-label={
+            language === 'ur'
+              ? 'آل ان ون انسٹنٹ AI کھولیں'
+              : language === 'hi'
+                ? 'ऑल-इन-वन इंस्टेंट AI खोलें'
+                : 'Open All-in-One Instant AI'
+          }
           className="h-10 px-2.5 sm:px-3 rounded-xl bg-emerald-800 hover:bg-emerald-900 active:scale-95 text-white flex items-center gap-1.5 shrink-0 shadow-xs transition-all cursor-pointer"
         >
           <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
@@ -287,10 +324,12 @@ export const InstantAiDockBar: React.FC<InstantAiDockBarProps> = ({ onOpenSheet 
         {quickDraft.trim().length > 0 && (
           <button
             type="submit"
-            aria-label="Send question"
+            aria-label={
+              language === 'ur' ? 'سوال بھیجیں' : language === 'hi' ? 'सवाल भेजें' : 'Send question'
+            }
             className="w-10 h-10 rounded-xl bg-emerald-700 hover:bg-emerald-800 active:scale-95 text-white flex items-center justify-center shrink-0 shadow-xs transition-all cursor-pointer"
           >
-            <SendHorizontal className="w-[18px] h-[18px]" />
+            <SendHorizontal className={`w-[18px] h-[18px] ${language === 'ur' ? 'rotate-180' : ''}`} />
           </button>
         )}
       </form>
@@ -317,6 +356,9 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
   const [messages, setMessages] = useState<AiChatMessage[]>(() => loadAiChatHistory());
   const [inputText, setInputText] = useState('');
   const [attachedImage, setAttachedImage] = useState<AiAttachedImage | null>(null);
+  const [attachedDocument, setAttachedDocument] = useState<AiAttachedDocument | null>(null);
+  const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [isStreaming, setIsStreaming] = useState(false);
   const [isCompressingPhoto, setIsCompressingPhoto] = useState(false);
   const [isListening, setIsListening] = useState(false);
@@ -328,6 +370,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
   const [lastRequestPayload, setLastRequestPayload] = useState<{
     prompt: string;
     image: AiAttachedImage | null;
+    document: AiAttachedDocument | null;
     mode: AiAssistantMode;
   } | null>(null);
 
@@ -337,6 +380,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const filePickerRef = useRef<HTMLInputElement | null>(null);
   const cameraPickerRef = useRef<HTMLInputElement | null>(null);
+  const docPickerRef = useRef<HTMLInputElement | null>(null);
   const handledNonceRef = useRef<number>(0);
 
   // Keep voice language aligned when app language switches
@@ -463,6 +507,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
     async (override?: {
       prompt?: string;
       image?: AiAttachedImage | null;
+      document?: AiAttachedDocument | null;
       overrideMode?: AiAssistantMode;
     }) => {
       if (isStreaming) return;
@@ -471,9 +516,10 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
 
       const promptText = (override?.prompt ?? inputText).trim();
       const imageObj = override?.image !== undefined ? override.image : attachedImage;
+      const docObj = override?.document !== undefined ? override.document : attachedDocument;
       const activeMode = override?.overrideMode ?? mode;
 
-      if (!promptText && !imageObj) return;
+      if (!promptText && !imageObj && !docObj) return;
 
       const now = Date.now();
       const userMsgId = `u_${now}_${Math.random().toString(36).slice(2, 6)}`;
@@ -481,11 +527,17 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
 
       const userDisplayText =
         promptText ||
-        (uiLang === 'ur'
-          ? 'اس تصویر کا جواب اور وضاحت بتائیں'
-          : uiLang === 'hi'
-            ? 'इस फोटो का उत्तर और आसान व्याख्या बताएं'
-            : 'Explain and solve what is shown in this photo');
+        (docObj
+          ? uiLang === 'ur'
+            ? 'اس دستاویز کا خلاصہ اور اہم نکات بتائیں'
+            : uiLang === 'hi'
+              ? 'इस दस्तावेज़ का सारांश और मुख्य बिंदु बताएं'
+              : 'Summarize this document and highlight key points'
+          : uiLang === 'ur'
+            ? 'اس تصویر کا جواب اور وضاحت بتائیں'
+            : uiLang === 'hi'
+              ? 'इस फोटो का उत्तर और आसान व्याख्या बताएं'
+              : 'Explain and solve what is shown in this photo');
 
       const historySnapshot = messages
         .filter((m) => !m.isError && m.text.trim().length > 0)
@@ -495,11 +547,13 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
       setLastRequestPayload({
         prompt: promptText,
         image: imageObj,
+        document: docObj,
         mode: activeMode,
       });
 
       setInputText('');
       setAttachedImage(null);
+      setAttachedDocument(null);
       setIsStreaming(true);
 
       setMessages((prev) => [
@@ -512,6 +566,9 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
           createdAt: now,
           imagePreviewUrl: imageObj?.dataUrl,
           hasImage: Boolean(imageObj),
+          documentMeta: docObj
+            ? { fileName: docObj.fileName, kind: docObj.kind, byteSize: docObj.byteSize }
+            : undefined,
         },
         {
           id: assistantMsgId,
@@ -533,6 +590,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
           lang: uiLang,
           history: historySnapshot,
           image: imageObj ? { mimeType: imageObj.mimeType, data: imageObj.base64 } : null,
+          document: docObj,
           signal: controller.signal,
           onDelta: (chunk) => {
             setMessages((prev) =>
@@ -582,10 +640,20 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
         );
       }
     },
-    [attachedImage, inputText, isStreaming, messages, mode, speed, stopVoiceListening, uiLang]
+    [
+      attachedDocument,
+      attachedImage,
+      inputText,
+      isStreaming,
+      messages,
+      mode,
+      speed,
+      stopVoiceListening,
+      uiLang,
+    ]
   );
 
-  // Handle incoming launch actions from the docked AI bar (prompt, voice, photo)
+  // Handle incoming launch actions from the docked AI bar (prompt, voice, photo, document)
   useEffect(() => {
     if (!isOpen || !launchRequest || launchRequest.nonce === handledNonceRef.current) return;
     handledNonceRef.current = launchRequest.nonce;
@@ -596,10 +664,14 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
     if (launchRequest.attachedImage) {
       setAttachedImage(launchRequest.attachedImage);
     }
+    if (launchRequest.attachedDocument) {
+      setAttachedDocument(launchRequest.attachedDocument);
+    }
     if (launchRequest.initialPrompt && launchRequest.autoSend) {
       void sendMessage({
         prompt: launchRequest.initialPrompt,
         image: launchRequest.attachedImage ?? null,
+        document: launchRequest.attachedDocument ?? null,
         overrideMode: launchRequest.preferredMode ?? mode,
       });
       return;
@@ -626,21 +698,55 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
+  const ingestIncomingFile = async (file: File) => {
+    setNoticeText(null);
+    setIsCompressingPhoto(true);
+    try {
+      const lower = (file.name || '').toLowerCase();
+      const isImage = file.type.startsWith('image/');
+      const isDoc =
+        file.type === 'application/pdf' ||
+        file.type === 'text/plain' ||
+        file.type === 'text/markdown' ||
+        file.type === 'text/csv' ||
+        /\.(pdf|txt|md|markdown|csv)$/.test(lower);
+
+      if (isDoc) {
+        const doc = await processDocumentForAi(file);
+        setAttachedDocument(doc);
+        window.setTimeout(() => textareaRef.current?.focus(), 80);
+      } else if (isImage) {
+        const compressed = await compressImageForAi(file);
+        setAttachedImage(compressed);
+        window.setTimeout(() => textareaRef.current?.focus(), 80);
+      } else {
+        setNoticeText(
+          uiLang === 'ur'
+            ? 'صرف فوٹو (JPG/PNG/WebP)، PDF، TXT، MD یا CSV فائل منتخب کریں۔'
+            : uiLang === 'hi'
+              ? 'कृपया केवल फ़ोटो (JPG/PNG/WebP), PDF, TXT, MD या CSV फ़ाइल चुनें।'
+              : 'Please select a Photo (JPG/PNG/WebP), PDF, TXT, MD, or CSV file.'
+        );
+      }
+    } catch (err) {
+      setNoticeText(err instanceof Error ? err.message : 'Could not attach file.');
+    } finally {
+      setIsCompressingPhoto(false);
+    }
+  };
+
   const handlePhotoFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    setNoticeText(null);
-    setIsCompressingPhoto(true);
-    try {
-      const compressed = await compressImageForAi(file);
-      setAttachedImage(compressed);
-      window.setTimeout(() => textareaRef.current?.focus(), 80);
-    } catch (err) {
-      setNoticeText(err instanceof Error ? err.message : 'Could not attach image.');
-    } finally {
-      setIsCompressingPhoto(false);
-    }
+    await ingestIncomingFile(file);
+  };
+
+  const handleDocumentFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await ingestIncomingFile(file);
   };
 
   const handleCopy = async (id: string, text: string) => {
@@ -670,6 +776,8 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
     stopStreaming();
     setMessages([]);
     setAttachedImage(null);
+    setAttachedDocument(null);
+    setIsEditorOpen(false);
     setNoticeText(null);
     clearAiChatHistory();
   };
@@ -693,12 +801,47 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
       className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/50 backdrop-blur-[2px] no-print"
       role="dialog"
       aria-modal="true"
-      aria-label="All-in-One Instant AI Assistant"
+      aria-label={
+        uiLang === 'ur'
+          ? 'آل ان ون انسٹنٹ AI اسسٹنٹ'
+          : uiLang === 'hi'
+            ? 'ऑल-इन-वन इंस्टेंट AI असिस्टेंट'
+            : 'All-in-One Instant AI Assistant'
+      }
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="w-full sm:max-w-2xl h-[90dvh] sm:h-[82dvh] max-h-[820px] bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in slide-in-from-bottom-6 duration-200">
+      <div
+        dir={uiLang === 'ur' ? 'rtl' : 'ltr'}
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!isDraggingFile) setIsDraggingFile(true);
+        }}
+        onDragLeave={(e) => {
+          if (e.currentTarget === e.target) setIsDraggingFile(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setIsDraggingFile(false);
+          const dropped = e.dataTransfer.files?.[0];
+          if (dropped) void ingestIncomingFile(dropped);
+        }}
+        className="relative w-full sm:max-w-2xl h-[90dvh] sm:h-[82dvh] max-h-[820px] bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in slide-in-from-bottom-6 duration-200"
+      >
+        {isDraggingFile && (
+          <div className="pointer-events-none absolute inset-0 z-30 bg-emerald-950/85 backdrop-blur-xs flex flex-col items-center justify-center gap-2 text-white border-4 border-dashed border-amber-300 rounded-2xl p-6 text-center">
+            <Upload className="w-10 h-10 text-amber-300" />
+            <p className="text-base font-black">
+              {uiLang === 'ur'
+                ? 'فوٹو، PDF یا دستاویز یہاں چھوڑیں'
+                : uiLang === 'hi'
+                  ? 'फ़ोटो, PDF या दस्तावेज़ यहाँ छोड़ें'
+                  : 'Drop a Photo, PDF, or Document here'}
+            </p>
+            <p className="text-xs text-emerald-200">JPG · PNG · WebP · PDF · TXT · MD · CSV</p>
+          </div>
+        )}
         {/* Top Sheet Handle (Mobile) */}
         <div className="sm:hidden flex justify-center pt-2 pb-0.5 bg-emerald-950">
           <div className="w-10 h-1 rounded-full bg-white/30" />
@@ -765,7 +908,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
               <button
                 type="button"
                 onClick={handleClearChat}
-                aria-label="Clear chat history"
+                aria-label={uiLang === 'ur' ? 'چیٹ صاف کریں' : uiLang === 'hi' ? 'चैट साफ़ करें' : 'Clear chat history'}
                 title={uiLang === 'ur' ? 'نئی چیٹ' : uiLang === 'hi' ? 'नई चैट' : 'New Chat'}
                 className="w-9 h-9 rounded-lg hover:bg-white/10 flex items-center justify-center text-emerald-100 hover:text-white transition-colors cursor-pointer"
               >
@@ -776,7 +919,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
             <button
               type="button"
               onClick={onClose}
-              aria-label="Close AI Assistant"
+              aria-label={uiLang === 'ur' ? 'AI اسسٹنٹ بند کریں' : uiLang === 'hi' ? 'AI असिस्टेंट बंद करें' : 'Close AI Assistant'}
               className="w-9 h-9 rounded-lg hover:bg-white/10 flex items-center justify-center text-emerald-100 hover:text-white transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
@@ -826,10 +969,10 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
                 </p>
                 <p className="text-xs sm:text-[13px] text-slate-600 max-w-md mx-auto">
                   {uiLang === 'ur'
-                    ? 'لکھ کر پوچھیں، مائیک سے بولیں، یا کتاب/سوال کی فوٹو بھیج کر فوراً جواب پائیں۔'
+                    ? 'لکھ کر پوچھیں، بولیں، یا فوٹو / PDF / دستاویز اپلوڈ کر کے فوراً جواب پائیں اور فوٹو ایڈٹ کریں۔'
                     : uiLang === 'hi'
-                      ? 'लिखकर पूछें, माइक से बोलें, या किताब/CTET सवाल की फोटो भेजकर तुरंत जवाब पाएं।'
-                      : 'Type a question, tap the mic to speak, or attach a photo of any book page or CTET question.'}
+                      ? 'लिखकर पूछें, बोलें, या फ़ोटो / PDF / दस्तावेज़ अपलोड कर तुरंत जवाब पाएं व फ़ोटो एडिट करें।'
+                      : 'Type, speak, or attach any photo, PDF, or text document for instant Q&A and photo editing.'}
                 </p>
               </div>
 
@@ -860,11 +1003,11 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
                 const userRtl = detectRtlText(msg.text);
                 return (
                   <div key={msg.id} className="flex justify-end">
-                    <div className="max-w-[86%] sm:max-w-[80%] rounded-2xl rounded-br-sm bg-emerald-800 text-white px-3.5 py-2.5 shadow-xs space-y-2">
+                    <div className="max-w-[86%] sm:max-w-[80%] rounded-2xl rounded-ee-sm bg-emerald-800 text-white px-3.5 py-2.5 shadow-xs space-y-2">
                       {msg.imagePreviewUrl && (
                         <img
                           src={msg.imagePreviewUrl}
-                          alt="Attached question"
+                          alt={uiLang === 'ur' ? 'منسلک تصویر' : uiLang === 'hi' ? 'संलग्न फ़ोटो' : 'Attached photo'}
                           className="max-h-44 w-auto rounded-lg border border-white/20 object-contain bg-black/15"
                         />
                       )}
@@ -872,6 +1015,17 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
                         <div className="text-[11px] font-semibold text-emerald-200 flex items-center gap-1">
                           <Camera className="w-3.5 h-3.5" />
                           <span>{uiLang === 'hi' ? 'फोटो संलग्न' : uiLang === 'ur' ? 'تصویر شامل' : 'Photo attached'}</span>
+                        </div>
+                      )}
+                      {msg.documentMeta && (
+                        <div className="rounded-lg bg-white/15 border border-white/20 px-2.5 py-1.5 flex items-center gap-2 text-xs">
+                          <FileText className="w-4 h-4 text-amber-300 shrink-0" />
+                          <div className="min-w-0">
+                            <p className="font-bold truncate">{msg.documentMeta.fileName}</p>
+                            <p className="text-[10px] text-emerald-100/90 uppercase">
+                              {msg.documentMeta.kind} · {formatBytesShort(msg.documentMeta.byteSize)}
+                            </p>
+                          </div>
                         </div>
                       )}
                       <p
@@ -890,7 +1044,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
               return (
                 <div key={msg.id} className="flex justify-start">
                   <div
-                    className={`w-full sm:max-w-[92%] rounded-2xl rounded-bl-sm px-3.5 sm:px-4 py-3 border shadow-xs ${
+                    className={`w-full sm:max-w-[92%] rounded-2xl rounded-es-sm px-3.5 sm:px-4 py-3 border shadow-xs ${
                       msg.isError
                         ? 'bg-red-50 border-red-200 text-red-900'
                         : 'bg-white border-slate-200/90'
@@ -921,6 +1075,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
                               void sendMessage({
                                 prompt: lastRequestPayload.prompt,
                                 image: lastRequestPayload.image,
+                                document: lastRequestPayload.document,
                                 overrideMode: lastRequestPayload.mode,
                               })
                             }
@@ -1006,7 +1161,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
                   <button
                     type="button"
                     onClick={stopVoiceListening}
-                    className="ml-1 px-2 py-0.5 rounded bg-red-600 text-white font-bold cursor-pointer"
+                    className="ms-1 px-2 py-0.5 rounded bg-red-600 text-white font-bold cursor-pointer"
                   >
                     {uiLang === 'ur' ? 'روکیں' : uiLang === 'hi' ? 'रोकें' : 'Stop'}
                   </button>
@@ -1027,34 +1182,72 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
           </div>
         )}
 
-        {/* Attached Photo Preview Strip */}
-        {attachedImage && (
-          <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <img
-                src={attachedImage.dataUrl}
-                alt="Preview"
-                className="w-11 h-11 rounded-lg object-cover border border-slate-300 shrink-0"
-              />
-              <div className="min-w-0">
-                <p className="text-xs font-bold text-slate-800 truncate">{attachedImage.fileName}</p>
-                <p className="text-[11px] text-emerald-700 font-semibold">
-                  {uiLang === 'ur'
-                    ? 'فوٹو تیار ہے — سوال لکھیں یا سیدھا بھیجیں'
-                    : uiLang === 'hi'
-                      ? 'फोटो तैयार है — सवाल लिखें या सीधे भेजें'
-                      : 'Photo ready — add a question or tap Send'}
-                </p>
+        {/* Attached Photo & Document Preview Strip */}
+        {(attachedImage || attachedDocument) && (
+          <div className="px-3.5 py-2 bg-slate-50 border-t border-slate-200 space-y-2 shrink-0">
+            {attachedImage && (
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <img
+                    src={attachedImage.dataUrl}
+                    alt={uiLang === 'ur' ? 'تصویر کا پیش نظارہ' : uiLang === 'hi' ? 'फ़ोटो पूर्वावलोकन' : 'Preview'}
+                    className="w-11 h-11 rounded-lg object-cover border border-slate-300 shrink-0"
+                  />
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-800 truncate">{attachedImage.fileName}</p>
+                    <p className="text-[11px] text-emerald-700 font-semibold">
+                      {uiLang === 'ur'
+                        ? 'فوٹو تیار ہے — ایڈٹ کریں یا سوال لکھیں'
+                        : uiLang === 'hi'
+                          ? 'फ़ोटो तैयार है — एडिट करें या सवाल लिखें'
+                          : 'Photo ready — edit or add a question'}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setIsEditorOpen(true)}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-emerald-800 hover:bg-emerald-900 text-white text-xs font-bold flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                    <span>{uiLang === 'ur' ? 'ایڈٹ' : uiLang === 'hi' ? 'एडिट' : 'Edit'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAttachedImage(null)}
+                    aria-label={uiLang === 'ur' ? 'فوٹو ہٹائیں' : uiLang === 'hi' ? 'फ़ोटो हटाएं' : 'Remove attached photo'}
+                    className="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-red-50 hover:text-red-700 flex items-center justify-center shrink-0 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAttachedImage(null)}
-              aria-label="Remove attached photo"
-              className="w-8 h-8 rounded-lg bg-white border border-slate-200 hover:bg-red-50 hover:text-red-700 flex items-center justify-center shrink-0 cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            )}
+
+            {attachedDocument && (
+              <div className="flex items-center justify-between gap-2 bg-white border border-emerald-200/80 rounded-xl px-2.5 py-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-lg bg-emerald-50 border border-emerald-200 flex items-center justify-center text-emerald-800 shrink-0">
+                    <FileText className="w-4.5 h-4.5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 truncate">{attachedDocument.fileName}</p>
+                    <p className="text-[11px] text-emerald-700 font-semibold uppercase">
+                      {attachedDocument.kind} · {formatBytesShort(attachedDocument.byteSize)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAttachedDocument(null)}
+                  aria-label={uiLang === 'ur' ? 'دستاویز ہٹائیں' : uiLang === 'hi' ? 'दस्तावेज़ हटाएं' : 'Remove attached document'}
+                  className="w-8 h-8 rounded-lg bg-slate-50 border border-slate-200 hover:bg-red-50 hover:text-red-700 flex items-center justify-center shrink-0 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -1075,16 +1268,53 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
             onChange={(e) => void handlePhotoFileChange(e)}
             className="hidden"
           />
+          <input
+            ref={docPickerRef}
+            type="file"
+            accept=".pdf,.txt,.md,.markdown,.csv,application/pdf,text/plain,text/markdown,text/csv"
+            onChange={(e) => void handleDocumentFileChange(e)}
+            className="hidden"
+          />
 
           <div className="flex items-end gap-1.5 sm:gap-2">
+            {/* Attach PDF / Document Picker */}
+            <button
+              type="button"
+              onClick={() => docPickerRef.current?.click()}
+              disabled={isCompressingPhoto || isStreaming}
+              aria-label={
+                uiLang === 'ur'
+                  ? 'PDF یا دستاویز منسلک کریں'
+                  : uiLang === 'hi'
+                    ? 'PDF या दस्तावेज़ संलग्न करें'
+                    : 'Attach PDF or document'
+              }
+              title={
+                uiLang === 'ur'
+                  ? 'PDF / TXT / MD / CSV فائل'
+                  : uiLang === 'hi'
+                    ? 'PDF / TXT / MD / CSV फ़ाइल'
+                    : 'Attach PDF / TXT / MD / CSV'
+              }
+              className="w-10 h-11 sm:w-11 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Paperclip className="w-5 h-5" />
+            </button>
+
             {/* Gallery Photo Picker */}
             <button
               type="button"
               onClick={() => filePickerRef.current?.click()}
               disabled={isCompressingPhoto || isStreaming}
-              aria-label="Choose photo from gallery"
+              aria-label={
+                uiLang === 'ur'
+                  ? 'گیلری سے فوٹو منتخب کریں'
+                  : uiLang === 'hi'
+                    ? 'गैलरी से फ़ोटो चुनें'
+                    : 'Choose photo from gallery'
+              }
               title={uiLang === 'ur' ? 'گیلری سے فوٹو' : uiLang === 'hi' ? 'गैलरी से फोटो' : 'Gallery Photo'}
-              className="w-11 h-11 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+              className="w-10 h-11 sm:w-11 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50"
             >
               {isCompressingPhoto ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
@@ -1098,9 +1328,15 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
               type="button"
               onClick={() => cameraPickerRef.current?.click()}
               disabled={isCompressingPhoto || isStreaming}
-              aria-label="Take photo with camera"
+              aria-label={
+                uiLang === 'ur'
+                  ? 'کیمرہ سے تصویر لیں'
+                  : uiLang === 'hi'
+                    ? 'कैमरे से फ़ोटो लें'
+                    : 'Take photo with camera'
+              }
               title={uiLang === 'ur' ? 'کیمرہ فوٹو' : uiLang === 'hi' ? 'कैमरा से फोटो' : 'Camera'}
-              className="w-11 h-11 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 flex items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50"
+              className="hidden sm:flex w-11 h-11 rounded-xl bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800 items-center justify-center shrink-0 transition-colors cursor-pointer disabled:opacity-50"
             >
               <Camera className="w-5 h-5" />
             </button>
@@ -1133,8 +1369,12 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
               type="button"
               onClick={() => (isListening ? stopVoiceListening() : startVoiceListening())}
               disabled={isStreaming}
-              aria-label={isListening ? 'Stop voice input' : 'Start voice input'}
-              className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 transition-all cursor-pointer disabled:opacity-50 ${
+              aria-label={
+                isListening
+                  ? uiLang === 'ur' ? 'وائس بند کریں' : uiLang === 'hi' ? 'आवाज़ रोकें' : 'Stop voice input'
+                  : uiLang === 'ur' ? 'بول کر پوچھیں' : uiLang === 'hi' ? 'बोलकर पूछें' : 'Start voice input'
+              }
+              className={`w-10 h-11 sm:w-11 rounded-xl flex items-center justify-center shrink-0 transition-all cursor-pointer disabled:opacity-50 ${
                 isListening
                   ? 'bg-red-600 text-white shadow-sm animate-pulse'
                   : 'bg-slate-100 hover:bg-emerald-50 text-slate-700 hover:text-emerald-800'
@@ -1148,7 +1388,7 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
               <button
                 type="button"
                 onClick={stopStreaming}
-                aria-label="Stop generating"
+                aria-label={uiLang === 'ur' ? 'روکیں' : uiLang === 'hi' ? 'रोकें' : 'Stop generating'}
                 className="w-11 h-11 rounded-xl bg-red-600 hover:bg-red-700 text-white flex items-center justify-center shrink-0 shadow-xs transition-colors cursor-pointer"
               >
                 <Square className="w-4 h-4 fill-current" />
@@ -1157,16 +1397,29 @@ export const InstantAiSheet: React.FC<InstantAiSheetProps> = ({
               <button
                 type="button"
                 onClick={() => void sendMessage()}
-                disabled={!inputText.trim() && !attachedImage}
-                aria-label="Send question"
+                disabled={!inputText.trim() && !attachedImage && !attachedDocument}
+                aria-label={uiLang === 'ur' ? 'سوال بھیجیں' : uiLang === 'hi' ? 'सवाल भेजें' : 'Send question'}
                 className="w-11 h-11 rounded-xl bg-emerald-800 hover:bg-emerald-900 active:scale-95 text-white flex items-center justify-center shrink-0 shadow-xs transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
               >
-                <SendHorizontal className="w-5 h-5" />
+                <SendHorizontal className={`w-5 h-5 ${uiLang === 'ur' ? 'rotate-180' : ''}`} />
               </button>
             )}
           </div>
         </div>
       </div>
+
+      {/* On-Device Photo Editor & Frame Studio Modal */}
+      <AiImageEditorModal
+        isOpen={isEditorOpen}
+        sourceImage={attachedImage}
+        language={uiLang}
+        onClose={() => setIsEditorOpen(false)}
+        onApply={(edited) => {
+          setAttachedImage(edited);
+          setIsEditorOpen(false);
+          window.setTimeout(() => textareaRef.current?.focus(), 80);
+        }}
+      />
     </div>
   );
 };

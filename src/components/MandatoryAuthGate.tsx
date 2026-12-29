@@ -355,7 +355,7 @@ export const MandatoryAuthGate: React.FC<MandatoryAuthGateProps> = ({
                   </button>
                 </div>
 
-                <div className="relative">
+                <div className="relative" dir="ltr">
                   <Lock className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                   <input
                     type={showPassword ? 'text' : 'password'}
@@ -365,13 +365,17 @@ export const MandatoryAuthGate: React.FC<MandatoryAuthGateProps> = ({
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full min-h-[48px] ps-10 pe-12 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-700"
+                    className="w-full min-h-[48px] ps-10 pe-14 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-700"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((s) => !s)}
-                    className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 cursor-pointer p-1"
-                    aria-label="Toggle password visibility"
+                    className="absolute end-1.5 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 cursor-pointer"
+                    aria-label={
+                      showPassword
+                        ? isUrdu ? 'پاس ورڈ چھپائیں' : isHindi ? 'पासवर्ड छुपाएं' : 'Hide password'
+                        : isUrdu ? 'پاس ورڈ دیکھیں' : isHindi ? 'पासवर्ड देखें' : 'Show password'
+                    }
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>

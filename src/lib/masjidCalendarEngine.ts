@@ -157,6 +157,21 @@ export const GREGORIAN_MONTHS_HI = [
   'दिसंबर',
 ] as const;
 
+export const GREGORIAN_MONTHS_UR = [
+  'جنوری',
+  'فروری',
+  'مارچ',
+  'اپریل',
+  'مئی',
+  'جون',
+  'جولائی',
+  'اگست',
+  'ستمبر',
+  'اکتوبر',
+  'نومبر',
+  'دسمبر',
+] as const;
+
 export const GREGORIAN_MONTHS_EN = [
   'January',
   'February',
@@ -185,6 +200,21 @@ export const GREGORIAN_MONTHS_SHORT_HI = [
   'अक्टू',
   'नव',
   'दिस',
+] as const;
+
+export const GREGORIAN_MONTHS_SHORT_UR = [
+  'جنوری',
+  'فروری',
+  'مارچ',
+  'اپریل',
+  'مئی',
+  'جون',
+  'جولائی',
+  'اگست',
+  'ستمبر',
+  'اکتوبر',
+  'نومبر',
+  'دسمبر',
 ] as const;
 
 export const GREGORIAN_MONTHS_SHORT_EN = [

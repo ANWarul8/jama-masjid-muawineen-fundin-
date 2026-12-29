@@ -136,7 +136,13 @@ export const BottomFolderNav: React.FC<BottomFolderNavProps> = ({
 
   return (
     <nav
-      aria-label="Primary Public Navigation"
+      aria-label={
+        language === 'ur'
+          ? 'مرکزی عوامی نیویگیشن'
+          : language === 'hi'
+            ? 'मुख्य सार्वजनिक नेविगेशन'
+            : 'Primary Public Navigation'
+      }
       className="fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200/90 shadow-[0_-6px_24px_rgba(15,23,42,0.08)] pb-[env(safe-area-inset-bottom)] no-print"
     >
       {/* Instant AI Launcher Bar — Docked directly above all 8 bottom folders */}

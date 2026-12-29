@@ -9,6 +9,15 @@ export interface AiAttachedImage {
   fileName: string;
 }
 
+export interface AiAttachedDocument {
+  kind: 'pdf' | 'text';
+  mimeType: 'application/pdf' | 'text/plain' | 'text/markdown' | 'text/csv';
+  fileName: string;
+  byteSize: number;
+  base64?: string;
+  textContent?: string;
+}
+
 export interface AiChatMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -18,6 +27,11 @@ export interface AiChatMessage {
   /** Session-only preview URL (never saved to localStorage to protect quota) */
   imagePreviewUrl?: string;
   hasImage?: boolean;
+  documentMeta?: {
+    fileName: string;
+    kind: 'pdf' | 'text';
+    byteSize: number;
+  };
   isError?: boolean;
 }
 
@@ -136,6 +150,68 @@ export async function compressImageForAi(file: File): Promise<AiAttachedImage> {
   };
 }
 
+export function formatBytesShort(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(bytes < 10240 ? 1 : 0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+const MAX_PDF_BYTES = 6 * 1024 * 1024;
+const MAX_TEXT_DOC_BYTES = 1 * 1024 * 1024;
+
+export async function processDocumentForAi(file: File): Promise<AiAttachedDocument> {
+  const lowerName = (file.name || '').toLowerCase();
+  const mime = (file.type || '').toLowerCase();
+
+  const isPdf = mime === 'application/pdf' || lowerName.endsWith('.pdf');
+  const isCsv = mime === 'text/csv' || lowerName.endsWith('.csv');
+  const isMd = mime === 'text/markdown' || lowerName.endsWith('.md') || lowerName.endsWith('.markdown');
+  const isTxt = mime === 'text/plain' || lowerName.endsWith('.txt');
+
+  if (isPdf) {
+    if (file.size > MAX_PDF_BYTES) {
+      throw new Error('PDF is too large (max 6 MB).');
+    }
+    const dataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') resolve(reader.result);
+        else reject(new Error('Could not read PDF file.'));
+      };
+      reader.onerror = () => reject(new Error('Failed to read PDF file.'));
+      reader.readAsDataURL(file);
+    });
+    const base64 = dataUrl.replace(/^data:application\/pdf;base64,/, '');
+    return {
+      kind: 'pdf',
+      mimeType: 'application/pdf',
+      fileName: file.name || 'document.pdf',
+      byteSize: file.size,
+      base64,
+    };
+  }
+
+  if (isTxt || isMd || isCsv) {
+    if (file.size > MAX_TEXT_DOC_BYTES) {
+      throw new Error('Document is too large (max 1 MB for TXT/MD/CSV).');
+    }
+    const textContent = (await file.text()).trim().slice(0, 24000);
+    if (!textContent) {
+      throw new Error('The selected document is empty.');
+    }
+    return {
+      kind: 'text',
+      mimeType: isCsv ? 'text/csv' : isMd ? 'text/markdown' : 'text/plain',
+      fileName: file.name || 'notes.txt',
+      byteSize: file.size,
+      textContent,
+    };
+  }
+
+  throw new Error('Unsupported file format. Please choose a photo, PDF, TXT, MD, or CSV file.');
+}
+
 export interface StreamAiParams {
   prompt: string;
   mode: AiAssistantMode;
@@ -143,6 +219,7 @@ export interface StreamAiParams {
   lang: AppUiLang;
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
   image?: { mimeType: 'image/jpeg' | 'image/png' | 'image/webp'; data: string } | null;
+  document?: AiAttachedDocument | null;
   signal?: AbortSignal;
   onDelta: (chunk: string) => void;
   onDone: () => void;
@@ -163,6 +240,7 @@ export async function streamInstantAi(params: StreamAiParams): Promise<void> {
       lang: params.lang,
       history: params.history,
       ...(params.image ? { image: params.image } : {}),
+      ...(params.document ? { document: params.document } : {}),
     }),
     signal: params.signal,
   });

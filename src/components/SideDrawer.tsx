@@ -80,8 +80,12 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
         className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
       />
 
-      <div className="fixed inset-y-0 end-0 max-w-full flex pl-10">
-        <div className="w-screen max-w-sm bg-white shadow-2xl flex flex-col justify-between border-s border-slate-200 animate-in slide-in-from-right duration-250">
+      <div className="fixed inset-y-0 end-0 max-w-full flex ps-10">
+        <div
+          className={`w-screen max-w-sm bg-white shadow-2xl flex flex-col justify-between border-s border-slate-200 animate-in duration-250 ${
+            language === 'ur' ? 'slide-in-from-left' : 'slide-in-from-right'
+          }`}
+        >
           {/* Drawer Header & Scrollable Content */}
           <div className="flex-1 flex flex-col min-h-0">
             <div className="p-6 bg-linear-to-r from-emerald-950 via-slate-900 to-slate-950 text-white flex items-center justify-between border-b border-emerald-900/40 shrink-0">
@@ -113,7 +117,7 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                 type="button"
                 onClick={onClose}
                 className="min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
-                aria-label="Close Menu"
+                aria-label={language === 'ur' ? 'مینو بند کریں' : language === 'hi' ? 'मेनू बंद करें' : 'Close Menu'}
               >
                 <X className="w-5 h-5" />
               </button>

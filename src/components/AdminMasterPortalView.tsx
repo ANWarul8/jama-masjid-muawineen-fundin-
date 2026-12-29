@@ -405,7 +405,7 @@ export const AdminMasterPortalView: React.FC<AdminMasterPortalViewProps> = ({
                     ? 'नया एडमिन पासवर्ड (कम से कम 6 अक्षर)'
                     : 'New Admin Password (min 6 chars)'}
               </label>
-              <div className="relative">
+              <div className="relative" dir="ltr">
                 <input
                   type={showNewPass ? 'text' : 'password'}
                   dir="ltr"
@@ -414,7 +414,7 @@ export const AdminMasterPortalView: React.FC<AdminMasterPortalViewProps> = ({
                   value={newAdminPass}
                   onChange={(e) => setNewAdminPass(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full min-h-[48px] ps-3.5 pe-11 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-700"
+                  className="w-full min-h-[48px] ps-3.5 pe-14 rounded-xl border border-slate-300 bg-white text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-700"
                 />
                 <button
                   type="button"
@@ -728,7 +728,7 @@ export const AdminMasterPortalView: React.FC<AdminMasterPortalViewProps> = ({
                     <label className="block text-xs sm:text-sm font-black text-slate-800">
                       {isUrdu ? 'ایڈمن پاس ورڈ' : isHindi ? 'एडमिन पासवर्ड' : 'Admin Password'}
                     </label>
-                    <div className="relative">
+                    <div className="relative" dir="ltr">
                       <input
                         type={showLoginPass ? 'text' : 'password'}
                         dir="ltr"
@@ -737,7 +737,7 @@ export const AdminMasterPortalView: React.FC<AdminMasterPortalViewProps> = ({
                         value={loginPass}
                         onChange={(e) => setLoginPass(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full min-h-[48px] ps-4 pe-12 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-700"
+                        className="w-full min-h-[48px] ps-4 pe-14 rounded-xl border border-slate-300 bg-slate-50 focus:bg-white text-sm sm:text-base font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600/25 focus:border-emerald-700"
                       />
                       <button
                         type="button"

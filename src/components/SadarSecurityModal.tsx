@@ -1711,7 +1711,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
               <label className="block text-sm sm:text-base font-bold text-slate-800 mb-1.5">
                 {language === 'ur' ? 'صدر سیکیورٹی پورٹل پاس ورڈ' : language === 'hi' ? 'सदर सिक्योरिटी पोर्टल पासवर्ड' : 'Sadar Security Portal Password'} *
               </label>
-              <div className="relative">
+              <div className="relative" dir="ltr">
                 <input
                   type={showLoginPass ? 'text' : 'password'}
                   required
@@ -1719,7 +1719,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                   value={sadarPass}
                   onChange={(e) => setSadarPass(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full min-h-[48px] bg-slate-50 border border-slate-300 rounded-xl ps-4 pe-12 py-3 text-base font-mono font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  className="w-full min-h-[48px] bg-slate-50 border border-slate-300 rounded-xl ps-4 pe-14 py-3 text-base font-mono font-bold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-amber-500"
                 />
                 <button
                   type="button"
@@ -2034,7 +2034,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                   <label className="block text-sm font-bold text-slate-800 mb-1.5">
                     {language === 'ur' ? 'نیا پاس ورڈ سیٹ کریں (فوری ری سیٹ)' : language === 'hi' ? 'नया पासवर्ड सेट करें (तुरंत रीसेट)' : 'Set New Password (Instant Reset)'}
                   </label>
-                  <div className="relative">
+                  <div className="relative" dir="ltr">
                     <input
                       type={showMasjidPass ? 'text' : 'password'}
                       autoComplete="new-password"
@@ -2042,7 +2042,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                       value={masjidPass}
                       onChange={(e) => setMasjidPass(e.target.value)}
                       placeholder={language === 'ur' ? 'نیا پاس ورڈ لکھیں' : language === 'hi' ? 'नया पासवर्ड लिखें' : 'Enter new password'}
-                      className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-12 py-2.5 text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                      className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-14 py-2.5 text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                     />
                     <button
                       type="button"
@@ -2100,7 +2100,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                   <label className="block text-sm font-bold text-slate-800 mb-1.5">
                     {language === 'ur' ? 'نیا پاس ورڈ سیٹ کریں (فوری ری سیٹ)' : language === 'hi' ? 'नया पासवर्ड सेट करें (तुरंत रीसेट)' : 'Set New Password (Instant Reset)'}
                   </label>
-                  <div className="relative">
+                  <div className="relative" dir="ltr">
                     <input
                       type={showMuawinPass ? 'text' : 'password'}
                       autoComplete="new-password"
@@ -2108,7 +2108,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                       value={muawinPass}
                       onChange={(e) => setMuawinPass(e.target.value)}
                       placeholder={language === 'ur' ? 'نیا پاس ورڈ لکھیں' : language === 'hi' ? 'नया पासवर्ड लिखें' : 'Enter new password'}
-                      className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-12 py-2.5 text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
+                      className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-14 py-2.5 text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-600"
                     />
                     <button
                       type="button"
@@ -2166,7 +2166,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                   <label className="block text-sm font-bold text-slate-800 mb-1.5">
                     {language === 'ur' ? 'نیا پاس ورڈ سیٹ کریں (فوری ری سیٹ)' : language === 'hi' ? 'नया पासवर्ड सेट करें (तुरंत रीसेट)' : 'Set New Password (Instant Reset)'}
                   </label>
-                  <div className="relative">
+                  <div className="relative" dir="ltr">
                     <input
                       type={showMadrasaPass ? 'text' : 'password'}
                       autoComplete="new-password"
@@ -2174,7 +2174,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                       value={madrasaPass}
                       onChange={(e) => setMadrasaPass(e.target.value)}
                       placeholder={language === 'ur' ? 'نیا پاس ورڈ لکھیں' : language === 'hi' ? 'नया पासवर्ड लिखें' : 'Enter new password'}
-                      className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-12 py-2.5 text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-600"
+                      className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-14 py-2.5 text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-600"
                     />
                     <button
                       type="button"
@@ -2231,7 +2231,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                   <label className="block text-sm font-bold text-slate-800 mb-1.5">
                     {language === 'ur' ? 'نیا صدر پاس ورڈ (اختیاری)' : language === 'hi' ? 'नया सदर पासवर्ड (वैकल्पिक)' : 'New Sadar Password (Optional)'}
                   </label>
-                  <div className="relative">
+                  <div className="relative" dir="ltr">
                     <input
                       type={showSadarPass ? 'text' : 'password'}
                       autoComplete="new-password"
@@ -2239,7 +2239,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                       value={newSadarPass}
                       onChange={(e) => setNewSadarPass(e.target.value)}
                       placeholder={language === 'ur' ? 'نیا پاس ورڈ لکھیں' : language === 'hi' ? 'नया पासवर्ड लिखें' : 'Enter new password'}
-                      className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-12 py-2.5 text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
+                      className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-14 py-2.5 text-base font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-purple-600"
                     />
                     <button
                       type="button"
@@ -2286,7 +2286,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                     <label className="block text-sm font-bold text-slate-800 mb-1.5">
                       {language === 'ur' ? 'نیا ایڈمن پاس ورڈ (اختیاری)' : 'New Admin Password'}
                     </label>
-                    <div className="relative">
+                    <div className="relative" dir="ltr">
                       <input
                         type={showAdminPass ? 'text' : 'password'}
                         autoComplete="new-password"
@@ -2294,7 +2294,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                         value={adminPass}
                         onChange={(e) => setAdminPass(e.target.value)}
                         placeholder={language === 'ur' ? 'نیا پاس ورڈ لکھیں' : 'Enter new password'}
-                        className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-12 py-2.5 text-base font-mono font-bold text-slate-900"
+                        className="w-full min-h-[48px] bg-white border border-slate-300 rounded-xl ps-4 pe-14 py-2.5 text-base font-mono font-bold text-slate-900"
                       />
                       <button
                         type="button"
@@ -2637,7 +2637,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                                 ? 'वर्तमान लॉगिन पासवर्ड (सत्यापन हेतु) *'
                                 : 'Current Account Login Password (for verification) *'}
                           </label>
-                          <div className="relative">
+                          <div className="relative" dir="ltr">
                             <input
                               type={showAppEmailCurrentPass ? 'text' : 'password'}
                               required={!appAuthProviderInfo.hasGoogleProvider}
@@ -2646,7 +2646,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                               value={appEmailCurrentPass}
                               onChange={(e) => setAppEmailCurrentPass(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full min-h-[48px] ps-4 pe-12 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                              className="w-full min-h-[48px] ps-4 pe-14 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                             />
                             <button
                               type="button"
@@ -2695,7 +2695,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                           <label className="block text-sm font-bold text-slate-800 mb-1.5">
                             {language === 'ur' ? 'نیا لاگ ان پاس ورڈ (کم از کم 6 حروف) *' : language === 'hi' ? 'नया लॉगिन पासवर्ड (कम से कम 6 अक्षर) *' : 'New Login Password (min 6) *'}
                           </label>
-                          <div className="relative">
+                          <div className="relative" dir="ltr">
                             <input
                               type={showAppInstantPass ? 'text' : 'password'}
                               required
@@ -2705,7 +2705,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                               value={appInstantNewPass}
                               onChange={(e) => setAppInstantNewPass(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full min-h-[48px] ps-4 pe-12 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                              className="w-full min-h-[48px] ps-4 pe-14 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                             />
                             <button
                               type="button"
@@ -2846,7 +2846,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                                 ? 'वर्तमान लॉगिन पासवर्ड (सत्यापन हेतु) *'
                                 : 'Current Account Password (for verification) *'}
                           </label>
-                          <div className="relative">
+                          <div className="relative" dir="ltr">
                             <input
                               type={showAppEmailCurrentPass ? 'text' : 'password'}
                               required={!appAuthProviderInfo.hasGoogleProvider}
@@ -2855,7 +2855,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                               value={appEmailCurrentPass}
                               onChange={(e) => setAppEmailCurrentPass(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full min-h-[48px] ps-4 pe-12 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                              className="w-full min-h-[48px] ps-4 pe-14 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                             />
                             <button
                               type="button"
@@ -3022,7 +3022,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                           <label className="block text-sm font-bold text-slate-800 mb-1.5">
                             {language === 'ur' ? 'موجودہ پاس ورڈ *' : language === 'hi' ? 'वर्तमान पासवर्ड *' : 'Current Password *'}
                           </label>
-                          <div className="relative">
+                          <div className="relative" dir="ltr">
                             <input
                               type={showAppCurrentPass ? 'text' : 'password'}
                               required={!appAuthProviderInfo.hasGoogleProvider}
@@ -3031,7 +3031,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                               value={appCurrentPass}
                               onChange={(e) => setAppCurrentPass(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full min-h-[48px] ps-4 pe-12 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                              className="w-full min-h-[48px] ps-4 pe-14 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                             />
                             <button
                               type="button"
@@ -3049,7 +3049,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                           <label className="block text-sm font-bold text-slate-800 mb-1.5">
                             {language === 'ur' ? 'نیا پاس ورڈ (کم از کم 6 حروف) *' : language === 'hi' ? 'नया पासवर्ड (कम से कम 6 अक्षर) *' : 'New Password (min 6) *'}
                           </label>
-                          <div className="relative">
+                          <div className="relative" dir="ltr">
                             <input
                               type={showAppNewPass ? 'text' : 'password'}
                               required
@@ -3059,7 +3059,7 @@ export const SadarSecurityModal: React.FC<SadarSecurityModalProps> = ({
                               value={appNewPass}
                               onChange={(e) => setAppNewPass(e.target.value)}
                               placeholder="••••••••"
-                              className="w-full min-h-[48px] ps-4 pe-12 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                              className="w-full min-h-[48px] ps-4 pe-14 rounded-xl border border-slate-300 bg-white text-base text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-600"
                             />
                             <button
                               type="button"

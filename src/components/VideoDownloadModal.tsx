@@ -36,10 +36,10 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
       preparing: 'آڈیو اور مناظر تیار ہو رہے ہیں...',
       recording: '720p ایچ ڈی ویڈیو ریکارڈ ہو رہی ہے...',
       uploading: 'محفوظ حصوں میں اپ لوڈ ہو رہی ہے...',
-      processing: '720p MP4 تیار ہو رہی ہے...',
-      processingHint: 'آپ کی ویڈیو چھوٹے حصوں میں سرور پر تیز رفتاری سے MP4 بن رہی ہے — بالکل نہیں رکی۔',
-      saving: 'ویڈیو محفوظ کی جا رہی ہے...',
-      savingHint: 'فائل جوڑی جا رہی ہے اور آپ کے فون میں محفوظ ہو رہی ہے...',
+      processingEncoding: '720p MP4 تیار ہو رہی ہے...',
+      processingAssembling: 'ویڈیو پروسیس / محفوظ کی جا رہی ہے...',
+      processingEncodingHint: 'سرور پر تیز رفتاری سے MP4 بن رہی ہے — بالکل نہیں رکی۔',
+      processingAssemblingHint: 'تمام حصے موصول ہو چکے ہیں، اب MP4 جوڑ کر محفوظ کیا جا رہا ہے...',
       downloading: 'بیک گراؤنڈ ڈاؤن لوڈ جاری ہے',
       retrying: 'دوبارہ کنیکٹ ہو رہا ہے...',
       offline: 'انٹرنیٹ بند ہے — کنکشن کا انتظار ہے',
@@ -54,6 +54,7 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
       saveRaw: 'ریکارڈ شدہ ویڈیو براہِ راست محفوظ کریں',
       close: 'بند کریں',
       attempt: 'کوشش',
+      chunk: 'حصہ',
       speed: 'رفتار',
       bgActive: 'ایپ چھوٹی کرنے پر بھی ڈاؤن لوڈ جاری رہے گا',
       androidActive: 'اینڈرائیڈ ڈاؤن لوڈ مینیجر میں محفوظ ہو رہا ہے',
@@ -67,10 +68,10 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
       preparing: 'ऑडियो और सीन तैयार हो रहे हैं...',
       recording: '720p HD वीडियो रिकॉर्ड हो रही है...',
       uploading: 'सुरक्षित चंक्स में अपलोड हो रही है...',
-      processing: '720p MP4 तैयार हो रही है...',
-      processingHint: 'आपकी वीडियो तेज़ी से WhatsApp-रेडी 720p MP4 बन रही है — बिल्कुल नहीं अटकी है।',
-      saving: 'वीडियो सेव हो रही है...',
-      savingHint: 'फ़ाइल जोड़ी जा रही है और आपके फ़ोन में सहेजी जा रही है...',
+      processingEncoding: '720p MP4 तैयार हो रही है...',
+      processingAssembling: 'वीडियो प्रोसेस / सेव हो रही है...',
+      processingEncodingHint: 'आपकी वीडियो तेज़ी से WhatsApp-रेडी 720p MP4 बन रही है — बिल्कुल नहीं अटकी है।',
+      processingAssemblingHint: '100% डेटा मिल चुका है, अब MP4 जोड़कर आपके फ़ोन में सेव किया जा रहा है...',
       downloading: 'बैकग्राउंड डाउनलोड जारी है',
       retrying: 'दोबारा कनेक्ट हो रहा है...',
       offline: 'इंटरनेट बंद है — कनेक्शन की प्रतीक्षा है',
@@ -85,6 +86,7 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
       saveRaw: 'रिकॉर्ड वीडियो सीधे सेव करें',
       close: 'बंद करें',
       attempt: 'कोशिश',
+      chunk: 'चंक',
       speed: 'स्पीड',
       bgActive: 'ऐप मिनिमाइज़ करने पर भी डाउनलोड जारी रहेगा',
       androidActive: 'Android DownloadManager में सेव हो रहा है',
@@ -97,10 +99,10 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
     preparing: 'Preparing audio & scenes...',
     recording: 'Recording 720p HD video...',
     uploading: 'Uploading in 2 MB chunks...',
-    processing: 'Encoding 720p HD MP4...',
-    processingHint: 'Finalizing smoothly in the background — your video has not frozen.',
-    saving: 'Processing / Saving Video...',
-    savingHint: 'Assembling buffered chunks and saving the MP4 to your device...',
+    processingEncoding: 'Encoding 720p HD MP4...',
+    processingAssembling: 'Processing / Saving Video...',
+    processingEncodingHint: 'Finalizing smoothly in the background — your video has not frozen.',
+    processingAssemblingHint: 'All bytes received. Assembling MP4 chunks and triggering file save...',
     downloading: 'Downloading in background',
     retrying: 'Reconnecting to resume...',
     offline: 'You are offline — waiting to reconnect',
@@ -115,6 +117,7 @@ function getCopy(language: 'ur' | 'hi' | 'en') {
     saveRaw: 'Save Recorded Video Directly',
     close: 'Close',
     attempt: 'Attempt',
+    chunk: 'Chunk',
     speed: 'Speed',
     bgActive: 'Continues downloading even if you switch tabs or lock screen',
     androidActive: 'Saving reliably via Android DownloadManager',
@@ -132,9 +135,7 @@ function getHeadline(state: VideoDownloadState, c: ReturnType<typeof getCopy>): 
     case 'uploading':
       return c.uploading;
     case 'processing':
-      return c.processing;
-    case 'saving':
-      return c.saving;
+      return state.processingSubstage === 'encoding' ? c.processingEncoding : c.processingAssembling;
     case 'downloading':
       return c.downloading;
     case 'retrying':
@@ -166,20 +167,31 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
   const c = getCopy(language);
   const headline = getHeadline(state, c);
 
-  const isFinalizingSpinner =
-    state.phase === 'processing' || state.phase === 'saving' || state.phase === 'preparing';
+  const isAssembling = state.phase === 'processing' && state.processingSubstage !== 'encoding';
+  const isEncoding = state.phase === 'processing' && state.processingSubstage === 'encoding';
+  const isIndeterminate = isAssembling || state.phase === 'preparing';
+
   const isBusy =
     state.phase === 'preparing' ||
     state.phase === 'recording' ||
     state.phase === 'uploading' ||
     state.phase === 'processing' ||
     state.phase === 'downloading' ||
-    state.phase === 'retrying' ||
-    state.phase === 'saving';
+    state.phase === 'retrying';
 
-  const clampedPercent = Math.max(0, Math.min(100, Math.round(state.percent)));
+  // Strictly cap downloading display at 99% so 100% only renders once bytes are complete
+  const rawPct = Math.round(state.percent);
+  const clampedPercent =
+    state.phase === 'downloading' || state.phase === 'retrying'
+      ? Math.max(0, Math.min(99, rawPct))
+      : Math.max(0, Math.min(100, rawPct));
 
-  // ── COMPACT FLOATING MINIMIZE PILL (stays within mobile sticky budget) ──
+  const barRatio =
+    isEncoding && typeof state.encodePercent === 'number'
+      ? Math.max(0.06, Math.min(1, state.encodePercent / 100))
+      : Math.max(0, Math.min(1, clampedPercent / 100));
+
+  // ── COMPACT FLOATING MINIMIZE PILL ──
   if (state.minimized) {
     return (
       <div
@@ -207,13 +219,19 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
                 <span className={`truncate ${isUrdu ? 'font-nastaleeq text-base leading-none' : ''}`}>
                   {headline}
                 </span>
-                <span className="text-[#F4C430] tabular-nums shrink-0">{clampedPercent}%</span>
+                <span className="text-[#F4C430] tabular-nums shrink-0">
+                  {isAssembling ? '•••' : `${clampedPercent}%`}
+                </span>
               </div>
               <div className="mt-1 h-1.5 w-full rounded-full bg-black/40 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-[#D4AF37] to-[#F4C430] transition-transform duration-200 origin-left motion-reduce:transition-none"
-                  style={{ transform: `scaleX(${clampedPercent / 100})` }}
-                />
+                {isIndeterminate ? (
+                  <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F4C430] to-[#D4AF37] animate-pulse motion-reduce:animate-none" />
+                ) : (
+                  <div
+                    className="h-full bg-gradient-to-r from-[#D4AF37] to-[#F4C430] transition-transform duration-200 origin-left motion-reduce:transition-none"
+                    style={{ transform: `scaleX(${barRatio})` }}
+                  />
+                )}
               </div>
             </div>
           </button>
@@ -333,10 +351,10 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
               </div>
 
               <p className="text-xs text-[#C7D9CF] leading-relaxed">
-                {state.phase === 'processing'
-                  ? c.processingHint
-                  : state.phase === 'saving'
-                    ? c.savingHint
+                {isEncoding
+                  ? c.processingEncodingHint
+                  : isAssembling
+                    ? c.processingAssemblingHint
                     : state.phase === 'complete'
                       ? c.completeHint
                       : state.phase === 'error'
@@ -353,14 +371,10 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
               {/* Clean unboxed metadata row */}
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#E3D196] tabular-nums">
                 <span>{state.poetLabel}</span>
-                {state.fileName && (
-                  <>
-                    <span aria-hidden="true">·</span>
-                    <span dir="ltr" className="truncate max-w-[180px] text-[#C7D9CF]">
-                      MP4
-                    </span>
-                  </>
-                )}
+                <span aria-hidden="true">·</span>
+                <span dir="ltr" className="truncate max-w-[180px] text-[#C7D9CF]">
+                  MP4
+                </span>
                 {state.notificationPermission === 'granted' && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -374,17 +388,26 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
             </div>
           </div>
 
-          {/* Progress bar + tabular telemetry */}
+          {/* Progress bar + deterministic chunk & byte telemetry */}
           <div className="rounded-2xl bg-[#103F2A] border border-[#D4AF37]/20 p-4 space-y-2.5">
             <div className="flex items-baseline justify-between gap-3 tabular-nums">
-              <span className="text-2xl font-bold text-[#F4C430]">{clampedPercent}%</span>
+              <span className="text-2xl font-bold text-[#F4C430] inline-flex items-center gap-2">
+                {isAssembling ? (
+                  <>
+                    <Loader2 className="w-5 h-5 animate-spin motion-reduce:animate-none" />
+                    <span className="text-sm font-bold tracking-wide">{c.processingAssembling}</span>
+                  </>
+                ) : (
+                  `${clampedPercent}%`
+                )}
+              </span>
               <span dir="ltr" className="text-xs font-semibold text-[#E5EFE9]">
                 {state.phase === 'uploading'
                   ? `${formatBytes(state.uploadDoneBytes || 0)} / ${formatBytes(state.uploadTotalBytes || 0)}`
-                  : state.phase === 'processing'
+                  : isEncoding
                     ? `MP4 ${Math.round(state.encodePercent || 0)}%`
                     : state.phase === 'downloading' ||
-                        state.phase === 'saving' ||
+                        isAssembling ||
                         state.phase === 'complete' ||
                         state.phase === 'retrying'
                       ? `${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes || state.job?.sizeBytes || 0)}`
@@ -397,18 +420,10 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
             </div>
 
             <div className="relative h-2.5 w-full rounded-full bg-black/45 overflow-hidden">
-              {isFinalizingSpinner ? (
-                <div
-                  className="h-full bg-gradient-to-r from-[#D4AF37] via-[#F4C430] to-[#D4AF37] transition-transform duration-300 origin-left motion-reduce:transition-none"
-                  style={{
-                    transform: `scaleX(${Math.max(
-                      0.12,
-                      state.phase === 'processing' && typeof state.encodePercent === 'number'
-                        ? state.encodePercent / 100
-                        : clampedPercent / 100
-                    )})`,
-                  }}
-                />
+              {isIndeterminate ? (
+                <div className="absolute inset-0 flex items-center">
+                  <div className="h-full w-2/5 rounded-full bg-gradient-to-r from-[#D4AF37] via-[#F4C430] to-[#D4AF37] animate-pulse motion-reduce:animate-none" />
+                </div>
               ) : (
                 <div
                   className={`h-full transition-transform duration-200 origin-left motion-reduce:transition-none ${
@@ -416,7 +431,7 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
                       ? 'bg-rose-500'
                       : 'bg-gradient-to-r from-[#D4AF37] to-[#F4C430]'
                   }`}
-                  style={{ transform: `scaleX(${clampedPercent / 100})` }}
+                  style={{ transform: `scaleX(${barRatio})` }}
                 />
               )}
             </div>
@@ -424,23 +439,31 @@ export const VideoDownloadModal: React.FC<VideoDownloadModalProps> = ({
             <div className="flex items-center justify-between gap-3 text-xs text-[#C7D9CF] tabular-nums">
               <span>
                 {state.phase === 'downloading'
-                  ? `${c.speed}: ${formatSpeed(state.speedBytesPerSec)}`
-                  : state.phase === 'processing' || state.phase === 'saving'
-                    ? c.processing
-                    : state.phase === 'complete'
-                      ? c.tapToOpen
-                      : state.phase === 'retrying'
-                        ? `${c.attempt} ${state.attempt}/${state.maxAttempts}`
-                        : state.phase === 'error'
-                          ? c.failed
-                          : state.poetLabel}
+                  ? `${c.speed}: ${formatSpeed(state.speedBytesPerSec)}${
+                      state.totalChunks > 0
+                        ? ` · ${c.chunk} ${state.completedChunks}/${state.totalChunks}`
+                        : ''
+                    }`
+                  : isAssembling
+                    ? `${formatBytes(state.downloadedBytes)} · ${state.storageMode === 'indexeddb' ? 'IndexedDB' : 'Buffer'}`
+                    : isEncoding
+                      ? c.processingEncoding
+                      : state.phase === 'complete'
+                        ? c.tapToOpen
+                        : state.phase === 'retrying'
+                          ? `${c.attempt} ${state.attempt}/${state.maxAttempts}`
+                          : state.phase === 'error'
+                            ? c.failed
+                            : state.poetLabel}
               </span>
               <span dir="ltr" className="text-[#D4AF37] font-semibold">
                 {state.transport === 'android'
                   ? 'Android DM'
                   : state.transport === 'background-fetch'
                     ? 'Background Fetch'
-                    : 'Resumable Stream'}
+                    : state.supportsRange
+                      ? 'Range 1 MB'
+                      : 'Stream'}
               </span>
             </div>
           </div>

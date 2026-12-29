@@ -49,16 +49,10 @@ import {
   type VideoExportProgress,
 } from '../lib/urduPoetryVideoEngine';
 import {
-  clearVideoChunks,
-  getNotificationPermissionState,
   isAndroidNativeVideoBridgeAvailable,
   requestDownloadNotificationPermission,
-  startResilientVideoDownload,
-  triggerBlobSave,
-  triggerDirectUrlSave,
-  type ActiveDownloadController,
-  type VideoDownloadState,
 } from '../lib/videoDownloadManager';
+import { useVideoDownloadManager } from '../hooks/useVideoDownloadManager';
 import { VideoDownloadModal } from './VideoDownloadModal';
 import {
   buildMushairaVoiceChain,
@@ -139,35 +133,6 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   const [isExporting, setIsExporting] = useState(false);
   const [exportProgress, setExportProgress] = useState<VideoExportProgress | null>(null);
   const [exportNotice, setExportNotice] = useState<string | null>(null);
-  const [downloadState, setDownloadState] = useState<VideoDownloadState>(() => ({
-    phase: 'idle',
-    transport: isAndroidNativeVideoBridgeAvailable() ? 'android' : 'stream',
-    videoId: '',
-    title: '',
-    poetLabel: '',
-    aspect: '9:16',
-    previewDataUrl: null,
-    fileName: '',
-    job: null,
-    percent: 0,
-    downloadedBytes: 0,
-    totalBytes: 0,
-    speedBytesPerSec: 0,
-    currentSec: 0,
-    totalSec: 0,
-    completedSegments: 0,
-    totalSegments: 0,
-    attempt: 0,
-    maxAttempts: 3,
-    retryInSec: 0,
-    isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
-    errorCode: null,
-    errorMessage: null,
-    minimized: false,
-    savedLocally: false,
-    androidDownloadId: null,
-    notificationPermission: getNotificationPermissionState(),
-  }));
   const [isQuotaBlocked, setIsQuotaBlocked] = useState(false);
   const [activeVoiceSource, setActiveVoiceSource] = useState<'studio' | 'browser'>('studio');
   const [captionLang, setCaptionLang] = useState<FacebookCaptionLang>(language);
@@ -187,11 +152,6 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   const pausedOffsetSecRef = useRef(0);
   const rafRef = useRef<number | null>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
-  const exportAbortRef = useRef<AbortController | null>(null);
-  const rawRecordingRef = useRef<RecordedPoetryVideoRaw | null>(null);
-  const downloadControllerRef = useRef<ActiveDownloadController | null>(null);
-  const downloadStateRef = useRef<VideoDownloadState>(downloadState);
-  downloadStateRef.current = downloadState;
   const mushairaWarmthRef = useRef<boolean>(mushairaWarmth);
   mushairaWarmthRef.current = mushairaWarmth;
 
@@ -361,10 +321,6 @@ export const UrduPoetryVideoStudio: React.FC = () => {
 
   useEffect(() => {
     return () => {
-      if (exportAbortRef.current) {
-        exportAbortRef.current.abort();
-        exportAbortRef.current = null;
-      }
       teardownPlayback(true);
       if (audioCtxRef.current) {
         void audioCtxRef.current.close().catch(() => {});
@@ -786,10 +742,6 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     }
   };
 
-  const patchDownloadState = useCallback((patch: Partial<VideoDownloadState>) => {
-    setDownloadState((prev) => ({ ...prev, ...patch }));
-  }, []);
-
   const capturePreviewThumbnail = useCallback((): string | null => {
     const srcCanvas = canvasRef.current;
     if (!srcCanvas || srcCanvas.width <= 0 || srcCanvas.height <= 0) return null;
@@ -820,12 +772,12 @@ export const UrduPoetryVideoStudio: React.FC = () => {
             ? 'यह ब्राउज़र वीडियो रिकॉर्डिंग सपोर्ट नहीं करता। कृपया Chrome या Edge उपयोग करें।'
             : 'This browser does not support video export. Please try Chrome or Edge.';
       }
-      if (code === 'VIDEO_FINALIZE_TIMEOUT') {
+      if (code === 'VIDEO_FINALIZE_TIMEOUT' || code === 'FINALIZE_SAFETY_TIMEOUT') {
         return isUrdu
-          ? 'بڑی ویڈیو فائنل ہونے میں زیادہ وقت لگا۔ دوبارہ کوشش کریں۔'
+          ? 'ویڈیو محفوظ کرنے میں زیادہ وقت لگا۔ دوبارہ کوشش کریں یا ریکارڈ شدہ ویڈیو براہِ راست محفوظ کریں۔'
           : isHindi
-            ? 'बड़ी वीडियो फ़ाइनल होने में ज़्यादा समय लगा। कृपया दोबारा कोशिश करें।'
-            : 'Finalizing this large video took longer than expected. Please retry.';
+            ? 'वीडियो सेव होने में ज़्यादा समय लगा। दोबारा कोशिश करें या रिकॉर्ड वीडियो सीधे सेव करें।'
+            : 'Finalizing or saving this video timed out. Tap Retry or save the recorded file directly.';
       }
       if (code === 'DOWNLOAD_EXPIRED') {
         return isUrdu
@@ -857,43 +809,140 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       }
       if (code === 'VIDEO_FINALIZE_FAILED' || code === 'EMPTY_RECORDING') {
         return isUrdu
-          ? 'پوری ویڈیو تیار کرنے میں مسئلہ آیا۔ براہِ کرم دوبارہ ڈاؤن لوڈ دبائیں۔'
+          ? 'پوری ویڈیو تیار کرنے میں مسئلہ آیا۔ دوبارہ کوشش کریں یا ریکارڈ شدہ ویڈیو براہِ راست محفوظ کریں۔'
           : isHindi
-            ? 'पूरी वीडियो तैयार करने में दिक्कत आई। कृपया दोबारा डाउनलोड दबाएँ।'
-            : 'Could not finalize the full-length MP4. Please try downloading again.';
+            ? 'पूरी वीडियो तैयार करने में दिक्कत आई। दोबारा कोशिश करें या रिकॉर्ड वीडियो सीधे सेव करें।'
+            : 'MP4 conversion could not be completed. Tap Retry or save the recorded video directly.';
       }
       return getPoetryTtsErrorMessage(code, language);
     },
     [isUrdu, isHindi, language]
   );
 
-  const runTransferForJob = useCallback(
-    async (
-      job: NonNullable<VideoDownloadState['job']>,
-      videoId: string,
-      title: string,
-      controller: AbortController
-    ) => {
-      const dlCtrl = startResilientVideoDownload({
-        job,
-        title,
-        signal: controller.signal,
-        onUpdate: (patch) => patchDownloadState(patch),
-      });
-      downloadControllerRef.current = dlCtrl;
-      await dlCtrl.promise;
-      downloadControllerRef.current = null;
-      setDownloadedIds((prev) => (prev.includes(videoId) ? prev : [videoId, ...prev]));
+  const handleExportVideoRef = useRef<() => Promise<void>>(async () => {});
+  const mapExportProgressRef = useRef<(prog: VideoExportProgress) => void>(() => {});
+
+  const downloadManager = useVideoDownloadManager({
+    getErrorMessage: getDownloadErrorCopy,
+    onComplete: ({ videoId, fileName, durationSec, isRawFallback }) => {
+      const targetId = videoId || activeVideo.id;
+      setDownloadedIds((prev) => (prev.includes(targetId) ? prev : [targetId, ...prev]));
+      setErrorMsg(null);
+      if (isRawFallback) {
+        const ext = fileName.split('.').pop()?.toUpperCase() || 'VIDEO';
+        setExportNotice(
+          isUrdu
+            ? `ریکارڈ شدہ ویڈیو محفوظ ہو گئی (${ext})`
+            : isHindi
+              ? `रिकॉर्ड वीडियो सेव हो गई (${ext})`
+              : `Recorded video saved (${ext})`
+        );
+      } else {
+        setExportNotice(
+          isUrdu
+            ? `ویڈیو ڈاؤن لوڈ مکمل (${aspect} MP4${durationSec ? ` · ${formatVideoDuration(durationSec)}` : ''})`
+            : isHindi
+              ? `वीडियो डाउनलोड पूर्ण (${aspect} MP4${durationSec ? ` · ${formatVideoDuration(durationSec)}` : ''})`
+              : `Video download complete (${aspect} MP4${durationSec ? ` · ${formatVideoDuration(durationSec)}` : ''})`
+        );
+      }
+    },
+    onCancel: () => {
+      setIsExporting(false);
+      setExportProgress(null);
       setExportNotice(
         isUrdu
-          ? `ویڈیو ڈاؤن لوڈ مکمل (${job.aspect} MP4 · ${formatVideoDuration(job.durationSec)})`
+          ? 'ویڈیو ڈاؤن لوڈ منسوخ کر دیا گیا۔'
           : isHindi
-            ? `वीडियो डाउनलोड पूर्ण (${job.aspect} MP4 · ${formatVideoDuration(job.durationSec)})`
-            : `Video download complete (${job.aspect} MP4 · ${formatVideoDuration(job.durationSec)})`
+            ? 'वीडियो डाउनलोड रद्द कर दिया गया।'
+            : 'Video download cancelled.'
       );
     },
-    [isUrdu, isHindi, patchDownloadState]
-  );
+    onRetryFromRaw: async (raw: RecordedPoetryVideoRaw, controller: AbortController) => {
+      const snap = downloadManager.stateRef.current;
+      setIsExporting(true);
+      setErrorMsg(null);
+      downloadManager.patchState({
+        phase: 'uploading',
+        processingSubstage: undefined,
+        percent: 80,
+        uploadDoneBytes: 0,
+        uploadTotalBytes: raw.rawBlob.size,
+        encodePercent: 0,
+        errorCode: null,
+        errorMessage: null,
+        minimized: false,
+      });
+      try {
+        const job = await uploadAndEncodePoetryVideo({
+          raw,
+          signal: controller.signal,
+          onProgress: (prog) => mapExportProgressRef.current(prog),
+        });
+        downloadManager.patchState({
+          job,
+          fileName: job.fileName,
+          totalBytes: job.sizeBytes,
+          phase: 'downloading',
+          processingSubstage: undefined,
+          percent: 0,
+          supportsRange: job.supportsRange !== false,
+        });
+        await downloadManager.runTransferForJob(
+          job,
+          snap.videoId || activeVideo.id,
+          snap.title,
+          controller
+        );
+      } catch (err) {
+        if (controller.signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
+          downloadManager.patchState({ phase: 'cancelled', minimized: false, rawFallbackAvailable: false });
+        } else {
+          const code = err instanceof Error ? err.message : 'VIDEO_FINALIZE_FAILED';
+          downloadManager.patchState({
+            phase: 'error',
+            errorCode: code,
+            errorMessage: getDownloadErrorCopy(code),
+            speedBytesPerSec: 0,
+            rawFallbackAvailable: Boolean(downloadManager.getRawRecording()),
+            minimized: false,
+          });
+        }
+      } finally {
+        setIsExporting(false);
+        setExportProgress(null);
+      }
+    },
+    onRestartFullExport: async () => {
+      await handleExportVideoRef.current();
+    },
+  });
+
+  const downloadState = downloadManager.state;
+  const patchDownloadState = downloadManager.patchState;
+
+  mapExportProgressRef.current = (prog: VideoExportProgress) => {
+    setExportProgress(prog);
+    patchDownloadState({
+      phase:
+        prog.phase === 'audio'
+          ? 'preparing'
+          : prog.phase === 'uploading'
+            ? 'uploading'
+            : prog.phase === 'finalizing'
+              ? 'processing'
+              : 'recording',
+      processingSubstage: prog.phase === 'finalizing' ? 'encoding' : undefined,
+      percent: prog.percent,
+      currentSec: prog.currentSec,
+      totalSec: prog.totalSec,
+      completedSegments: prog.completedSegments,
+      totalSegments: prog.totalSegments,
+      uploadDoneBytes: prog.uploadDoneBytes,
+      uploadTotalBytes: prog.uploadTotalBytes,
+      encodePercent: prog.encodePercent,
+    });
+  };
 
   const handleExportVideo = useCallback(async () => {
     // If an active export is minimized, bring it back into focus instead of duplicating work
@@ -919,8 +968,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
         ? activeVideo.penNameHi
         : activeVideo.penNameEn;
 
-    const controller = new AbortController();
-    exportAbortRef.current = controller;
+    const controller = downloadManager.createController();
     setIsExporting(true);
 
     const initialProg: VideoExportProgress = {
@@ -932,7 +980,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       totalSegments: activeVideo.stanzas.length,
     };
     setExportProgress(initialProg);
-    setDownloadState({
+    downloadManager.resetState({
       phase: 'preparing',
       transport: isAndroidNativeVideoBridgeAvailable() ? 'android' : 'stream',
       videoId: activeVideo.id,
@@ -941,50 +989,12 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       aspect,
       previewDataUrl,
       fileName: `urdu-poetry-${activeVideo.id}-${aspect === '9:16' ? '9x16' : '16x9'}.mp4`,
-      job: null,
       percent: 2,
-      downloadedBytes: 0,
-      totalBytes: 0,
-      speedBytesPerSec: 0,
-      currentSec: 0,
       totalSec: activeVideo.estimatedSeconds,
-      completedSegments: 0,
       totalSegments: activeVideo.stanzas.length,
-      attempt: 0,
-      maxAttempts: 3,
-      retryInSec: 0,
-      isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
-      errorCode: null,
-      errorMessage: null,
-      minimized: false,
-      savedLocally: false,
-      androidDownloadId: null,
       notificationPermission: perm,
     });
-
-    const mapProgressToModal = (prog: VideoExportProgress) => {
-      setExportProgress(prog);
-      patchDownloadState({
-        phase:
-          prog.phase === 'audio'
-            ? 'preparing'
-            : prog.phase === 'uploading'
-              ? 'uploading'
-              : prog.phase === 'finalizing'
-                ? 'processing'
-                : 'recording',
-        percent: prog.percent,
-        currentSec: prog.currentSec,
-        totalSec: prog.totalSec,
-        completedSegments: prog.completedSegments,
-        totalSegments: prog.totalSegments,
-        uploadDoneBytes: prog.uploadDoneBytes,
-        uploadTotalBytes: prog.uploadTotalBytes,
-        encodePercent: prog.encodePercent,
-      });
-    };
-
-    rawRecordingRef.current = null;
+    downloadManager.setRawRecording(null);
 
     try {
       const preparedForExport =
@@ -1002,15 +1012,14 @@ export const UrduPoetryVideoStudio: React.FC = () => {
         prepared: preparedForExport,
         previewCanvas: canvasRef.current,
         signal: controller.signal,
-        onProgress: mapProgressToModal,
+        onProgress: (prog) => mapExportProgressRef.current(prog),
       });
-      rawRecordingRef.current = raw;
-      patchDownloadState({ rawFallbackAvailable: true });
+      downloadManager.setRawRecording(raw);
 
       const job = await uploadAndEncodePoetryVideo({
         raw,
         signal: controller.signal,
-        onProgress: mapProgressToModal,
+        onProgress: (prog) => mapExportProgressRef.current(prog),
       });
 
       patchDownloadState({
@@ -1018,23 +1027,16 @@ export const UrduPoetryVideoStudio: React.FC = () => {
         fileName: job.fileName,
         totalBytes: job.sizeBytes,
         phase: 'downloading',
+        processingSubstage: undefined,
         percent: 0,
+        supportsRange: job.supportsRange !== false,
       });
 
-      await runTransferForJob(job, activeVideo.id, videoTitle, controller);
-      rawRecordingRef.current = null;
-      patchDownloadState({ rawFallbackAvailable: false });
+      await downloadManager.runTransferForJob(job, activeVideo.id, videoTitle, controller);
     } catch (err) {
       if (controller.signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
-        rawRecordingRef.current = null;
-        patchDownloadState({ phase: 'cancelled', minimized: false, rawFallbackAvailable: false });
-        setExportNotice(
-          isUrdu
-            ? 'ویڈیو ڈاؤن لوڈ منسوخ کر دیا گیا۔'
-            : isHindi
-              ? 'वीडियो डाउनलोड रद्द कर दिया गया।'
-              : 'Video download cancelled.'
-        );
+        downloadManager.setRawRecording(null);
+        patchDownloadState({ phase: 'cancelled', minimized: false });
       } else {
         const code = err instanceof Error ? err.message : 'ERROR';
         const message = getDownloadErrorCopy(code);
@@ -1043,7 +1045,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
           errorCode: code,
           errorMessage: message,
           speedBytesPerSec: 0,
-          rawFallbackAvailable: Boolean(rawRecordingRef.current),
+          rawFallbackAvailable: Boolean(downloadManager.getRawRecording()),
           minimized: false,
         });
         setErrorMsg(message);
@@ -1051,8 +1053,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     } finally {
       setIsExporting(false);
       setExportProgress(null);
-      exportAbortRef.current = null;
-      downloadControllerRef.current = null;
+      downloadManager.releaseController();
       paintStaticPreview();
     }
   }, [
@@ -1064,216 +1065,19 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     isUrdu,
     isHindi,
     capturePreviewThumbnail,
+    downloadManager,
     getDownloadErrorCopy,
     patchDownloadState,
-    runTransferForJob,
+    paintStaticPreview,
+    teardownPlayback,
   ]);
+  handleExportVideoRef.current = handleExportVideo;
 
-  const handleRetryDownload = useCallback(async () => {
-    const snap = downloadStateRef.current;
-    // 1. Resume from 30-min Range-resumable server job if already encoded and valid
-    if (snap.job && snap.job.expiresAt > Date.now() + 5_000 && snap.errorCode !== 'DOWNLOAD_EXPIRED') {
-      const controller = new AbortController();
-      exportAbortRef.current = controller;
-      setIsExporting(true);
-      setErrorMsg(null);
-      patchDownloadState({
-        phase: 'downloading',
-        errorCode: null,
-        errorMessage: null,
-        attempt: 0,
-        retryInSec: 0,
-        minimized: false,
-      });
-      try {
-        await runTransferForJob(snap.job, snap.videoId || activeVideo.id, snap.title, controller);
-        rawRecordingRef.current = null;
-        patchDownloadState({ rawFallbackAvailable: false });
-      } catch (err) {
-        if (controller.signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
-          rawRecordingRef.current = null;
-          patchDownloadState({ phase: 'cancelled', minimized: false, rawFallbackAvailable: false });
-        } else {
-          const code = err instanceof Error ? err.message : 'DOWNLOAD_FAILED';
-          patchDownloadState({
-            phase: 'error',
-            errorCode: code,
-            errorMessage: getDownloadErrorCopy(code),
-            speedBytesPerSec: 0,
-            rawFallbackAvailable: Boolean(rawRecordingRef.current),
-            minimized: false,
-          });
-        }
-      } finally {
-        setIsExporting(false);
-        exportAbortRef.current = null;
-        downloadControllerRef.current = null;
-      }
-      return;
-    }
-
-    // 2. Retry directly from chunked upload + async 720p encode if rawBlob is still held
-    if (rawRecordingRef.current) {
-      const raw = rawRecordingRef.current;
-      const controller = new AbortController();
-      exportAbortRef.current = controller;
-      setIsExporting(true);
-      setErrorMsg(null);
-      patchDownloadState({
-        phase: 'uploading',
-        percent: 80,
-        uploadDoneBytes: 0,
-        uploadTotalBytes: raw.rawBlob.size,
-        encodePercent: 0,
-        errorCode: null,
-        errorMessage: null,
-        minimized: false,
-      });
-      try {
-        const job = await uploadAndEncodePoetryVideo({
-          raw,
-          signal: controller.signal,
-          onProgress: (prog) => {
-            setExportProgress(prog);
-            patchDownloadState({
-              phase: prog.phase === 'uploading' ? 'uploading' : 'processing',
-              percent: prog.percent,
-              uploadDoneBytes: prog.uploadDoneBytes,
-              uploadTotalBytes: prog.uploadTotalBytes,
-              encodePercent: prog.encodePercent,
-            });
-          },
-        });
-        patchDownloadState({
-          job,
-          fileName: job.fileName,
-          totalBytes: job.sizeBytes,
-          phase: 'downloading',
-          percent: 0,
-        });
-        await runTransferForJob(job, snap.videoId || activeVideo.id, snap.title, controller);
-        rawRecordingRef.current = null;
-        patchDownloadState({ rawFallbackAvailable: false });
-      } catch (err) {
-        if (controller.signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
-          rawRecordingRef.current = null;
-          patchDownloadState({ phase: 'cancelled', minimized: false, rawFallbackAvailable: false });
-        } else {
-          const code = err instanceof Error ? err.message : 'VIDEO_FINALIZE_FAILED';
-          patchDownloadState({
-            phase: 'error',
-            errorCode: code,
-            errorMessage: getDownloadErrorCopy(code),
-            speedBytesPerSec: 0,
-            rawFallbackAvailable: Boolean(rawRecordingRef.current),
-            minimized: false,
-          });
-        }
-      } finally {
-        setIsExporting(false);
-        setExportProgress(null);
-        exportAbortRef.current = null;
-        downloadControllerRef.current = null;
-      }
-      return;
-    }
-
-    // 3. Otherwise re-run full export cleanly
-    await handleExportVideo();
-  }, [activeVideo.id, getDownloadErrorCopy, handleExportVideo, patchDownloadState, runTransferForJob]);
-
-  const handleSaveRawFallback = useCallback(() => {
-    const raw = rawRecordingRef.current;
-    if (!raw) return;
-    const baseName = raw.fileName.replace(/\.[^.]+$/, '');
-    const fallbackName = `${baseName}.${raw.extension}`;
-    triggerBlobSave(raw.rawBlob, fallbackName);
-    setDownloadedIds((prev) => (prev.includes(activeVideo.id) ? prev : [activeVideo.id, ...prev]));
-    setErrorMsg(null);
-    rawRecordingRef.current = null;
-    patchDownloadState({
-      phase: 'complete',
-      percent: 100,
-      downloadedBytes: raw.rawBlob.size,
-      totalBytes: raw.rawBlob.size,
-      fileName: fallbackName,
-      rawFallbackAvailable: false,
-      savedLocally: true,
-      errorCode: null,
-      errorMessage: null,
-    });
-    setExportNotice(
-      isUrdu
-        ? `ریکارڈ شدہ ویڈیو محفوظ ہو گئی (${raw.extension.toUpperCase()})`
-        : isHindi
-          ? `रिकॉर्ड वीडियो सेव हो गई (${raw.extension.toUpperCase()})`
-          : `Recorded video saved (${raw.extension.toUpperCase()})`
-    );
-  }, [activeVideo.id, isUrdu, isHindi, patchDownloadState]);
-
-  const handleCancelExport = useCallback(() => {
-    if (exportAbortRef.current) {
-      exportAbortRef.current.abort();
-    }
-    const ctrl = downloadControllerRef.current;
-    if (ctrl) {
-      void ctrl.cancel();
-      downloadControllerRef.current = null;
-    }
-    const activeJobId = downloadStateRef.current.job?.jobId;
-    if (activeJobId) {
-      void clearVideoChunks(activeJobId);
-    }
-    rawRecordingRef.current = null;
-    patchDownloadState({ phase: 'cancelled', minimized: false, rawFallbackAvailable: false });
-    setIsExporting(false);
-    setExportProgress(null);
-  }, [patchDownloadState]);
-
-  const handleSaveAgain = useCallback(() => {
-    const job = downloadStateRef.current.job;
-    if (!job) return;
-    if (isAndroidNativeVideoBridgeAvailable() && window.MasjidAndroidBridge?.downloadVideo) {
-      const absUrl = new URL(job.downloadUrl, window.location.origin).toString();
-      window.MasjidAndroidBridge.downloadVideo(absUrl, job.fileName, 'video/mp4', downloadStateRef.current.title);
-      return;
-    }
-    triggerDirectUrlSave(job.downloadUrl, job.fileName);
-  }, []);
-
-  const handleCloseDownloadModal = useCallback(() => {
-    rawRecordingRef.current = null;
-    patchDownloadState({
-      phase: 'idle',
-      minimized: false,
-      errorCode: null,
-      errorMessage: null,
-      rawFallbackAvailable: false,
-    });
-  }, [patchDownloadState]);
-
-  // Keep online/offline status & Service Worker notification actions synced with the modal
-  useEffect(() => {
-    const onOnline = () => patchDownloadState({ isOnline: true });
-    const onOffline = () => patchDownloadState({ isOnline: false });
-    const onSwMessage = (event: MessageEvent) => {
-      const data = event.data;
-      if (!data || !data.type) return;
-      if (data.type === 'OPEN_VIDEO_DOWNLOAD') {
-        patchDownloadState({ minimized: false });
-      } else if (data.type === 'RETRY_VIDEO_DOWNLOAD') {
-        void handleRetryDownload();
-      }
-    };
-    window.addEventListener('online', onOnline);
-    window.addEventListener('offline', onOffline);
-    navigator.serviceWorker?.addEventListener('message', onSwMessage);
-    return () => {
-      window.removeEventListener('online', onOnline);
-      window.removeEventListener('offline', onOffline);
-      navigator.serviceWorker?.removeEventListener('message', onSwMessage);
-    };
-  }, [patchDownloadState, handleRetryDownload]);
+  const handleCancelExport = downloadManager.cancel;
+  const handleRetryDownload = downloadManager.retry;
+  const handleSaveAgain = downloadManager.saveAgain;
+  const handleSaveRawFallback = downloadManager.saveRawFallback;
+  const handleCloseDownloadModal = downloadManager.close;
 
   const toggleBookmark = (id: string) => {
     setBookmarks((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [id, ...prev]));
@@ -1609,7 +1413,10 @@ export const UrduPoetryVideoStudio: React.FC = () => {
               </button>
             </div>
 
-            {isExporting ? (
+            {isExporting ||
+            downloadState.phase === 'downloading' ||
+            downloadState.phase === 'retrying' ||
+            downloadState.phase === 'processing' ? (
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -1618,7 +1425,7 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                 >
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
                   <span>
-                    {downloadState.phase === 'processing' || downloadState.phase === 'saving'
+                    {downloadState.phase === 'processing'
                       ? isUrdu
                         ? 'پراسیس / محفوظ...'
                         : isHindi

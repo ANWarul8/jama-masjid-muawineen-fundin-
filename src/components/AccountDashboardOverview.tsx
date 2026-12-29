@@ -828,7 +828,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                               ? 'वर्तमान पासवर्ड *'
                               : 'Current Password *'}
                         </label>
-                        <div className="relative">
+                        <div className="relative" dir="ltr">
                           <input
                             type={showCurrentPass ? 'text' : 'password'}
                             required={!authProviderInfo.hasGoogleProvider}
@@ -837,7 +837,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                             value={currentPassword}
                             onChange={(e) => setCurrentPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full min-h-[44px] ps-3.5 pe-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
+                            className="w-full min-h-[44px] ps-3.5 pe-14 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
                           />
                           <button
                             type="button"
@@ -860,7 +860,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                               ? 'नया पासवर्ड (कम से कम 6 अक्षर) *'
                               : 'New Password (min 6 chars) *'}
                         </label>
-                        <div className="relative">
+                        <div className="relative" dir="ltr">
                           <input
                             type={showNewPass ? 'text' : 'password'}
                             required
@@ -870,7 +870,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                             value={newPassword}
                             onChange={(e) => setNewPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full min-h-[44px] ps-3.5 pe-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
+                            className="w-full min-h-[44px] ps-3.5 pe-14 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
                           />
                           <button
                             type="button"
@@ -1172,7 +1172,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                               ? 'वर्तमान पासवर्ड (सत्यापन हेतु) *'
                               : 'Current Login Password (for verification) *'}
                         </label>
-                        <div className="relative">
+                        <div className="relative" dir="ltr">
                           <input
                             type={showEmailCurrentPass ? 'text' : 'password'}
                             required={!authProviderInfo.hasGoogleProvider}
@@ -1181,7 +1181,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                             value={emailCurrentPassword}
                             onChange={(e) => setEmailCurrentPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full min-h-[44px] ps-3.5 pe-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
+                            className="w-full min-h-[44px] ps-3.5 pe-14 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
                           />
                           <button
                             type="button"
@@ -1234,7 +1234,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                         <label className="block text-xs font-bold text-slate-700">
                           {isUrdu ? 'نیا لاگ ان پاس ورڈ (کم از کم 6 حروف) *' : isHindi ? 'नया लॉगिन पासवर्ड (कम से कम 6 अक्षर) *' : 'New Login Password (min 6) *'}
                         </label>
-                        <div className="relative">
+                        <div className="relative" dir="ltr">
                           <input
                             type={showInstantNewPass ? 'text' : 'password'}
                             required
@@ -1244,7 +1244,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                             value={instantNewPassword}
                             onChange={(e) => setInstantNewPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full min-h-[44px] ps-3.5 pe-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
+                            className="w-full min-h-[44px] ps-3.5 pe-14 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
                           />
                           <button
                             type="button"
@@ -1387,7 +1387,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                               ? 'वर्तमान पासवर्ड (सत्यापन हेतु) *'
                               : 'Current Password (for verification) *'}
                         </label>
-                        <div className="relative">
+                        <div className="relative" dir="ltr">
                           <input
                             type={showEmailCurrentPass ? 'text' : 'password'}
                             required={!authProviderInfo.hasGoogleProvider}
@@ -1396,7 +1396,7 @@ export const AccountDashboardOverview: React.FC<AccountDashboardOverviewProps> =
                             value={emailCurrentPassword}
                             onChange={(e) => setEmailCurrentPassword(e.target.value)}
                             placeholder="••••••••"
-                            className="w-full min-h-[44px] ps-3.5 pe-11 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
+                            className="w-full min-h-[44px] ps-3.5 pe-14 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:outline-none focus:border-emerald-700"
                           />
                           <button
                             type="button"

@@ -1,56 +1,21 @@
 import type { FinalizedVideoJob } from './urduPoetryVideoEngine';
 import './apkConfig';
+import {
+  DOWNLOAD_BACKOFF_DELAYS_MS,
+  DOWNLOAD_CHUNK_SIZE_BYTES,
+  DOWNLOAD_MAX_RETRY_ATTEMPTS,
+  DOWNLOAD_STALL_TIMEOUT_MS,
+  FINALIZE_SAFETY_TIMEOUT_MS,
+  NOTIF_THROTTLE_MS,
+  NOTIF_THROTTLE_PERCENT,
+  type VideoDownloadPhase,
+  type VideoDownloadState,
+  type VideoDownloadTransport,
+} from './videoDownloadTypes';
+import { VideoChunkBuffer, clearVideoChunks } from './videoChunkBuffer';
 
-export type VideoDownloadPhase =
-  | 'idle'
-  | 'preparing'
-  | 'recording'
-  | 'uploading'
-  | 'processing'
-  | 'downloading'
-  | 'retrying'
-  | 'saving'
-  | 'complete'
-  | 'error'
-  | 'cancelled';
-
-export type VideoDownloadTransport = 'android' | 'background-fetch' | 'stream';
-
-export interface VideoDownloadState {
-  phase: VideoDownloadPhase;
-  transport: VideoDownloadTransport;
-  videoId: string;
-  title: string;
-  poetLabel: string;
-  aspect: '9:16' | '16:9';
-  previewDataUrl: string | null;
-  fileName: string;
-  job: FinalizedVideoJob | null;
-  /** 0..100 smooth overall progress for the current stage */
-  percent: number;
-  downloadedBytes: number;
-  totalBytes: number;
-  speedBytesPerSec: number;
-  uploadDoneBytes?: number;
-  uploadTotalBytes?: number;
-  encodePercent?: number;
-  rawFallbackAvailable?: boolean;
-  currentSec: number;
-  totalSec: number;
-  completedSegments: number;
-  totalSegments: number;
-  attempt: number;
-  maxAttempts: number;
-  retryInSec: number;
-  isOnline: boolean;
-  errorCode: string | null;
-  errorMessage: string | null;
-  minimized: boolean;
-  /** Keep downloadUrl ready for "Open / Save Again" while 30-min cache lasts */
-  savedLocally: boolean;
-  androidDownloadId: string | null;
-  notificationPermission: NotificationPermission | 'unsupported';
-}
+export type { VideoDownloadPhase, VideoDownloadState, VideoDownloadTransport };
+export { clearVideoChunks };
 
 interface BackgroundFetchRegistrationLike extends EventTarget {
   id: string;
@@ -80,160 +45,7 @@ declare global {
   }
 }
 
-const CHUNK_DB_NAME = 'muawineen-video-chunks-v1';
-const CHUNK_STORE_NAME = 'chunks';
-const META_STORE_NAME = 'meta';
 const VIDEO_BG_CACHE_NAME = 'muawineen-video-downloads-v1';
-const MAX_RETRY_ATTEMPTS = 3;
-const CHUNK_STALL_TIMEOUT_MS = 28_000;
-const RETRY_DELAYS_MS = [1500, 3000, 6000];
-
-interface StoredChunkRecord {
-  key: string;
-  jobId: string;
-  index: number;
-  bytes: ArrayBuffer;
-}
-
-interface StoredMetaRecord {
-  jobId: string;
-  downloadedBytes: number;
-  totalBytes: number;
-  chunkCount: number;
-  updatedAt: number;
-}
-
-function openChunkDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('IDB_UNAVAILABLE'));
-      return;
-    }
-    const req = indexedDB.open(CHUNK_DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(CHUNK_STORE_NAME)) {
-        const store = db.createObjectStore(CHUNK_STORE_NAME, { keyPath: 'key' });
-        store.createIndex('by_jobId', 'jobId', { unique: false });
-      }
-      if (!db.objectStoreNames.contains(META_STORE_NAME)) {
-        db.createObjectStore(META_STORE_NAME, { keyPath: 'jobId' });
-      }
-    };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error || new Error('IDB_OPEN_ERROR'));
-  });
-}
-
-async function putChunkToIdb(jobId: string, index: number, chunk: Uint8Array, totalBytes: number, downloadedBytes: number): Promise<void> {
-  try {
-    const db = await openChunkDb();
-    const copy = chunk.slice().buffer;
-    await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction([CHUNK_STORE_NAME, META_STORE_NAME], 'readwrite');
-      const chunkStore = tx.objectStore(CHUNK_STORE_NAME);
-      const metaStore = tx.objectStore(META_STORE_NAME);
-      const rec: StoredChunkRecord = {
-        key: `${jobId}:${String(index).padStart(8, '0')}`,
-        jobId,
-        index,
-        bytes: copy,
-      };
-      const meta: StoredMetaRecord = {
-        jobId,
-        downloadedBytes,
-        totalBytes,
-        chunkCount: index + 1,
-        updatedAt: Date.now(),
-      };
-      chunkStore.put(rec);
-      metaStore.put(meta);
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        reject(tx.error || new Error('IDB_WRITE_ERROR'));
-      };
-    });
-  } catch {
-    // Non-fatal fallback handled by caller memory tracker if IDB quota is unavailable
-  }
-}
-
-async function getChunkMetaFromIdb(jobId: string): Promise<StoredMetaRecord | null> {
-  try {
-    const db = await openChunkDb();
-    return await new Promise<StoredMetaRecord | null>((resolve) => {
-      const tx = db.transaction(META_STORE_NAME, 'readonly');
-      const req = tx.objectStore(META_STORE_NAME).get(jobId);
-      req.onsuccess = () => {
-        db.close();
-        resolve((req.result as StoredMetaRecord | undefined) || null);
-      };
-      req.onerror = () => {
-        db.close();
-        resolve(null);
-      };
-    });
-  } catch {
-    return null;
-  }
-}
-
-async function assembleBlobFromIdb(jobId: string, mimeType = 'video/mp4'): Promise<Blob | null> {
-  try {
-    const db = await openChunkDb();
-    const records = await new Promise<StoredChunkRecord[]>((resolve, reject) => {
-      const tx = db.transaction(CHUNK_STORE_NAME, 'readonly');
-      const idx = tx.objectStore(CHUNK_STORE_NAME).index('by_jobId');
-      const req = idx.getAll(IDBKeyRange.only(jobId));
-      req.onsuccess = () => {
-        db.close();
-        resolve((req.result as StoredChunkRecord[]) || []);
-      };
-      req.onerror = () => {
-        db.close();
-        reject(req.error || new Error('IDB_READ_ERROR'));
-      };
-    });
-    if (!records.length) return null;
-    records.sort((a, b) => a.index - b.index);
-    const parts: BlobPart[] = records.map((r) => new Uint8Array(r.bytes));
-    return new Blob(parts, { type: mimeType });
-  } catch {
-    return null;
-  }
-}
-
-export async function clearVideoChunks(jobId: string): Promise<void> {
-  if (!jobId) return;
-  try {
-    const db = await openChunkDb();
-    await new Promise<void>((resolve) => {
-      const tx = db.transaction([CHUNK_STORE_NAME, META_STORE_NAME], 'readwrite');
-      const chunkStore = tx.objectStore(CHUNK_STORE_NAME);
-      const idx = chunkStore.index('by_jobId');
-      const keysReq = idx.getAllKeys(IDBKeyRange.only(jobId));
-      keysReq.onsuccess = () => {
-        const keys = keysReq.result || [];
-        for (const k of keys) chunkStore.delete(k);
-        tx.objectStore(META_STORE_NAME).delete(jobId);
-      };
-      tx.oncomplete = () => {
-        db.close();
-        resolve();
-      };
-      tx.onerror = () => {
-        db.close();
-        resolve();
-      };
-    });
-  } catch {
-    // ignore cleanup failure
-  }
-}
 
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0.0 MB';
@@ -269,7 +81,7 @@ export function triggerBlobSave(blob: Blob, fileName: string): void {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  // Keep URL alive 60s so Android download managers finish saving full MP4 files
+  // Keep URL alive 60s so mobile browsers & download managers finish writing the full MP4
   window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 
@@ -308,9 +120,11 @@ async function getActiveServiceWorkerRegistration(): Promise<ServiceWorkerRegist
   }
 }
 
+export type DownloadNotifStatus = 'downloading' | 'processing' | 'complete' | 'error' | 'cancelled';
+
 export async function sendDownloadNotification(payload: {
   id: string;
-  status: 'downloading' | 'complete' | 'error';
+  status: DownloadNotifStatus;
   title: string;
   body: string;
   fileName: string;
@@ -323,13 +137,14 @@ export async function sendDownloadNotification(payload: {
       return;
     }
     if (reg && typeof reg.showNotification === 'function') {
+      const silent = payload.status === 'downloading' || payload.status === 'processing';
       const notifOpts: NotificationOptions & { renotify?: boolean } = {
         body: payload.body,
         icon: '/pwa-192x192.png',
         badge: '/pwa-192x192.png',
         tag: `video-dl-${payload.id}`,
-        silent: payload.status === 'downloading',
-        renotify: payload.status !== 'downloading',
+        silent,
+        renotify: !silent,
       };
       await reg.showNotification(payload.title, notifOpts);
       return;
@@ -342,7 +157,7 @@ export async function sendDownloadNotification(payload: {
       });
     }
   } catch {
-    // Non-fatal: notifications are enhancement only
+    // Non-fatal: notifications enhance background visibility only
   }
 }
 
@@ -358,9 +173,189 @@ export async function closeDownloadNotification(id: string): Promise<void> {
   }
 }
 
+/** Throttles live progress notifications to at most every 5% step or 1s elapsed. */
+class ProgressNotificationThrottler {
+  private lastWallMs = 0;
+  private lastPercent = -NOTIF_THROTTLE_PERCENT;
+  private readonly jobId: string;
+  private readonly fileName: string;
+
+  constructor(jobId: string, fileName: string) {
+    this.jobId = jobId;
+    this.fileName = fileName;
+  }
+
+  emitProgress(percent: number, downloadedBytes: number, totalBytes: number, speedBytesPerSec: number): void {
+    const now = performance.now();
+    const hitTime = now - this.lastWallMs >= NOTIF_THROTTLE_MS;
+    const hitStep = percent >= this.lastPercent + NOTIF_THROTTLE_PERCENT;
+    if (!hitTime && !hitStep) return;
+
+    this.lastWallMs = now;
+    this.lastPercent = percent;
+    void sendDownloadNotification({
+      id: this.jobId,
+      status: 'downloading',
+      title: `Downloading Video · ${percent}%`,
+      body: `${formatBytes(downloadedBytes)} / ${formatBytes(totalBytes)} · ${formatSpeed(speedBytesPerSec)}`,
+      fileName: this.fileName,
+    });
+  }
+
+  emitProcessing(title: string): void {
+    this.lastWallMs = performance.now();
+    void sendDownloadNotification({
+      id: this.jobId,
+      status: 'processing',
+      title: 'Processing / Saving Video...',
+      body: `Assembling ${title} on your device...`,
+      fileName: this.fileName,
+    });
+  }
+
+  emitComplete(title: string, totalBytes: number): void {
+    void sendDownloadNotification({
+      id: this.jobId,
+      status: 'complete',
+      title: 'Download Complete – Tap to open',
+      body: `${title} (${formatBytes(totalBytes)})`,
+      fileName: this.fileName,
+    });
+  }
+
+  emitError(body = 'Connection interrupted. Tap Retry to resume your 9:16 video.'): void {
+    void sendDownloadNotification({
+      id: this.jobId,
+      status: 'error',
+      title: 'Video Download Failed',
+      body,
+      fileName: this.fileName,
+    });
+  }
+
+  emitCancelled(title: string): void {
+    void sendDownloadNotification({
+      id: this.jobId,
+      status: 'cancelled',
+      title: 'Download Canceled',
+      body: `${title} was canceled and temporary chunks were cleared.`,
+      fileName: this.fileName,
+    });
+  }
+}
+
 function toAbsoluteUrl(relativeOrAbsolute: string): string {
   if (/^https?:\/\//i.test(relativeOrAbsolute)) return relativeOrAbsolute;
   return new URL(relativeOrAbsolute, window.location.origin).toString();
+}
+
+function parseContentRangeTotal(header: string | null): number {
+  if (!header) return 0;
+  const match = /\/(\d+)$/.exec(header.trim());
+  return match ? Number(match[1]) : 0;
+}
+
+function isRetryableHttpStatus(status: number): boolean {
+  return status === 408 || status === 425 || status === 429 || (status >= 500 && status <= 599);
+}
+
+async function waitWithAbortAndOnline(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) throw new Error('CANCELLED');
+  await new Promise<void>((resolve, reject) => {
+    let done = false;
+    const finish = (err?: Error) => {
+      if (done) return;
+      done = true;
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      window.removeEventListener('online', onOnline);
+      if (err) reject(err);
+      else resolve();
+    };
+    const onAbort = () => finish(new Error('CANCELLED'));
+    const onOnline = () => finish();
+    const timer = window.setTimeout(() => finish(), ms);
+    signal.addEventListener('abort', onAbort, { once: true });
+    window.addEventListener('online', onOnline, { once: true });
+  });
+}
+
+async function withSafetyTimeout<T>(
+  work: () => Promise<T>,
+  timeoutMs: number,
+  timeoutCode: string,
+  signal: AbortSignal
+): Promise<T> {
+  if (signal.aborted) throw new Error('CANCELLED');
+  return await new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const finish = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', onAbort);
+      fn();
+    };
+    const onAbort = () => finish(() => reject(new Error('CANCELLED')));
+    const timer = window.setTimeout(() => finish(() => reject(new Error(timeoutCode))), timeoutMs);
+    signal.addEventListener('abort', onAbort, { once: true });
+    work().then(
+      (res) => finish(() => resolve(res)),
+      (err) => finish(() => reject(err))
+    );
+  });
+}
+
+/** Reads an entire response body stream into a Uint8Array while enforcing a 10s zero-byte stall timeout. */
+async function readStreamWithStallTimeout(options: {
+  resp: Response;
+  chunkAbort: AbortController;
+  resetStallTimer: () => void;
+  signal: AbortSignal;
+  onBytes: (delta: number, chunkSoFar: number) => void;
+}): Promise<Uint8Array> {
+  const { resp, resetStallTimer, signal, onBytes } = options;
+  if (!resp.body) {
+    resetStallTimer();
+    const ab = await resp.arrayBuffer();
+    const bytes = new Uint8Array(ab);
+    onBytes(bytes.byteLength, bytes.byteLength);
+    return bytes;
+  }
+
+  const reader = resp.body.getReader();
+  const parts: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      resetStallTimer();
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (signal.aborted) {
+        await reader.cancel().catch(() => {});
+        throw new Error('CANCELLED');
+      }
+      if (!value || value.byteLength === 0) continue;
+      parts.push(value);
+      total += value.byteLength;
+      onBytes(value.byteLength, total);
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {
+      // ignore if already released
+    }
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    merged.set(part, offset);
+    offset += part.byteLength;
+  }
+  return merged;
 }
 
 export interface StartResilientDownloadOptions {
@@ -368,6 +363,8 @@ export interface StartResilientDownloadOptions {
   title: string;
   onUpdate: (patch: Partial<VideoDownloadState>) => void;
   signal: AbortSignal;
+  /** Chunk size in bytes for Range buffering (default 1 MB, clamped 256 KB–2 MB). */
+  chunkSizeBytes?: number;
 }
 
 export interface ActiveDownloadController {
@@ -378,16 +375,22 @@ export interface ActiveDownloadController {
 
 /**
  * Starts the best available background-safe download transport for a finalized
- * 9:16 video job:
- *   1. Native Android APK DownloadManager bridge (when running in APK WebView)
+ * 9:16 MP4 job:
+ *   1. Native Android APK DownloadManager bridge (when running inside WebView wrapper)
  *   2. Service Worker Background Fetch API (when supported by PWA browser)
- *   3. Chunked Streaming Fetch + ReadableStream + IndexedDB buffer + HTTP Range resume
+ *   3. Fixed 1–2 MB Range-chunked Fetch + IndexedDB buffer (Blob parts fallback)
+ *      with 10s stall timeout and 5-retry exponential backoff (1s, 2s, 4s, 8s, 16s).
  */
 export function startResilientVideoDownload(
   options: StartResilientDownloadOptions
 ): ActiveDownloadController {
   const { job, title, onUpdate, signal } = options;
+  const chunkSizeBytes = Math.max(
+    256 * 1024,
+    Math.min(2 * 1024 * 1024, options.chunkSizeBytes ?? DOWNLOAD_CHUNK_SIZE_BYTES)
+  );
   const absoluteUrl = toAbsoluteUrl(job.downloadUrl);
+  const notifier = new ProgressNotificationThrottler(job.jobId, job.fileName);
 
   // ── 1. NATIVE ANDROID DOWNLOAD MANAGER BRIDGE ──
   if (isAndroidNativeVideoBridgeAvailable()) {
@@ -415,10 +418,12 @@ export function startResilientVideoDownload(
           onUpdate({
             transport: 'android',
             phase: 'downloading',
+            processingSubstage: undefined,
             androidDownloadId,
             downloadedBytes: 0,
             totalBytes: job.sizeBytes,
             percent: 0,
+            maxAttempts: DOWNLOAD_MAX_RETRY_ATTEMPTS,
           });
 
           let lastBytes = 0;
@@ -433,6 +438,7 @@ export function startResilientVideoDownload(
               }
             }
             cleanupAndroid?.();
+            notifier.emitCancelled(title);
             reject(new Error('CANCELLED'));
           };
           signal.addEventListener('abort', onAbort, { once: true });
@@ -446,7 +452,6 @@ export function startResilientVideoDownload(
                 downloadedBytes?: number;
                 totalBytes?: number;
                 reason?: number;
-                isFinal?: boolean;
               };
               if (ev.downloadId !== androidDownloadId) {
                 prevHandler?.(payloadJson);
@@ -462,49 +467,46 @@ export function startResilientVideoDownload(
                 lastTime = now;
               }
 
-              const pct = total > 0 ? Math.min(99, Math.round((downloaded / total) * 100)) : 0;
+              const pct = total > 0 ? Math.min(99, Math.floor((downloaded / total) * 100)) : 0;
 
               if (ev.status === 'complete') {
                 cleanupAndroid?.();
                 onUpdate({
                   phase: 'complete',
+                  processingSubstage: undefined,
                   percent: 100,
                   downloadedBytes: total,
                   totalBytes: total,
                   speedBytesPerSec: 0,
                   savedLocally: true,
                 });
-                void sendDownloadNotification({
-                  id: job.jobId,
-                  status: 'complete',
-                  title: 'Download Complete – Tap to open',
-                  body: `${title} (${formatBytes(total)})`,
-                  fileName: job.fileName,
-                });
+                notifier.emitComplete(title, total);
                 resolve({ savedLocally: true, transport: 'android' });
                 return;
               }
 
               if (ev.status === 'error') {
                 cleanupAndroid?.();
-                void sendDownloadNotification({
-                  id: job.jobId,
-                  status: 'error',
-                  title: 'Video Download Interrupted',
-                  body: `Error ${ev.reason || ''}. Tap to retry.`.trim(),
-                  fileName: job.fileName,
-                });
+                notifier.emitError(`Error ${ev.reason || ''}. Tap Retry to resume.`.trim());
                 reject(new Error('ANDROID_DOWNLOAD_FAILED'));
                 return;
               }
 
+              // Strictly stay in 'downloading' (0-99%) until 100% of bytes are received
+              const allBytesReceived = total > 0 && downloaded >= total;
               onUpdate({
-                phase: pct >= 94 ? 'saving' : 'downloading',
-                percent: pct,
+                phase: allBytesReceived ? 'processing' : 'downloading',
+                processingSubstage: allBytesReceived ? 'assembling' : undefined,
+                percent: allBytesReceived ? 100 : pct,
                 downloadedBytes: downloaded,
                 totalBytes: total,
-                speedBytesPerSec: speed,
+                speedBytesPerSec: allBytesReceived ? 0 : speed,
               });
+              if (allBytesReceived) {
+                notifier.emitProcessing(title);
+              } else {
+                notifier.emitProgress(pct, downloaded, total, speed);
+              }
             } catch {
               // ignore malformed event
             }
@@ -534,12 +536,13 @@ export function startResilientVideoDownload(
           }
         }
         cleanupAndroid?.();
+        notifier.emitCancelled(title);
       },
       promise,
     };
   }
 
-  // ── 2. SERVICE WORKER BACKGROUND FETCH (with automatic fallback to Streaming) ──
+  // ── 2. SERVICE WORKER BACKGROUND FETCH (graceful fallback to fixed-chunk Range download) ──
   let activeBgReg: BackgroundFetchRegistrationLike | null = null;
   const runStreamOrBgFetch = async (): Promise<{
     savedLocally: boolean;
@@ -562,9 +565,11 @@ export function startResilientVideoDownload(
         onUpdate({
           transport: 'background-fetch',
           phase: 'downloading',
+          processingSubstage: undefined,
           downloadedBytes: 0,
           totalBytes: job.sizeBytes,
           percent: 0,
+          maxAttempts: DOWNLOAD_MAX_RETRY_ATTEMPTS,
         });
 
         return await new Promise<{ savedLocally: boolean; transport: VideoDownloadTransport }>(
@@ -590,14 +595,17 @@ export function startResilientVideoDownload(
                 lastBytes = downloaded;
                 lastTime = now;
               }
-              const pct = total > 0 ? Math.min(99, Math.round((downloaded / total) * 100)) : 0;
+              const pct = total > 0 ? Math.min(99, Math.floor((downloaded / total) * 100)) : 0;
+              // Never switch to 'processing' before 100% arrives
               onUpdate({
-                phase: pct >= 94 ? 'saving' : 'downloading',
+                phase: 'downloading',
+                processingSubstage: undefined,
                 percent: pct,
                 downloadedBytes: downloaded,
                 totalBytes: total,
                 speedBytesPerSec: speed,
               });
+              notifier.emitProgress(pct, downloaded, total, speed);
             };
 
             const onSwMessage = async (event: MessageEvent) => {
@@ -608,34 +616,45 @@ export function startResilientVideoDownload(
                 settled = true;
                 cleanup();
                 onUpdate({
-                  phase: 'saving',
-                  percent: 98,
-                  downloadedBytes: job.sizeBytes,
-                  totalBytes: job.sizeBytes,
-                  speedBytesPerSec: 0,
-                });
-                try {
-                  const cache = await caches.open(data.cacheName || VIDEO_BG_CACHE_NAME);
-                  const cachedResp = await cache.match(absoluteUrl);
-                  if (cachedResp) {
-                    const blob = await cachedResp.blob();
-                    triggerBlobSave(blob, job.fileName);
-                    await cache.delete(absoluteUrl).catch(() => {});
-                  } else {
-                    triggerDirectUrlSave(absoluteUrl, job.fileName);
-                  }
-                } catch {
-                  triggerDirectUrlSave(absoluteUrl, job.fileName);
-                }
-                onUpdate({
-                  phase: 'complete',
+                  phase: 'processing',
+                  processingSubstage: 'assembling',
                   percent: 100,
                   downloadedBytes: job.sizeBytes,
                   totalBytes: job.sizeBytes,
                   speedBytesPerSec: 0,
-                  savedLocally: true,
                 });
-                resolve({ savedLocally: true, transport: 'background-fetch' });
+                notifier.emitProcessing(title);
+                try {
+                  await withSafetyTimeout(
+                    async () => {
+                      const cache = await caches.open(data.cacheName || VIDEO_BG_CACHE_NAME);
+                      const cachedResp = await cache.match(absoluteUrl);
+                      if (cachedResp) {
+                        const blob = await cachedResp.blob();
+                        triggerBlobSave(blob, job.fileName);
+                        await cache.delete(absoluteUrl).catch(() => {});
+                      } else {
+                        triggerDirectUrlSave(absoluteUrl, job.fileName);
+                      }
+                    },
+                    FINALIZE_SAFETY_TIMEOUT_MS,
+                    'FINALIZE_SAFETY_TIMEOUT',
+                    signal
+                  );
+                  onUpdate({
+                    phase: 'complete',
+                    processingSubstage: undefined,
+                    percent: 100,
+                    downloadedBytes: job.sizeBytes,
+                    totalBytes: job.sizeBytes,
+                    speedBytesPerSec: 0,
+                    savedLocally: true,
+                  });
+                  notifier.emitComplete(title, job.sizeBytes);
+                  resolve({ savedLocally: true, transport: 'background-fetch' });
+                } catch (err) {
+                  reject(err instanceof Error ? err : new Error('FINALIZE_SAFETY_TIMEOUT'));
+                }
                 return;
               }
 
@@ -649,6 +668,7 @@ export function startResilientVideoDownload(
               if (data.type === 'VIDEO_BG_FETCH_ABORT') {
                 settled = true;
                 cleanup();
+                notifier.emitCancelled(title);
                 reject(new Error('CANCELLED'));
               }
             };
@@ -658,6 +678,7 @@ export function startResilientVideoDownload(
               settled = true;
               cleanup();
               void reg.abort().catch(() => {});
+              notifier.emitCancelled(title);
               reject(new Error('CANCELLED'));
             };
 
@@ -670,13 +691,21 @@ export function startResilientVideoDownload(
         if (signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
           throw new Error('CANCELLED');
         }
-        // Gracefully fall through to chunked streaming with Range resume
         activeBgReg = null;
+        // Fall through cleanly to fixed-chunk Range streaming
       }
     }
 
-    // ── 3. STREAMING FETCH + READABLESTREAM + IDB CHUNKS + RANGE AUTO-RETRY ──
-    return await runChunkedStreamingDownload({ job, title, absoluteUrl, onUpdate, signal });
+    // ── 3. FIXED 1–2 MB RANGE-CHUNKED BUFFER + INDEXEDDB + 5-RETRY EXPONENTIAL BACKOFF ──
+    return await runFixedChunkRangeDownload({
+      job,
+      title,
+      absoluteUrl,
+      chunkSizeBytes,
+      notifier,
+      onUpdate,
+      signal,
+    });
   };
 
   return {
@@ -687,349 +716,445 @@ export function startResilientVideoDownload(
         activeBgReg = null;
       }
       await clearVideoChunks(job.jobId);
-      await closeDownloadNotification(job.jobId);
+      notifier.emitCancelled(title);
     },
     promise: runStreamOrBgFetch(),
   };
 }
 
-async function waitWithAbortAndOnline(ms: number, signal: AbortSignal): Promise<void> {
-  if (signal.aborted) throw new Error('CANCELLED');
-  await new Promise<void>((resolve, reject) => {
-    let done = false;
-    const finish = (err?: Error) => {
-      if (done) return;
-      done = true;
-      window.clearTimeout(timer);
-      signal.removeEventListener('abort', onAbort);
-      window.removeEventListener('online', onOnline);
-      if (err) reject(err);
-      else resolve();
-    };
-    const onAbort = () => finish(new Error('CANCELLED'));
-    const onOnline = () => finish();
-    const timer = window.setTimeout(() => finish(), ms);
-    signal.addEventListener('abort', onAbort, { once: true });
-    window.addEventListener('online', onOnline, { once: true });
-  });
-}
-
-async function runChunkedStreamingDownload(options: {
+/**
+ * Deterministic fixed-size (1–2 MB) HTTP Range chunk downloader.
+ * - Tracks exact bytesReceived, totalBytes, and completedChunkIndices in IndexedDB (Blob fallback).
+ * - Uses 10s zero-byte stall timeout per chunk.
+ * - Retries failed chunks up to 5 times with exponential backoff (1s, 2s, 4s, 8s, 16s).
+ * - Gracefully falls back when a server does not support Range/206 responses.
+ * - Transitions out of 'downloading' (0–99%) to 'processing' ONLY after 100% of bytes are received.
+ */
+async function runFixedChunkRangeDownload(options: {
   job: FinalizedVideoJob;
   title: string;
   absoluteUrl: string;
+  chunkSizeBytes: number;
+  notifier: ProgressNotificationThrottler;
   onUpdate: (patch: Partial<VideoDownloadState>) => void;
   signal: AbortSignal;
 }): Promise<{ savedLocally: boolean; transport: VideoDownloadTransport }> {
-  const { job, title, absoluteUrl, onUpdate, signal } = options;
+  const { job, title, absoluteUrl, chunkSizeBytes, notifier, onUpdate, signal } = options;
 
-  onUpdate({
-    transport: 'stream',
-    phase: 'downloading',
-    downloadedBytes: 0,
-    totalBytes: job.sizeBytes,
-    attempt: 0,
-    maxAttempts: MAX_RETRY_ATTEMPTS,
-  });
+  const buffer = new VideoChunkBuffer(job.jobId, job.sizeBytes, chunkSizeBytes);
+  await buffer.restore();
 
-  // Check if any chunks were already cached for a resumable retry
-  const existingMeta = await getChunkMetaFromIdb(job.jobId);
-  let downloadedBytes = existingMeta && existingMeta.downloadedBytes < job.sizeBytes ? existingMeta.downloadedBytes : 0;
-  let chunkIndex = existingMeta && downloadedBytes > 0 ? existingMeta.chunkCount : 0;
-  let totalBytes = job.sizeBytes;
-  // In-memory backup only used when IndexedDB is unavailable (e.g., strict private mode)
-  let fallbackChunks: BlobPart[] | null = null;
+  let totalBytes = buffer.totalBytes > 0 ? buffer.totalBytes : Math.max(0, job.sizeBytes);
+  let supportsRange = job.supportsRange !== false;
+  let currentSpeed = 0;
+  let speedWindowBytes = 0;
+  let speedWindowStart = performance.now();
 
-  let lastNotifWall = 0;
-  let lastNotifPct = -1;
+  const emitDownloadProgress = (liveBytesOverride?: number) => {
+    const bytes = Math.min(
+      totalBytes > 0 ? totalBytes : Number.MAX_SAFE_INTEGER,
+      Math.max(buffer.bytesReceived, liveBytesOverride ?? buffer.bytesReceived)
+    );
+    const pct = totalBytes > 0 ? Math.min(99, Math.floor((bytes / totalBytes) * 100)) : 0;
+    const totalChunks = totalBytes > 0 ? Math.ceil(totalBytes / chunkSizeBytes) : 0;
+    onUpdate({
+      phase: 'downloading',
+      processingSubstage: undefined,
+      transport: 'stream',
+      storageMode: buffer.storageMode,
+      percent: pct,
+      downloadedBytes: bytes,
+      totalBytes: Math.max(totalBytes, bytes),
+      chunkSizeBytes,
+      completedChunks: buffer.completedCount,
+      totalChunks,
+      completedChunkIndices: buffer.completedChunkIndices,
+      supportsRange,
+      speedBytesPerSec: currentSpeed,
+      maxAttempts: DOWNLOAD_MAX_RETRY_ATTEMPTS,
+    });
+    notifier.emitProgress(pct, bytes, Math.max(totalBytes, bytes), currentSpeed);
+  };
 
-  for (let attempt = 0; attempt <= MAX_RETRY_ATTEMPTS; attempt += 1) {
-    if (signal.aborted) {
-      await clearVideoChunks(job.jobId);
-      throw new Error('CANCELLED');
+  const trackSpeed = (delta: number) => {
+    speedWindowBytes += delta;
+    const now = performance.now();
+    if (now - speedWindowStart >= 500) {
+      currentSpeed = speedWindowBytes / ((now - speedWindowStart) / 1000);
+      speedWindowBytes = 0;
+      speedWindowStart = now;
     }
+  };
 
-    if (attempt > 0) {
-      const delayMs = RETRY_DELAYS_MS[Math.min(attempt - 1, RETRY_DELAYS_MS.length - 1)];
-      let remainingSec = Math.max(1, Math.ceil(delayMs / 1000));
-      onUpdate({
-        phase: 'retrying',
-        attempt,
-        retryInSec: remainingSec,
-        speedBytesPerSec: 0,
-        isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
-      });
+  emitDownloadProgress();
 
-      const countdown = window.setInterval(() => {
-        remainingSec = Math.max(0, remainingSec - 1);
-        onUpdate({ retryInSec: remainingSec });
-      }, 1000);
+  const fetchSingleFallbackStream = async (): Promise<void> => {
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt <= DOWNLOAD_MAX_RETRY_ATTEMPTS; attempt += 1) {
+      if (signal.aborted) throw new Error('CANCELLED');
+      if (attempt > 0) {
+        const delayMs =
+          DOWNLOAD_BACKOFF_DELAYS_MS[Math.min(attempt - 1, DOWNLOAD_BACKOFF_DELAYS_MS.length - 1)];
+        await waitBackoffWithCountdown(delayMs, attempt, signal, onUpdate);
+      }
+
+      const reqAbort = new AbortController();
+      let stallTimer: number | null = null;
+      const resetStallTimer = () => {
+        if (stallTimer !== null) window.clearTimeout(stallTimer);
+        stallTimer = window.setTimeout(() => {
+          reqAbort.abort(new Error('STALL_TIMEOUT'));
+        }, DOWNLOAD_STALL_TIMEOUT_MS);
+      };
+      const onParentAbort = () => reqAbort.abort(new Error('CANCELLED'));
+      signal.addEventListener('abort', onParentAbort, { once: true });
+
       try {
-        await waitWithAbortAndOnline(delayMs, signal);
-      } finally {
-        window.clearInterval(countdown);
-      }
-
-      if (typeof navigator !== 'undefined' && !navigator.onLine) {
-        onUpdate({ isOnline: false });
-        if (attempt === MAX_RETRY_ATTEMPTS) {
-          throw new Error('OFFLINE');
-        }
-        continue;
-      }
-      onUpdate({ phase: 'downloading', retryInSec: 0, isOnline: true });
-    }
-
-    const chunkAbort = new AbortController();
-    let stallTimer: number | null = null;
-    const resetStallTimer = () => {
-      if (stallTimer !== null) window.clearTimeout(stallTimer);
-      stallTimer = window.setTimeout(() => {
-        chunkAbort.abort(new Error('STALL_TIMEOUT'));
-      }, CHUNK_STALL_TIMEOUT_MS);
-    };
-    const onParentAbort = () => chunkAbort.abort(new Error('CANCELLED'));
-    signal.addEventListener('abort', onParentAbort, { once: true });
-
-    try {
-      const headers: Record<string, string> = {};
-      if (downloadedBytes > 0 && job.supportsRange) {
-        headers.Range = `bytes=${downloadedBytes}-`;
-      }
-
-      resetStallTimer();
-      const resp = await fetch(absoluteUrl, {
-        method: 'GET',
-        headers,
-        cache: 'no-store',
-        signal: chunkAbort.signal,
-      });
-
-      if (resp.status === 404 || resp.status === 410) {
-        await clearVideoChunks(job.jobId);
-        throw new Error('DOWNLOAD_EXPIRED');
-      }
-      if (resp.status === 416) {
-        // Range past end or stale partial buffer: clear and restart cleanly once
-        await clearVideoChunks(job.jobId);
-        downloadedBytes = 0;
-        chunkIndex = 0;
-        fallbackChunks = null;
-        continue;
-      }
-      if (!resp.ok) {
-        throw new Error(`HTTP_${resp.status}`);
-      }
-
-      if (resp.status === 200 && downloadedBytes > 0) {
-        // Server returned full file instead of 206 partial content; reset buffer cleanly
-        await clearVideoChunks(job.jobId);
-        downloadedBytes = 0;
-        chunkIndex = 0;
-        fallbackChunks = null;
-      }
-
-      const contentLength = Number(resp.headers.get('content-length') || 0);
-      if (resp.status === 200 && contentLength > 0) {
-        totalBytes = contentLength;
-      } else if (resp.status === 206) {
-        const rangeHeader = resp.headers.get('content-range') || '';
-        const totalMatch = /\/(\d+)$/.exec(rangeHeader);
-        if (totalMatch) {
-          totalBytes = Number(totalMatch[1]);
-        }
-      }
-
-      if (!resp.body) {
-        // Fallback when ReadableStream is unavailable
-        const blob = await resp.blob();
-        onUpdate({
-          phase: 'saving',
-          percent: 97,
-          downloadedBytes: blob.size,
-          totalBytes: blob.size,
-          speedBytesPerSec: 0,
+        await buffer.reset();
+        resetStallTimer();
+        const resp = await fetch(absoluteUrl, {
+          method: 'GET',
+          cache: 'no-store',
+          signal: reqAbort.signal,
         });
-        triggerBlobSave(blob, job.fileName);
-        await clearVideoChunks(job.jobId);
-        onUpdate({
-          phase: 'complete',
-          percent: 100,
-          downloadedBytes: blob.size,
-          totalBytes: blob.size,
-          speedBytesPerSec: 0,
-          savedLocally: true,
-        });
-        void sendDownloadNotification({
-          id: job.jobId,
-          status: 'complete',
-          title: 'Download Complete – Tap to open',
-          body: `${title} (${formatBytes(blob.size)})`,
-          fileName: job.fileName,
-        });
-        return { savedLocally: true, transport: 'stream' };
-      }
-
-      const reader = resp.body.getReader();
-      let speedWindowBytes = 0;
-      let speedWindowStart = performance.now();
-      let lastUiUpdate = 0;
-      let currentSpeed = 0;
-      let pendingBatchParts: Uint8Array[] = [];
-      let pendingBatchLen = 0;
-      const FLUSH_BATCH_BYTES = 512 * 1024; // 512 KB chunk writes keep IDB super fast
-
-      const flushPendingBatch = async () => {
-        if (pendingBatchLen === 0) return;
-        const merged = new Uint8Array(pendingBatchLen);
-        let offset = 0;
-        for (const p of pendingBatchParts) {
-          merged.set(p, offset);
-          offset += p.byteLength;
+        if (resp.status === 404 || resp.status === 410) {
+          throw new Error('DOWNLOAD_EXPIRED');
         }
-        pendingBatchParts = [];
-        pendingBatchLen = 0;
+        if (!resp.ok) {
+          if (!isRetryableHttpStatus(resp.status)) {
+            throw new Error(`HTTP_${resp.status}`);
+          }
+          throw new Error(`RETRYABLE_HTTP_${resp.status}`);
+        }
+        const cl = Number(resp.headers.get('content-length') || 0);
+        if (cl > 0) {
+          totalBytes = cl;
+          buffer.totalBytes = cl;
+        }
+        const reader = resp.body ? resp.body.getReader() : null;
+        if (!reader) {
+          const allBytes = new Uint8Array(await resp.arrayBuffer());
+          totalBytes = allBytes.byteLength;
+          buffer.totalBytes = totalBytes;
+          await buffer.writeChunk(0, allBytes, 0, Math.max(0, totalBytes - 1));
+          emitDownloadProgress();
+          return;
+        }
 
-        if (fallbackChunks) {
-          fallbackChunks.push(merged);
-        } else {
+        let partBuf: Uint8Array[] = [];
+        let partLen = 0;
+        let idx = 0;
+        let streamOffset = 0;
+
+        const flushPart = async () => {
+          if (partLen === 0) return;
+          const merged = new Uint8Array(partLen);
+          let off = 0;
+          for (const p of partBuf) {
+            merged.set(p, off);
+            off += p.byteLength;
+          }
+          partBuf = [];
+          partLen = 0;
+          await buffer.writeChunk(idx, merged, streamOffset, streamOffset + merged.byteLength - 1);
+          streamOffset += merged.byteLength;
+          idx += 1;
+          emitDownloadProgress();
+        };
+
+        try {
+          while (true) {
+            resetStallTimer();
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (signal.aborted) {
+              await reader.cancel().catch(() => {});
+              throw new Error('CANCELLED');
+            }
+            if (!value || value.byteLength === 0) continue;
+            partBuf.push(value);
+            partLen += value.byteLength;
+            trackSpeed(value.byteLength);
+            if (partLen >= chunkSizeBytes) {
+              await flushPart();
+            } else {
+              emitDownloadProgress(streamOffset + partLen);
+            }
+          }
+          await flushPart();
+        } finally {
           try {
-            await putChunkToIdb(job.jobId, chunkIndex, merged, totalBytes, downloadedBytes);
+            reader.releaseLock();
           } catch {
-            fallbackChunks = [merged];
+            // ignore
           }
         }
-        chunkIndex += 1;
-      };
-
-      while (true) {
-        resetStallTimer();
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (signal.aborted) {
-          await reader.cancel().catch(() => {});
+        if (totalBytes <= 0) {
+          totalBytes = buffer.bytesReceived;
+          buffer.totalBytes = totalBytes;
+        }
+        return;
+      } catch (err) {
+        if (signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
           throw new Error('CANCELLED');
         }
-        if (!value || value.byteLength === 0) continue;
+        lastError = err instanceof Error ? err : new Error('DOWNLOAD_FAILED');
+        if (lastError.message === 'DOWNLOAD_EXPIRED' || lastError.message.startsWith('HTTP_')) {
+          throw lastError;
+        }
+        if (attempt === DOWNLOAD_MAX_RETRY_ATTEMPTS) throw lastError;
+      } finally {
+        if (stallTimer !== null) window.clearTimeout(stallTimer);
+        signal.removeEventListener('abort', onParentAbort);
+      }
+    }
+    throw lastError || new Error('DOWNLOAD_FAILED');
+  };
 
-        downloadedBytes += value.byteLength;
-        speedWindowBytes += value.byteLength;
-        pendingBatchParts.push(value);
-        pendingBatchLen += value.byteLength;
+  try {
+    // Unknown total size or Range unsupported → graceful single-stream chunked fallback
+    if (totalBytes <= 0 || !supportsRange) {
+      await fetchSingleFallbackStream();
+    } else {
+      const totalChunks = Math.ceil(totalBytes / chunkSizeBytes);
+      let chunkIndex = 0;
 
-        if (pendingBatchLen >= FLUSH_BATCH_BYTES) {
-          await flushPendingBatch();
+      while (chunkIndex < totalChunks) {
+        if (signal.aborted) throw new Error('CANCELLED');
+        if (buffer.hasChunk(chunkIndex)) {
+          chunkIndex += 1;
+          continue;
         }
 
-        const now = performance.now();
-        if (now - speedWindowStart >= 600) {
-          currentSpeed = speedWindowBytes / ((now - speedWindowStart) / 1000);
-          speedWindowBytes = 0;
-          speedWindowStart = now;
-        }
+        const startByte = chunkIndex * chunkSizeBytes;
+        const endByte = Math.min(totalBytes - 1, startByte + chunkSizeBytes - 1);
+        let chunkSucceeded = false;
+        let switchedToFullStream = false;
 
-        if (now - lastUiUpdate >= 160) {
-          lastUiUpdate = now;
-          const pct =
-            totalBytes > 0 ? Math.min(96, Math.round((downloadedBytes / totalBytes) * 100)) : 50;
-          onUpdate({
-            phase: pct >= 94 ? 'saving' : 'downloading',
-            percent: pct,
-            downloadedBytes,
-            totalBytes: Math.max(totalBytes, downloadedBytes),
-            speedBytesPerSec: currentSpeed,
-          });
+        for (let attempt = 0; attempt <= DOWNLOAD_MAX_RETRY_ATTEMPTS; attempt += 1) {
+          if (signal.aborted) throw new Error('CANCELLED');
+          if (attempt > 0) {
+            const delayMs =
+              DOWNLOAD_BACKOFF_DELAYS_MS[Math.min(attempt - 1, DOWNLOAD_BACKOFF_DELAYS_MS.length - 1)];
+            await waitBackoffWithCountdown(delayMs, attempt, signal, onUpdate);
+            if (typeof navigator !== 'undefined' && !navigator.onLine) {
+              onUpdate({ isOnline: false });
+              if (attempt === DOWNLOAD_MAX_RETRY_ATTEMPTS) {
+                throw new Error('OFFLINE');
+              }
+              continue;
+            }
+            onUpdate({ phase: 'downloading', retryInSec: 0, isOnline: true });
+          }
 
-          // Throttled live background notification (at most every 2s or +10%)
-          if (now - lastNotifWall >= 2000 && pct >= lastNotifPct + 8) {
-            lastNotifWall = now;
-            lastNotifPct = pct;
-            void sendDownloadNotification({
-              id: job.jobId,
-              status: 'downloading',
-              title: `Downloading Video · ${pct}%`,
-              body: `${formatBytes(downloadedBytes)} / ${formatBytes(totalBytes)} · ${formatSpeed(currentSpeed)}`,
-              fileName: job.fileName,
+          const chunkAbort = new AbortController();
+          let stallTimer: number | null = null;
+          const resetStallTimer = () => {
+            if (stallTimer !== null) window.clearTimeout(stallTimer);
+            stallTimer = window.setTimeout(() => {
+              chunkAbort.abort(new Error('STALL_TIMEOUT'));
+            }, DOWNLOAD_STALL_TIMEOUT_MS);
+          };
+          const onParentAbort = () => chunkAbort.abort(new Error('CANCELLED'));
+          signal.addEventListener('abort', onParentAbort, { once: true });
+
+          try {
+            resetStallTimer();
+            const resp = await fetch(absoluteUrl, {
+              method: 'GET',
+              headers: {
+                Range: `bytes=${startByte}-${endByte}`,
+              },
+              cache: 'no-store',
+              signal: chunkAbort.signal,
             });
+
+            if (resp.status === 404 || resp.status === 410) {
+              throw new Error('DOWNLOAD_EXPIRED');
+            }
+            if (resp.status === 416) {
+              // Stale range metadata: reset cleanly and restart via fallback stream
+              supportsRange = false;
+              await fetchSingleFallbackStream();
+              switchedToFullStream = true;
+              break;
+            }
+            if (!resp.ok) {
+              if (!isRetryableHttpStatus(resp.status)) {
+                throw new Error(`HTTP_${resp.status}`);
+              }
+              throw new Error(`RETRYABLE_HTTP_${resp.status}`);
+            }
+
+            const acceptRanges = (resp.headers.get('accept-ranges') || '').toLowerCase();
+            if (resp.status === 200 || (resp.status !== 206 && !acceptRanges.includes('bytes'))) {
+              // Server ignored Range header (no 206 Partial Content); read the full stream cleanly once
+              supportsRange = false;
+              await buffer.reset();
+              const cl = Number(resp.headers.get('content-length') || 0);
+              if (cl > 0) {
+                totalBytes = cl;
+                buffer.totalBytes = cl;
+              }
+              const fullBytes = await readStreamWithStallTimeout({
+                resp,
+                chunkAbort,
+                resetStallTimer,
+                signal,
+                onBytes: (delta, soFar) => {
+                  trackSpeed(delta);
+                  emitDownloadProgress(soFar);
+                },
+              });
+              totalBytes = fullBytes.byteLength;
+              buffer.totalBytes = totalBytes;
+              for (let off = 0, i = 0; off < fullBytes.byteLength; off += chunkSizeBytes, i += 1) {
+                const slice = fullBytes.subarray(off, Math.min(off + chunkSizeBytes, fullBytes.byteLength));
+                await buffer.writeChunk(i, slice, off, off + slice.byteLength - 1);
+              }
+              switchedToFullStream = true;
+              break;
+            }
+
+            const rangeTotal = parseContentRangeTotal(resp.headers.get('content-range'));
+            if (rangeTotal > 0 && rangeTotal !== totalBytes) {
+              totalBytes = rangeTotal;
+              buffer.totalBytes = rangeTotal;
+            }
+
+            const baseReceived = buffer.bytesReceived;
+            const chunkBytes = await readStreamWithStallTimeout({
+              resp,
+              chunkAbort,
+              resetStallTimer,
+              signal,
+              onBytes: (delta, chunkSoFar) => {
+                trackSpeed(delta);
+                emitDownloadProgress(baseReceived + chunkSoFar);
+              },
+            });
+
+            if (chunkBytes.byteLength === 0) {
+              throw new Error('EMPTY_CHUNK');
+            }
+
+            await buffer.writeChunk(chunkIndex, chunkBytes, startByte, startByte + chunkBytes.byteLength - 1);
+            emitDownloadProgress();
+            chunkSucceeded = true;
+            break;
+          } catch (err) {
+            if (signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
+              throw new Error('CANCELLED');
+            }
+            const errObj = err instanceof Error ? err : new Error('DOWNLOAD_FAILED');
+            if (errObj.message === 'DOWNLOAD_EXPIRED' || errObj.message.startsWith('HTTP_')) {
+              throw errObj;
+            }
+            if (attempt === DOWNLOAD_MAX_RETRY_ATTEMPTS) {
+              throw errObj;
+            }
+          } finally {
+            if (stallTimer !== null) window.clearTimeout(stallTimer);
+            signal.removeEventListener('abort', onParentAbort);
           }
         }
+
+        if (switchedToFullStream) break;
+        if (!chunkSucceeded) throw new Error('DOWNLOAD_FAILED');
+        chunkIndex += 1;
       }
-
-      await flushPendingBatch();
-
-      // Distinct client-side assembly/saving state (prevents perceived 94% freeze)
-      onUpdate({
-        phase: 'saving',
-        percent: 98,
-        downloadedBytes,
-        totalBytes: Math.max(totalBytes, downloadedBytes),
-        speedBytesPerSec: 0,
-      });
-
-      // Yield briefly so the spinner animates smoothly before Blob assembly
-      await new Promise((resolve) => window.setTimeout(resolve, 60));
-
-      let finalBlob: Blob | null = null;
-      const bufferedFallback = fallbackChunks as BlobPart[] | null;
-      if (bufferedFallback && bufferedFallback.length > 0) {
-        finalBlob = new Blob(bufferedFallback, { type: 'video/mp4' });
-        fallbackChunks = null;
-      } else {
-        finalBlob = await assembleBlobFromIdb(job.jobId, 'video/mp4');
-      }
-
-      if (finalBlob && finalBlob.size >= 1024) {
-        triggerBlobSave(finalBlob, job.fileName);
-        finalBlob = null;
-      } else {
-        triggerDirectUrlSave(absoluteUrl, job.fileName);
-      }
-
-      // Immediately purge temporary IndexedDB chunks to free mobile storage/RAM
-      await clearVideoChunks(job.jobId);
-
-      onUpdate({
-        phase: 'complete',
-        percent: 100,
-        downloadedBytes: Math.max(downloadedBytes, totalBytes),
-        totalBytes: Math.max(downloadedBytes, totalBytes),
-        speedBytesPerSec: 0,
-        savedLocally: true,
-      });
-
-      void sendDownloadNotification({
-        id: job.jobId,
-        status: 'complete',
-        title: 'Download Complete – Tap to open',
-        body: `${title} (${formatBytes(Math.max(downloadedBytes, totalBytes))})`,
-        fileName: job.fileName,
-      });
-
-      return { savedLocally: true, transport: 'stream' };
-    } catch (err) {
-      if (signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
-        await clearVideoChunks(job.jobId);
-        await closeDownloadNotification(job.jobId);
-        throw new Error('CANCELLED');
-      }
-      if (err instanceof Error && err.message === 'DOWNLOAD_EXPIRED') {
-        throw err;
-      }
-      if (attempt === MAX_RETRY_ATTEMPTS) {
-        void sendDownloadNotification({
-          id: job.jobId,
-          status: 'error',
-          title: 'Video Download Failed',
-          body: 'Connection interrupted. Tap Retry to resume your 9:16 video.',
-          fileName: job.fileName,
-        });
-        throw err instanceof Error ? err : new Error('DOWNLOAD_FAILED');
-      }
-    } finally {
-      if (stallTimer !== null) window.clearTimeout(stallTimer);
-      signal.removeEventListener('abort', onParentAbort);
     }
-  }
 
-  throw new Error('DOWNLOAD_FAILED');
+    // ── 100% BYTES RECEIVED -> STRICT TRANSITION TO "Processing / Saving Video..." ──
+    const finalByteCount = Math.max(buffer.bytesReceived, totalBytes);
+    onUpdate({
+      phase: 'processing',
+      processingSubstage: 'assembling',
+      percent: 100,
+      downloadedBytes: finalByteCount,
+      totalBytes: finalByteCount,
+      completedChunks: buffer.completedCount,
+      totalChunks: buffer.totalChunks,
+      completedChunkIndices: buffer.completedChunkIndices,
+      speedBytesPerSec: 0,
+      retryInSec: 0,
+    });
+    notifier.emitProcessing(title);
+
+    // Yield one frame so the indeterminate gold spinner paints cleanly before Blob assembly
+    await new Promise((resolve) => window.setTimeout(resolve, 40));
+
+    await withSafetyTimeout(
+      async () => {
+        const finalBlob = await buffer.assembleBlob('video/mp4');
+        if (finalBlob && finalBlob.size >= 1024) {
+          triggerBlobSave(finalBlob, job.fileName);
+        } else {
+          triggerDirectUrlSave(absoluteUrl, job.fileName);
+        }
+      },
+      FINALIZE_SAFETY_TIMEOUT_MS,
+      'FINALIZE_SAFETY_TIMEOUT',
+      signal
+    );
+
+    // Immediately purge temporary IndexedDB & memory buffers
+    await buffer.dispose();
+
+    onUpdate({
+      phase: 'complete',
+      processingSubstage: undefined,
+      percent: 100,
+      downloadedBytes: finalByteCount,
+      totalBytes: finalByteCount,
+      speedBytesPerSec: 0,
+      savedLocally: true,
+    });
+    notifier.emitComplete(title, finalByteCount);
+
+    return { savedLocally: true, transport: 'stream' };
+  } catch (err) {
+    if (signal.aborted || (err instanceof Error && err.message === 'CANCELLED')) {
+      await buffer.dispose();
+      notifier.emitCancelled(title);
+      throw new Error('CANCELLED');
+    }
+    const code = err instanceof Error ? err.message : 'DOWNLOAD_FAILED';
+    if (code === 'DOWNLOAD_EXPIRED') {
+      await buffer.dispose();
+    }
+    notifier.emitError(
+      code === 'FINALIZE_SAFETY_TIMEOUT'
+        ? 'Saving the video timed out. Tap Retry or save the recorded file directly.'
+        : 'Connection interrupted. Tap Retry to resume your 9:16 video.'
+    );
+    throw err instanceof Error ? err : new Error('DOWNLOAD_FAILED');
+  }
+}
+
+async function waitBackoffWithCountdown(
+  delayMs: number,
+  attempt: number,
+  signal: AbortSignal,
+  onUpdate: (patch: Partial<VideoDownloadState>) => void
+): Promise<void> {
+  let remainingSec = Math.max(1, Math.ceil(delayMs / 1000));
+  onUpdate({
+    phase: 'retrying',
+    attempt,
+    maxAttempts: DOWNLOAD_MAX_RETRY_ATTEMPTS,
+    retryInSec: remainingSec,
+    speedBytesPerSec: 0,
+    isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  });
+
+  const countdown = window.setInterval(() => {
+    remainingSec = Math.max(0, remainingSec - 1);
+    onUpdate({ retryInSec: remainingSec });
+  }, 1000);
+  try {
+    await waitWithAbortAndOnline(delayMs, signal);
+  } finally {
+    window.clearInterval(countdown);
+  }
 }

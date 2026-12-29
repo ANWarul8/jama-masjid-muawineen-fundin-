@@ -293,7 +293,7 @@ export const KhazanchiLoginModal: React.FC<KhazanchiLoginModalProps> = ({
               <label className="block text-xs font-bold text-slate-700 mb-1">
                 {language === 'ur' ? 'پاس ورڈ' : language === 'hi' ? 'पासवर्ड' : 'Password'} *
               </label>
-              <div className="relative">
+              <div className="relative" dir="ltr">
                 <input
                   type={showPassword ? 'text' : 'password'}
                   required
@@ -302,13 +302,22 @@ export const KhazanchiLoginModal: React.FC<KhazanchiLoginModalProps> = ({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full min-h-[46px] bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600 pe-11"
+                  className="w-full min-h-[46px] bg-slate-50 border border-slate-300 rounded-xl ps-3.5 pe-14 py-2.5 text-sm font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute end-1.5 top-1/2 -translate-y-1/2 min-h-[38px] min-w-[38px] flex items-center justify-center text-slate-400 hover:text-slate-700 rounded-lg transition-colors cursor-pointer"
-                  title={showPassword ? 'Hide password' : 'Show password'}
+                  className="absolute end-1.5 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] flex items-center justify-center text-slate-500 hover:text-slate-800 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                  aria-label={
+                    showPassword
+                      ? language === 'ur' ? 'پاس ورڈ چھپائیں' : language === 'hi' ? 'पासवर्ड छुपाएं' : 'Hide password'
+                      : language === 'ur' ? 'پاس ورڈ دیکھیں' : language === 'hi' ? 'पासवर्ड देखें' : 'Show password'
+                  }
+                  title={
+                    showPassword
+                      ? language === 'ur' ? 'پاس ورڈ چھپائیں' : language === 'hi' ? 'पासवर्ड छुपाएं' : 'Hide password'
+                      : language === 'ur' ? 'پاس ورڈ دیکھیں' : language === 'hi' ? 'पासवर्ड देखें' : 'Show password'
+                  }
                   tabIndex={-1}
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}

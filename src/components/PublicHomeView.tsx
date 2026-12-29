@@ -1067,15 +1067,16 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                       <label className="block text-xs font-bold text-slate-700 mb-1">
                         {isUrdu ? 'پاس ورڈ' : isHindi ? 'पासवर्ड' : 'Password'} *
                       </label>
-                      <div className="relative">
+                      <div className="relative" dir="ltr">
                         <input
                           type={showLoginPass ? 'text' : 'password'}
+                          dir="ltr"
                           required
                           autoComplete="current-password"
                           value={loginPass}
                           onChange={(e) => setLoginPass(e.target.value)}
                           placeholder="••••••"
-                          className="w-full min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl ps-3.5 pe-10 py-2 text-sm font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                          className="w-full min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl ps-3.5 pe-14 py-2 text-sm font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
                         />
                         <button
                           type="button"
@@ -1287,15 +1288,16 @@ export const PublicHomeView: React.FC<PublicHomeViewProps> = ({
                     <label className="block text-xs font-bold text-slate-700 mb-1">
                       {isUrdu ? 'صدر ماسٹر پاس ورڈ (کم از کم 4 حروف)' : isHindi ? 'सदर मास्टर पासवर्ड (कम से कम 4 अक्षर)' : 'Sadar Master Password (min 4 chars)'} *
                     </label>
-                    <div className="relative">
+                    <div className="relative" dir="ltr">
                       <input
                         type={showRegPass ? 'text' : 'password'}
+                        dir="ltr"
                         required
                         minLength={4}
                         value={regSadarPass}
                         onChange={(e) => setRegSadarPass(e.target.value)}
                         placeholder="••••••"
-                        className="w-full min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl ps-3.5 pe-10 py-2 text-sm font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                        className="w-full min-h-[44px] bg-slate-50 border border-slate-300 rounded-xl ps-3.5 pe-14 py-2 text-sm font-semibold text-slate-900 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-600"
                       />
                       <button
                         type="button"

@@ -423,9 +423,10 @@ export const MemberPinAdminCard: React.FC<MemberPinAdminCardProps> = ({ compact 
                   ? `नया ${pinLength} अंकों का पिन`
                   : `New ${pinLength}-Digit PIN`}
             </label>
-            <div className="relative">
+            <div className="relative" dir="ltr">
               <input
                 type={showNewPin ? 'text' : 'password'}
+                dir="ltr"
                 inputMode="numeric"
                 pattern="[0-9]*"
                 autoComplete="new-password"
@@ -437,7 +438,7 @@ export const MemberPinAdminCard: React.FC<MemberPinAdminCardProps> = ({ compact 
                   setFeedback(null);
                 }}
                 placeholder={pinLength === 6 ? '• • • • • •' : '• • • •'}
-                className="w-full min-h-[44px] ps-3.5 pe-11 py-2.5 rounded-xl border border-slate-300 bg-white font-mono tabular-nums text-base font-bold tracking-[0.28em] text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:border-emerald-600"
+                className="w-full min-h-[44px] ps-3.5 pe-14 py-2.5 rounded-xl border border-slate-300 bg-white font-mono tabular-nums text-base font-bold tracking-[0.28em] text-slate-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:border-emerald-600"
               />
               <button
                 type="button"
@@ -459,9 +460,10 @@ export const MemberPinAdminCard: React.FC<MemberPinAdminCardProps> = ({ compact 
                   ? 'नए पिन की पुष्टि करें'
                   : 'Confirm New PIN'}
             </label>
-            <div className="relative">
+            <div className="relative" dir="ltr">
               <input
                 type={showConfirmPin ? 'text' : 'password'}
+                dir="ltr"
                 inputMode="numeric"
                 pattern="[0-9]*"
                 autoComplete="new-password"
@@ -472,7 +474,7 @@ export const MemberPinAdminCard: React.FC<MemberPinAdminCardProps> = ({ compact 
                   setFeedback(null);
                 }}
                 placeholder={pinLength === 6 ? '• • • • • •' : '• • • •'}
-                className={`w-full min-h-[44px] ps-3.5 pe-11 py-2.5 rounded-xl border bg-white font-mono tabular-nums text-base font-bold tracking-[0.28em] text-slate-900 focus-visible:outline-none focus-visible:ring-2 ${
+                className={`w-full min-h-[44px] ps-3.5 pe-14 py-2.5 rounded-xl border bg-white font-mono tabular-nums text-base font-bold tracking-[0.28em] text-slate-900 focus-visible:outline-none focus-visible:ring-2 ${
                   hasMismatch
                     ? 'border-rose-400 focus-visible:ring-rose-500'
                     : 'border-slate-300 focus-visible:ring-emerald-600 focus-visible:border-emerald-600'

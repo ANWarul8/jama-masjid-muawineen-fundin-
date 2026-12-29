@@ -1298,10 +1298,11 @@ export const LoginMoreView: React.FC<LoginMoreViewProps> = ({
                         <label className="text-xs font-bold text-slate-700 block mb-1">
                           {isUrdu ? 'پاس ورڈ' : language === 'hi' ? 'पासवर्ड' : 'Role Password'}
                         </label>
-                        <div className="relative">
+                        <div className="relative" dir="ltr">
                           <Lock className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2" />
                           <input
                             type={showRolePass ? 'text' : 'password'}
+                            dir="ltr"
                             required
                             autoComplete="current-password"
                             value={roleLoginPass}
@@ -1310,7 +1311,7 @@ export const LoginMoreView: React.FC<LoginMoreViewProps> = ({
                               setAuthError(null);
                             }}
                             placeholder="••••••••"
-                            className="w-full min-h-[46px] ps-10 pe-11 py-2 rounded-xl border border-slate-300 font-mono text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                            className="w-full min-h-[46px] ps-10 pe-14 py-2 rounded-xl border border-slate-300 font-mono text-sm font-bold focus:outline-none focus:ring-2 focus:ring-emerald-500"
                           />
                           <button
                             type="button"
