@@ -10,6 +10,7 @@ import {
   setDoc,
 } from 'firebase/firestore';
 import {
+  AlertTriangle,
   ExternalLink,
   ImagePlus,
   Loader2,
@@ -24,6 +25,7 @@ import {
   User,
   Users,
   Volume2,
+  WifiOff,
   X,
 } from 'lucide-react';
 import { useMosque } from '../context/MosqueContext';
@@ -35,6 +37,15 @@ import {
   stopPrayerVoice,
   VoicePlaybackStatus,
 } from '../lib/prayerFazilat';
+import {
+  fetchLiveUrduNews,
+  getUrduNewsErrorMessage,
+  loadPersistedUrduNews,
+  sanitizeSafeHttpsUrl,
+  type UrduNewsErrorKind,
+  type UrduNewsItem,
+  type UrduNewsSourceMode,
+} from '../lib/urduNewsClient';
 
 type HubSubTab = 'posts' | 'news';
 type PostFilter = 'all' | 'mine';
@@ -53,24 +64,6 @@ interface CommunityPostRecord {
   createdAtMs: number;
 }
 
-interface UrduNewsItem {
-  id: string;
-  title: string;
-  summary: string;
-  link: string;
-  source: string;
-  publishedAt: string;
-  imageUrl?: string;
-}
-
-interface UrduNewsResponse {
-  ok: boolean;
-  fetchedAt?: string;
-  sources?: Array<string | { id?: string; name?: string }>;
-  items?: UrduNewsItem[];
-  articles?: UrduNewsItem[];
-}
-
 interface CommunityNewsHubViewProps {
   onOpenShopping?: () => void;
 }
@@ -78,47 +71,6 @@ interface CommunityNewsHubViewProps {
 const AUTHOR_ID_STORAGE_KEY = 'community_author_id_v1';
 const AUTHOR_NAME_STORAGE_KEY = 'community_author_name_v1';
 const HIDDEN_POSTS_STORAGE_KEY = 'community_hidden_posts_v1';
-const URDU_NEWS_CLIENT_CACHE_KEY = 'urdu_news_feed_cache_v1';
-const URDU_NEWS_CLIENT_CACHE_TTL_MS = 10 * 60 * 1000;
-
-interface CachedUrduNewsPayload {
-  cachedAtMs: number;
-  fetchedAt: string;
-  sources: string[];
-  items: UrduNewsItem[];
-}
-
-function loadCachedUrduNews(): CachedUrduNewsPayload | null {
-  try {
-    const raw = sessionStorage.getItem(URDU_NEWS_CLIENT_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<CachedUrduNewsPayload>;
-    if (
-      typeof parsed.cachedAtMs === 'number' &&
-      Date.now() - parsed.cachedAtMs < URDU_NEWS_CLIENT_CACHE_TTL_MS &&
-      Array.isArray(parsed.items) &&
-      parsed.items.length > 0
-    ) {
-      return {
-        cachedAtMs: parsed.cachedAtMs,
-        fetchedAt: parsed.fetchedAt || new Date(parsed.cachedAtMs).toISOString(),
-        sources: Array.isArray(parsed.sources) ? parsed.sources.filter((s) => typeof s === 'string') : [],
-        items: parsed.items,
-      };
-    }
-  } catch {
-    // ignore storage errors
-  }
-  return null;
-}
-
-function saveCachedUrduNews(payload: CachedUrduNewsPayload): void {
-  try {
-    sessionStorage.setItem(URDU_NEWS_CLIENT_CACHE_KEY, JSON.stringify(payload));
-  } catch {
-    // ignore storage quota errors
-  }
-}
 
 function getOrCreateLocalAuthorId(): string {
   try {
@@ -287,13 +239,21 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
   const [hiddenPostIds, setHiddenPostIds] = useState<string[]>(loadHiddenPostIds);
   const [lightboxImage, setLightboxImage] = useState<{ url: string; author: string; caption: string } | null>(null);
 
-  // Automated Urdu News state (pre-hydrated from 10-min client cache to prevent repeated searches)
-  const initialCachedNews = useMemo(() => loadCachedUrduNews(), []);
+  // Automated Urdu News state (pre-hydrated from persistent localStorage cache so reloads never blank out)
+  const initialCachedNews = useMemo(() => loadPersistedUrduNews(), []);
   const [newsItems, setNewsItems] = useState<UrduNewsItem[]>(() => initialCachedNews?.items || []);
   const [newsSources, setNewsSources] = useState<string[]>(() => initialCachedNews?.sources || []);
   const [selectedNewsSource, setSelectedNewsSource] = useState<string>('ALL');
   const [loadingNews, setLoadingNews] = useState<boolean>(false);
+  const [newsRetryAttempt, setNewsRetryAttempt] = useState<number>(0);
   const [newsError, setNewsError] = useState<string | null>(null);
+  const [newsErrorKind, setNewsErrorKind] = useState<UrduNewsErrorKind | null>(null);
+  const [newsIsStale, setNewsIsStale] = useState<boolean>(
+    () => Boolean(initialCachedNews && !initialCachedNews.isFresh)
+  );
+  const [newsSourceMode, setNewsSourceMode] = useState<UrduNewsSourceMode | null>(
+    () => initialCachedNews?.sourceMode || null
+  );
   const [newsFetchedAt, setNewsFetchedAt] = useState<string | null>(
     () => initialCachedNews?.fetchedAt || null
   );
@@ -303,7 +263,7 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
   const [speakingStatus, setSpeakingStatus] = useState<VoicePlaybackStatus>('idle');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const hasAttemptedNewsFetchRef = useRef<boolean>(Boolean(initialCachedNews));
+  const hasAttemptedNewsFetchRef = useRef<boolean>(Boolean(initialCachedNews?.isFresh));
   const isFetchingNewsRef = useRef<boolean>(false);
 
   useEffect(() => {
@@ -391,80 +351,63 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
     return () => unsub();
   }, []);
 
-  // Fetch live Automated Urdu News from /api/urdu-news (single deduplicated call, zero infinite loops)
-  const fetchUrduNews = useCallback(async (forceRefresh = false) => {
-    if (isFetchingNewsRef.current) return;
-    isFetchingNewsRef.current = true;
-    hasAttemptedNewsFetchRef.current = true;
-    setLoadingNews(true);
-    setNewsError(null);
-    try {
-      const url = forceRefresh ? '/api/urdu-news?refresh=1' : '/api/urdu-news';
-      const res = await fetch(url);
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
-      }
-      const data = (await res.json()) as UrduNewsResponse;
-      const resolvedItems = Array.isArray(data.items)
-        ? data.items
-        : Array.isArray(data.articles)
-          ? data.articles
-          : [];
-      const resolvedSources = Array.isArray(data.sources)
-        ? data.sources
-            .map((s) => (typeof s === 'string' ? s : typeof s?.name === 'string' ? s.name : ''))
-            .filter(Boolean)
-        : Array.from(new Set(resolvedItems.map((it) => it.source).filter(Boolean)));
+  // Multi-tier Live Urdu News loader: /api/urdu-news (with timeout & backoff retry) -> HTTPS mirror -> localStorage cache
+  const fetchUrduNews = useCallback(
+    async (forceRefresh = false) => {
+      if (isFetchingNewsRef.current) return;
+      isFetchingNewsRef.current = true;
+      hasAttemptedNewsFetchRef.current = true;
+      setLoadingNews(true);
+      setNewsRetryAttempt(0);
+      setNewsError(null);
+      setNewsErrorKind(null);
 
-      if (data.ok && resolvedItems.length > 0) {
-        const fetchedAt = data.fetchedAt || new Date().toISOString();
-        setNewsItems(resolvedItems);
-        setNewsSources(resolvedSources);
-        setNewsFetchedAt(fetchedAt);
-        saveCachedUrduNews({
-          cachedAtMs: Date.now(),
-          fetchedAt,
-          sources: resolvedSources,
-          items: resolvedItems,
+      try {
+        const outcome = await fetchLiveUrduNews({
+          forceRefresh,
+          onRetryAttempt: (attempt) => {
+            setNewsRetryAttempt(attempt);
+          },
         });
-      } else if (data.ok) {
-        setNewsItems([]);
-        setNewsSources(resolvedSources);
-        setNewsError(
-          isUrdu
-            ? 'اس وقت کوئی تازہ خبر دستیاب نہیں، تھوڑی دیر بعد ریفریش کریں۔'
-            : isHindi
-              ? 'इस समय कोई ताज़ा ख़बर उपलब्ध नहीं है, कृपया थोड़ी देर बाद रिफ्रेश करें।'
-              : 'No headlines returned right now. Tap Refresh to try again.'
-        );
-      } else {
-        setNewsError(
-          isUrdu
-            ? 'اس وقت اردو خبریں لوڈ نہیں ہو سکیں، دوبارہ کوشش کریں۔'
-            : isHindi
-              ? 'अभी उर्दू न्यूज़ लोड नहीं हो सकी, कृपया रिफ्रेश करें।'
-              : 'Could not load Urdu news right now. Please retry.'
-        );
+
+        if (outcome.ok && outcome.items.length > 0) {
+          setNewsItems(outcome.items);
+          setNewsSources(outcome.sources);
+          setNewsFetchedAt(outcome.fetchedAt);
+          setNewsIsStale(outcome.stale);
+          setNewsSourceMode(outcome.sourceMode);
+          if (outcome.errorKind) {
+            setNewsErrorKind(outcome.errorKind);
+            setNewsError(getUrduNewsErrorMessage(outcome.errorKind, language, outcome.httpStatus));
+          } else {
+            setNewsErrorKind(null);
+            setNewsError(null);
+          }
+        } else {
+          setNewsIsStale(false);
+          setNewsSourceMode(null);
+          setNewsErrorKind(outcome.errorKind || 'network');
+          setNewsError(
+            getUrduNewsErrorMessage(outcome.errorKind || 'network', language, outcome.httpStatus)
+          );
+        }
+      } catch {
+        setNewsErrorKind('network');
+        setNewsError(getUrduNewsErrorMessage('network', language));
+      } finally {
+        isFetchingNewsRef.current = false;
+        setLoadingNews(false);
+        setNewsRetryAttempt(0);
       }
-    } catch {
-      setNewsError(
-        isUrdu
-          ? 'انٹرنیٹ یا نیوز فیڈ سے رابطہ نہیں ہو سکا۔'
-          : isHindi
-            ? 'इंटरनेट या न्यूज़ फ़ीड से संपर्क नहीं हो सका।'
-            : 'Unable to reach live Urdu news feeds.'
-      );
-    } finally {
-      isFetchingNewsRef.current = false;
-      setLoadingNews(false);
-    }
-  }, [isHindi, isUrdu]);
+    },
+    [language]
+  );
 
   useEffect(() => {
-    if (subTab === 'news' && !hasAttemptedNewsFetchRef.current && newsItems.length === 0) {
+    if (subTab === 'news' && !hasAttemptedNewsFetchRef.current) {
       void fetchUrduNews(false);
     }
-  }, [subTab, newsItems.length, fetchUrduNews]);
+  }, [subTab, fetchUrduNews]);
 
   const isMyPost = useCallback(
     (post: CommunityPostRecord) => {
@@ -1192,7 +1135,42 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
             </button>
           </div>
 
-          {newsFetchedAt && !loadingNews && (
+          {/* Non-blocking status strip when serving saved/offline cache or HTTPS backup mirror */}
+          {(newsIsStale || newsSourceMode === 'mirror') && newsItems.length > 0 && (
+            <div className="rounded-2xl bg-amber-50 border border-amber-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-amber-900">
+              <div className="flex items-center gap-2 text-xs font-bold">
+                {newsErrorKind === 'offline' ? (
+                  <WifiOff className="w-4 h-4 shrink-0 text-amber-700" />
+                ) : (
+                  <AlertTriangle className="w-4 h-4 shrink-0 text-amber-700" />
+                )}
+                <span>
+                  {newsSourceMode === 'mirror'
+                    ? isUrdu
+                      ? 'بیک اپ HTTPS فیڈ سے تازہ خبریں دکھائی جا رہی ہیں'
+                      : isHindi
+                        ? 'बैकअप HTTPS फ़ीड से ताज़ा ख़बरें दिखाई जा रही हैं'
+                        : 'Showing live headlines via backup HTTPS mirror'
+                    : isUrdu
+                      ? `آخری محفوظ خبریں دکھائی جا رہی ہیں${newsFetchedAt ? ` (${formatNewsDateUrdu(newsFetchedAt)})` : ''}`
+                      : isHindi
+                        ? `पिछली सेव की गई ख़बरें दिखाई जा रही हैं${newsFetchedAt ? ` (${formatNewsDateUrdu(newsFetchedAt)})` : ''}`
+                        : `Showing saved headlines${newsFetchedAt ? ` (${formatNewsDateUrdu(newsFetchedAt)})` : ''}`}
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={loadingNews}
+                onClick={() => void fetchUrduNews(true)}
+                className="min-h-[34px] px-3 rounded-xl bg-amber-800 hover:bg-amber-900 disabled:opacity-60 text-white text-[11px] font-black cursor-pointer shrink-0 inline-flex items-center gap-1"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingNews ? 'animate-spin' : ''}`} />
+                <span>{isUrdu ? 'دوبارہ کوشش' : isHindi ? 'पुनः प्रयास' : 'Retry'}</span>
+              </button>
+            </div>
+          )}
+
+          {newsFetchedAt && !loadingNews && !newsIsStale && newsSourceMode !== 'mirror' && (
             <p className="text-[11px] font-semibold text-slate-500 px-1">
               {isUrdu
                 ? 'آٹومیٹڈ اردو میڈیا اور صحافیوں کی لائیو فیڈ'
@@ -1206,31 +1184,59 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
             <div className="rounded-3xl bg-white border border-slate-200 p-10 text-center space-y-2">
               <Loader2 className="w-7 h-7 text-emerald-700 animate-spin mx-auto" />
               <p className="text-sm font-nastaleeq font-bold text-slate-700" dir="rtl">
-                اردو میڈیا اور صحافیوں کی تازہ ترین خبریں لوڈ ہو رہی ہیں...
+                {newsRetryAttempt > 0
+                  ? `کنکشن دوبارہ چیک کیا جا رہا ہے (کوشش ${newsRetryAttempt}/2)...`
+                  : 'اردو میڈیا اور صحافیوں کی تازہ ترین خبریں لوڈ ہو رہی ہیں...'}
               </p>
+              {newsRetryAttempt > 0 && !isUrdu && (
+                <p className="text-xs font-semibold text-slate-500">
+                  {isHindi
+                    ? `पुनः प्रयास किया जा रहा है (${newsRetryAttempt}/2)...`
+                    : `Retrying live feed (${newsRetryAttempt}/2)...`}
+                </p>
+              )}
             </div>
           ) : newsError && newsItems.length === 0 ? (
-            <div className="rounded-3xl bg-white border border-slate-200 p-8 text-center space-y-3">
-              <p className="text-sm font-bold text-rose-700">{newsError}</p>
+            <div className="rounded-3xl bg-white border border-rose-200 p-8 text-center space-y-3">
+              {newsErrorKind === 'offline' ? (
+                <WifiOff className="w-8 h-8 text-rose-600 mx-auto" />
+              ) : (
+                <AlertTriangle className="w-8 h-8 text-rose-600 mx-auto" />
+              )}
+              <p className="text-sm font-bold text-rose-700 max-w-md mx-auto leading-relaxed">
+                {newsError}
+              </p>
+              <p className="text-xs text-slate-500">
+                {isUrdu
+                  ? 'یہ مسئلہ عارضی ہو سکتا ہے — بیک اپ فیڈز بھی خودکار آزمائی گئیں۔'
+                  : isHindi
+                    ? 'बैकअप HTTPS फ़ीड्स भी आज़माई जा चुकी हैं — कृपया थोड़ी देर बाद दोबारा कोशिश करें।'
+                    : 'Backup HTTPS feeds were also tried automatically. Tap Retry to refresh.'}
+              </p>
               <button
                 type="button"
+                disabled={loadingNews}
                 onClick={() => void fetchUrduNews(true)}
-                className="min-h-[44px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-black cursor-pointer"
+                className="min-h-[44px] px-5 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-xs font-black cursor-pointer inline-flex items-center gap-1.5"
               >
-                {isUrdu ? 'دوبارہ کوشش کریں' : isHindi ? 'पुनः प्रयास करें' : 'Retry'}
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingNews ? 'animate-spin' : ''}`} />
+                <span>{isUrdu ? 'دوبارہ کوشش کریں' : isHindi ? 'पुनः प्रयास करें' : 'Retry'}</span>
               </button>
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4" dir="rtl">
-              {filteredNews.map((item) => (
+              {filteredNews.map((item) => {
+                const safeImage = sanitizeSafeHttpsUrl(item.imageUrl);
+                const safeLink = sanitizeSafeHttpsUrl(item.link);
+                return (
                 <article
                   key={item.id}
                   className="rounded-3xl bg-white border border-slate-200 overflow-hidden shadow-xs flex flex-col justify-between hover:border-emerald-300 transition-colors"
                 >
-                  {item.imageUrl && (
+                  {safeImage && (
                     <div className="aspect-[16/9] w-full bg-slate-100 overflow-hidden">
                       <img
-                        src={item.imageUrl}
+                        src={safeImage}
                         alt={item.title}
                         loading="lazy"
                         referrerPolicy="no-referrer"
@@ -1293,19 +1299,22 @@ export const CommunityNewsHubView: React.FC<CommunityNewsHubViewProps> = ({
                         </span>
                       </button>
 
-                      <a
-                        href={item.link}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-nastaleeq font-bold text-emerald-800 hover:text-emerald-950"
-                      >
-                        <span>مکمل خبر پڑھیں</span>
-                        <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-                      </a>
+                      {safeLink && (
+                        <a
+                          href={safeLink}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[40px] inline-flex items-center gap-1.5 text-sm font-nastaleeq font-bold text-emerald-800 hover:text-emerald-950"
+                        >
+                          <span>مکمل خبر پڑھیں</span>
+                          <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+                        </a>
+                      )}
                     </div>
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

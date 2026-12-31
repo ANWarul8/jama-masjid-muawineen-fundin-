@@ -66,9 +66,17 @@ import {
   buildFacebookCaption,
   type FacebookCaptionLang,
 } from '../lib/poetryFacebookCaptions';
+import {
+  clearDeviceDownloadingState,
+  hydratePerDeviceDownloadsFromIdb,
+  loadPerDeviceDownloadsSync,
+  markVideoDownloadedOnThisDevice,
+  setDeviceDownloadProgress,
+  subscribePerDeviceDownloads,
+  type PerDeviceDownloadRecord,
+} from '../lib/perDeviceDownloadStore';
 
 const VIDEO_BOOKMARKS_KEY = 'urdu_poetry_video_bookmarks_v2';
-const VIDEO_DOWNLOADED_KEY = 'urdu_poetry_video_downloaded_v2';
 const VIDEO_ASPECT_KEY = 'urdu_poetry_video_aspect_v1';
 const VIDEO_STYLE_KEY = 'urdu_poetry_video_style_v1';
 
@@ -120,8 +128,8 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   );
   const [mushairaWarmth, setMushairaWarmth] = useState<boolean>(loadMushairaWarmthPref);
   const [bookmarks, setBookmarks] = useState<string[]>(() => loadStringArray(VIDEO_BOOKMARKS_KEY));
-  const [downloadedIds, setDownloadedIds] = useState<string[]>(() =>
-    loadStringArray(VIDEO_DOWNLOADED_KEY)
+  const [perDeviceDownloads, setPerDeviceDownloads] = useState<Map<string, PerDeviceDownloadRecord>>(
+    () => loadPerDeviceDownloadsSync()
   );
 
   const [status, setStatus] = useState<StudioStatus>('idle');
@@ -164,12 +172,12 @@ export const UrduPoetryVideoStudio: React.FC = () => {
   }, [bookmarks]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(VIDEO_DOWNLOADED_KEY, JSON.stringify(downloadedIds));
-    } catch {
-      // ignore storage errors
-    }
-  }, [downloadedIds]);
+    const unsubscribe = subscribePerDeviceDownloads((next) => {
+      setPerDeviceDownloads(next);
+    });
+    void hydratePerDeviceDownloadsFromIdb();
+    return unsubscribe;
+  }, []);
 
   useEffect(() => {
     try {
@@ -826,7 +834,8 @@ export const UrduPoetryVideoStudio: React.FC = () => {
     getErrorMessage: getDownloadErrorCopy,
     onComplete: ({ videoId, fileName, durationSec, isRawFallback }) => {
       const targetId = videoId || activeVideo.id;
-      setDownloadedIds((prev) => (prev.includes(targetId) ? prev : [targetId, ...prev]));
+      const bytes = downloadManager.stateRef.current.totalBytes || undefined;
+      void markVideoDownloadedOnThisDevice(targetId, bytes);
       setErrorMsg(null);
       if (isRawFallback) {
         const ext = fileName.split('.').pop()?.toUpperCase() || 'VIDEO';
@@ -848,6 +857,8 @@ export const UrduPoetryVideoStudio: React.FC = () => {
       }
     },
     onCancel: () => {
+      const activeId = downloadManager.stateRef.current.videoId;
+      if (activeId) clearDeviceDownloadingState(activeId);
       setIsExporting(false);
       setExportProgress(null);
       setExportNotice(
@@ -920,6 +931,26 @@ export const UrduPoetryVideoStudio: React.FC = () => {
 
   const downloadState = downloadManager.state;
   const patchDownloadState = downloadManager.patchState;
+
+  useEffect(() => {
+    const vid = downloadState.videoId;
+    if (!vid) return;
+    if (
+      downloadState.phase === 'preparing' ||
+      downloadState.phase === 'recording' ||
+      downloadState.phase === 'uploading' ||
+      downloadState.phase === 'processing' ||
+      downloadState.phase === 'downloading'
+    ) {
+      setDeviceDownloadProgress(vid, downloadState.percent || 0);
+    } else if (
+      downloadState.phase === 'error' ||
+      downloadState.phase === 'cancelled' ||
+      downloadState.phase === 'idle'
+    ) {
+      clearDeviceDownloadingState(vid);
+    }
+  }, [downloadState.videoId, downloadState.phase, downloadState.percent]);
 
   mapExportProgressRef.current = (prog: VideoExportProgress) => {
     setExportProgress(prog);
@@ -1754,7 +1785,13 @@ export const UrduPoetryVideoStudio: React.FC = () => {
             {displayedVideos.map((v) => {
               const isSelected = v.id === activeVideoId;
               const isSaved = bookmarks.includes(v.id);
-              const isDownloaded = downloadedIds.includes(v.id);
+              const deviceRec = perDeviceDownloads.get(v.id);
+              const dlStatus = deviceRec?.status ?? 'not_downloaded';
+              const dlPct = deviceRec?.progressPct ?? 0;
+              const isProcedural = Boolean(v.useProceduralScenes);
+              const ringRadius = 7;
+              const ringCirc = 2 * Math.PI * ringRadius;
+              const ringOffset = ringCirc * (1 - Math.max(0, Math.min(100, dlPct)) / 100);
 
               const hasThumb = Boolean(v.featured && v.lineBackgrounds && v.lineBackgrounds[0]);
               return (
@@ -1772,7 +1809,11 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                 >
                   <div
                     className={`relative p-3.5 space-y-2 overflow-hidden ${
-                      hasThumb ? 'bg-[#031D15]' : 'bg-gradient-to-b from-[#0A4634] to-[#031D15]'
+                      hasThumb
+                        ? 'bg-[#031D15]'
+                        : isProcedural
+                          ? 'bg-gradient-to-br from-[#0F513D] via-[#063326] to-[#021610]'
+                          : 'bg-gradient-to-b from-[#0A4634] to-[#031D15]'
                     }`}
                   >
                     {hasThumb && v.lineBackgrounds?.[0] && (
@@ -1785,26 +1826,35 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                         <div className="absolute inset-0 bg-gradient-to-b from-[#031D15]/60 via-[#031D15]/70 to-[#031D15]/95" />
                       </>
                     )}
+                    {isProcedural && (
+                      <div className="pointer-events-none absolute -top-8 -end-8 w-28 h-28 rounded-full bg-[#E5C168]/20 blur-2xl" />
+                    )}
                     <div className="relative flex items-center justify-between gap-2 text-[11px] font-bold text-[#F3DDA0]/95 tabular-nums">
                       <span className="truncate">
                         {v.featured
-                          ? v.isAnimatedStory
+                          ? isProcedural
                             ? isUrdu
-                              ? `3D کہانی · ${v.storyShots?.length || v.totalVerses} اینی میٹڈ شاٹس`
+                              ? `نور فریم · ${v.noorFrameCues?.length || v.totalVerses} لفظ بہ لفظ مناظر`
                               : isHindi
-                                ? `3D कहानी · ${v.storyShots?.length || v.totalVerses} एनिमेटेड शॉट्स`
-                                : `3D Story · ${v.storyShots?.length || v.totalVerses} Animated Shots`
-                            : v.kineticLines
+                                ? `नूरफ्रेम · ${v.noorFrameCues?.length || v.totalVerses} शब्द-सिंक दृश्य`
+                                : `NoorFrame · ${v.noorFrameCues?.length || v.totalVerses} Word-Synced Shots`
+                            : v.isAnimatedStory
                               ? isUrdu
-                                ? `کائنیٹک ایچ ڈی · ${v.lineBackgrounds?.length || v.totalLines} مناظر`
+                                ? `3D کہانی · ${v.storyShots?.length || v.totalVerses} اینی میٹڈ شاٹس`
                                 : isHindi
-                                  ? `काइनेटिक HD · ${v.lineBackgrounds?.length || v.totalLines} सीन`
-                                  : `Kinetic HD · ${v.lineBackgrounds?.length || v.totalLines} Scenes`
-                              : isUrdu
-                                ? `اوریجنل · ${v.lineBackgrounds?.length || v.totalLines} مصور مناظر`
-                                : isHindi
-                                  ? `ओरिजिनल · ${v.lineBackgrounds?.length || v.totalLines} पेंटेड सीन`
-                                  : `Original · ${v.lineBackgrounds?.length || v.totalLines} Painted Scenes`
+                                  ? `3D कहानी · ${v.storyShots?.length || v.totalVerses} एनिमेटेड शॉट्स`
+                                  : `3D Story · ${v.storyShots?.length || v.totalVerses} Animated Shots`
+                              : v.kineticLines
+                                ? isUrdu
+                                  ? `کائنیٹک ایچ ڈی · ${v.lineBackgrounds?.length || v.totalLines} مناظر`
+                                  : isHindi
+                                    ? `काइनेटिक HD · ${v.lineBackgrounds?.length || v.totalLines} सीन`
+                                    : `Kinetic HD · ${v.lineBackgrounds?.length || v.totalLines} Scenes`
+                                : isUrdu
+                                  ? `اوریجنل · ${v.lineBackgrounds?.length || v.totalLines} مصور مناظر`
+                                  : isHindi
+                                    ? `ओरिजिनल · ${v.lineBackgrounds?.length || v.totalLines} पेंटेड सीन`
+                                    : `Original · ${v.lineBackgrounds?.length || v.totalLines} Painted Scenes`
                           : `#${String(v.index).padStart(3, '0')} · ${
                               isUrdu ? v.moodBadgeUr : isHindi ? v.moodBadgeHi : v.moodBadgeEn
                             }`}
@@ -1832,7 +1882,62 @@ export const UrduPoetryVideoStudio: React.FC = () => {
                       {isUrdu ? 'مصرعے' : isHindi ? 'पंक्तियाँ' : 'lines'}
                     </span>
                     <div className="flex items-center gap-1.5">
-                      {isDownloaded && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                      {dlStatus === 'downloading' && (
+                        <span
+                          className="inline-flex items-center gap-1 text-[10px] font-bold text-[#F3DDA0] tabular-nums"
+                          title={
+                            isUrdu
+                              ? 'اس ڈیوائس پر ڈاؤن لوڈ ہو رہا ہے'
+                              : isHindi
+                                ? 'इस डिवाइस पर डाउनलोड हो रहा है'
+                                : 'Downloading to this device'
+                          }
+                        >
+                          <svg className="w-4 h-4 -rotate-90" viewBox="0 0 18 18" aria-hidden="true">
+                            <circle
+                              cx="9"
+                              cy="9"
+                              r={ringRadius}
+                              fill="none"
+                              stroke="rgba(229,193,104,0.22)"
+                              strokeWidth="2.2"
+                            />
+                            <circle
+                              cx="9"
+                              cy="9"
+                              r={ringRadius}
+                              fill="none"
+                              stroke="#E5C168"
+                              strokeWidth="2.2"
+                              strokeLinecap="round"
+                              strokeDasharray={ringCirc}
+                              strokeDashoffset={ringOffset}
+                            />
+                          </svg>
+                          {dlPct}%
+                        </span>
+                      )}
+                      {dlStatus === 'downloaded' && (
+                        <span
+                          className="inline-flex items-center justify-center w-5 h-5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300"
+                          title={
+                            isUrdu
+                              ? 'صرف اس ڈیوائس پر آف لائن محفوظ ہے'
+                              : isHindi
+                                ? 'केवल इस डिवाइस पर ऑफ़लाइन सेव है'
+                                : 'Saved offline on this device only'
+                          }
+                          aria-label={
+                            isUrdu
+                              ? 'اس ڈیوائس پر ڈاؤن لوڈ مکمل'
+                              : isHindi
+                                ? 'इस डिवाइस पर डाउनलोड पूर्ण'
+                                : 'Downloaded on this device'
+                          }
+                        >
+                          <Check className="w-3 h-3" />
+                        </span>
+                      )}
                       {isSaved && <Bookmark className="w-3.5 h-3.5 text-[#E5C168] fill-current" />}
                       <Play className="w-3.5 h-3.5 text-[#E5C168]" />
                     </div>

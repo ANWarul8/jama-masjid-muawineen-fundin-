@@ -2842,14 +2842,124 @@ async function startServer() {
 
   const URDU_NEWS_FEEDS: Array<{ id: string; name: string; url: string }> = [
     { id: 'bbc_urdu', name: 'بی بی سی اردو (BBC Urdu)', url: 'https://feeds.bbci.co.uk/urdu/rss.xml' },
+    { id: 'independent_urdu', name: 'انڈپینڈنٹ اردو (Independent Urdu)', url: 'https://www.independenturdu.com/rss.xml' },
     { id: 'siasat_urdu', name: 'روزنامہ سیاست (Siasat Urdu)', url: 'https://urdu.siasat.com/feed/' },
     { id: 'qaumi_awaz', name: 'قومی آواز (Qaumi Awaz)', url: 'https://www.qaumiawaz.com/stories.rss' },
     { id: 'voa_urdu', name: 'وائس آف امریکہ اردو (VOA Urdu)', url: 'https://www.urduvoa.com/api/z_tqqe_i_v' },
     { id: 'google_urdu_india', name: 'ہندوستان اردو خبریں (India Urdu Media)', url: 'https://news.google.com/rss?hl=ur&gl=IN&ceid=IN:ur' },
+    { id: 'google_urdu_pk', name: 'عالمی اردو خبریں (Google Urdu PK)', url: 'https://news.google.com/rss?hl=ur&gl=PK&ceid=PK:ur' },
+    { id: 'google_urdu_world', name: 'اہم اردو سرخیاں (World Urdu Headlines)', url: 'https://news.google.com/rss/search?q=India+OR+world+OR+Islam&hl=ur&gl=IN&ceid=IN:ur' },
   ];
 
-  let urduNewsCache: { fetchedAt: string; expiresAt: number; articles: UrduNewsItem[] } | null = null;
-  let inflightUrduNewsPromise: Promise<{ fetchedAt: string; articles: UrduNewsItem[] }> | null = null;
+  const ALLOWED_URDU_NEWS_URLS = new Set(URDU_NEWS_FEEDS.map((f) => f.url));
+
+  interface UrduNewsSourceHealth {
+    id: string;
+    name: string;
+    ok: boolean;
+    count: number;
+    via: 'direct' | 'mirror' | 'failed';
+    error?: string;
+  }
+
+  interface PersistedUrduNewsCache {
+    fetchedAt: string;
+    expiresAt: number;
+    articles: UrduNewsItem[];
+    sourceHealth?: UrduNewsSourceHealth[];
+  }
+
+  const NEWS_CACHE_DATA_DIR = path.join(process.cwd(), '.data');
+  const NEWS_CACHE_FILE_PRIMARY = path.join(NEWS_CACHE_DATA_DIR, 'urdu-news-cache-v2.json');
+  const NEWS_CACHE_FILE_FALLBACK = path.join(os.tmpdir(), 'urdu-news-cache-v2.json');
+  const NEWS_CACHE_TTL_MS = 15 * 60 * 1000;
+
+  let urduNewsCache: PersistedUrduNewsCache | null = null;
+  let urduNewsDiskLoaded = false;
+  let inflightUrduNewsPromise: Promise<{
+    fetchedAt: string;
+    articles: UrduNewsItem[];
+    sourceHealth: UrduNewsSourceHealth[];
+    stale: boolean;
+    partial: boolean;
+  }> | null = null;
+
+  const isPrivateOrLocalHostname = (hostname: string): boolean => {
+    const h = hostname.toLowerCase();
+    return (
+      h === 'localhost' ||
+      h === '127.0.0.1' ||
+      h === '0.0.0.0' ||
+      h === '::1' ||
+      h === '169.254.169.254' ||
+      h.endsWith('.local') ||
+      /^10\./.test(h) ||
+      /^192\.168\./.test(h) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+    );
+  };
+
+  const normalizeSafeHttpsUrl = (raw: string, allowUpgradeFromHttp = false): string | undefined => {
+    const trimmed = String(raw || '').trim();
+    if (!trimmed) return undefined;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:' && allowUpgradeFromHttp) {
+        parsed.protocol = 'https:';
+      }
+      if (parsed.protocol !== 'https:') return undefined;
+      if (!parsed.hostname || isPrivateOrLocalHostname(parsed.hostname)) return undefined;
+      return parsed.toString();
+    } catch {
+      return undefined;
+    }
+  };
+
+  const loadUrduNewsDiskCache = async (): Promise<void> => {
+    if (urduNewsDiskLoaded) return;
+    urduNewsDiskLoaded = true;
+    for (const candidate of [NEWS_CACHE_FILE_PRIMARY, NEWS_CACHE_FILE_FALLBACK]) {
+      try {
+        const raw = await fs.readFile(candidate, 'utf8');
+        const parsed = JSON.parse(raw) as Partial<PersistedUrduNewsCache>;
+        if (
+          parsed &&
+          Array.isArray(parsed.articles) &&
+          parsed.articles.length > 0 &&
+          typeof parsed.fetchedAt === 'string'
+        ) {
+          urduNewsCache = {
+            fetchedAt: parsed.fetchedAt,
+            expiresAt: typeof parsed.expiresAt === 'number' ? parsed.expiresAt : 0,
+            articles: parsed.articles.filter(
+              (a): a is UrduNewsItem =>
+                Boolean(a && typeof a.title === 'string' && normalizeSafeHttpsUrl(a.link))
+            ),
+            sourceHealth: Array.isArray(parsed.sourceHealth) ? parsed.sourceHealth : undefined,
+          };
+          return;
+        }
+      } catch {
+        // try fallback file
+      }
+    }
+  };
+
+  const persistUrduNewsDiskCache = async (payload: PersistedUrduNewsCache): Promise<void> => {
+    const json = JSON.stringify(payload);
+    try {
+      await fs.mkdir(NEWS_CACHE_DATA_DIR, { recursive: true });
+      await fs.writeFile(NEWS_CACHE_FILE_PRIMARY, json, 'utf8');
+      return;
+    } catch {
+      // fall through to os.tmpdir()
+    }
+    try {
+      await fs.writeFile(NEWS_CACHE_FILE_FALLBACK, json, 'utf8');
+    } catch {
+      // ignore read-only fs errors
+    }
+  };
 
   const decodeXmlEntities = (raw: string): string =>
     raw
@@ -2860,86 +2970,254 @@ async function startServer() {
       .replace(/&gt;/g, '>')
       .replace(/&quot;/g, '"')
       .replace(/&#39;|&apos;/g, "'")
-      .replace(/&#(\d+);/g, (_m, dec) => String.fromCharCode(Number(dec)))
+      .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => {
+        const code = Number.parseInt(hex, 16);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+      })
+      .replace(/&#(\d+);/g, (_m, dec) => {
+        const code = Number(dec);
+        return Number.isFinite(code) && code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
+      })
       .replace(/\s+/g, ' ')
       .trim();
 
   const extractTag = (block: string, tagName: string): string => {
-    const regex = new RegExp(`<${tagName}[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'i');
+    const regex = new RegExp(`<${tagName}(?:\\s[^>]*)?>([\\s\\S]*?)<\\/${tagName}>`, 'i');
     const match = block.match(regex);
     return match ? decodeXmlEntities(match[1]) : '';
   };
 
+  const extractAtomLink = (block: string): string => {
+    const altHref = block.match(/<link[^>]+rel=["']alternate["'][^>]+href=["']([^"']+)["']/i);
+    if (altHref?.[1]) return altHref[1];
+    const anyHref = block.match(/<link[^>]+href=["']([^"']+)["']/i);
+    if (anyHref?.[1]) return anyHref[1];
+    return extractTag(block, 'link');
+  };
+
   const extractImageUrl = (block: string): string | undefined => {
     const mediaThumb = block.match(/<media:(?:thumbnail|content)[^>]+url=["']([^"']+)["']/i);
-    if (mediaThumb?.[1] && mediaThumb[1].startsWith('https://')) return mediaThumb[1];
+    if (mediaThumb?.[1]) {
+      const safe = normalizeSafeHttpsUrl(mediaThumb[1], false);
+      if (safe) return safe;
+    }
     const enclosure = block.match(/<enclosure[^>]+url=["']([^"']+)["'][^>]*type=["']image\//i);
-    if (enclosure?.[1] && enclosure[1].startsWith('https://')) return enclosure[1];
-    const imgInDesc = block.match(/<img[^>]+src=["'](https:\/\/[^"']+)["']/i);
-    if (imgInDesc?.[1]) return imgInDesc[1];
+    if (enclosure?.[1]) {
+      const safe = normalizeSafeHttpsUrl(enclosure[1], false);
+      if (safe) return safe;
+    }
+    const imgInDesc = block.match(/<img[^>]+src=["']([^"']+)["']/i);
+    if (imgInDesc?.[1]) {
+      const safe = normalizeSafeHttpsUrl(imgInDesc[1], false);
+      if (safe) return safe;
+    }
     return undefined;
   };
 
-  const fetchSingleRssFeed = async (feed: { id: string; name: string; url: string }): Promise<UrduNewsItem[]> => {
+  const parseFeedXmlItems = (xml: string, feed: { id: string; name: string }): UrduNewsItem[] => {
+    const rssBlocks = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+    const atomBlocks = rssBlocks.length === 0 ? xml.match(/<entry\b[\s\S]*?<\/entry>/gi) || [] : [];
+    const blocks = rssBlocks.length > 0 ? rssBlocks : atomBlocks;
+    const isAtom = rssBlocks.length === 0 && atomBlocks.length > 0;
+    const items: UrduNewsItem[] = [];
+
+    for (const block of blocks.slice(0, 12)) {
+      const title = extractTag(block, 'title');
+      const rawLink = isAtom ? extractAtomLink(block) : extractTag(block, 'link');
+      const link = normalizeSafeHttpsUrl(rawLink, true);
+      if (!title || !link) continue;
+
+      const desc =
+        extractTag(block, 'description') ||
+        extractTag(block, 'summary') ||
+        extractTag(block, 'content');
+      const pubRaw =
+        extractTag(block, 'pubDate') ||
+        extractTag(block, 'dc:date') ||
+        extractTag(block, 'published') ||
+        extractTag(block, 'updated');
+      const parsedDate = pubRaw ? Date.parse(pubRaw) : NaN;
+      const publishedMs = Number.isNaN(parsedDate) ? Date.now() : parsedDate;
+      const publishedAt = new Date(publishedMs).toISOString();
+      const imageUrl = extractImageUrl(block);
+      const id = crypto.createHash('sha1').update(`${feed.id}:${link}`).digest('hex').slice(0, 16);
+
+      items.push({
+        id,
+        title: title.slice(0, 260),
+        summary: desc.slice(0, 320),
+        link,
+        source: feed.name,
+        sourceId: feed.id,
+        publishedAt,
+        publishedMs,
+        ...(imageUrl ? { imageUrl } : {}),
+      });
+    }
+    return items;
+  };
+
+  const fetchFeedViaHttpsMirror = async (
+    feed: { id: string; name: string; url: string }
+  ): Promise<{ items: UrduNewsItem[]; error?: string }> => {
+    if (!ALLOWED_URDU_NEWS_URLS.has(feed.url)) {
+      return { items: [], error: 'disallowed_feed' };
+    }
+    const mirrorUrl = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(feed.url)}`;
     const controller = new AbortController();
-    const tid = setTimeout(() => controller.abort(), 5500);
+    const tid = setTimeout(() => controller.abort(), 7000);
     try {
-      const resp = await fetch(feed.url, {
+      const resp = await fetch(mirrorUrl, {
         signal: controller.signal,
         headers: {
-          Accept: 'application/rss+xml, application/xml, text/xml, */*',
-          'User-Agent': 'Mozilla/5.0 (compatible; MasjidCommunityNewsBot/1.0)',
+          Accept: 'application/json',
+          'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36',
         },
       });
-      if (!resp.ok) return [];
-      const xml = await resp.text();
-      const itemMatches = xml.match(/<item\b[\s\S]*?<\/item>/gi) || [];
+      if (!resp.ok) return { items: [], error: `mirror_http_${resp.status}` };
+      const data = (await resp.json()) as {
+        status?: string;
+        items?: Array<{
+          title?: string;
+          link?: string;
+          description?: string;
+          pubDate?: string;
+          thumbnail?: string;
+          enclosure?: { link?: string };
+        }>;
+      };
+      if (data.status !== 'ok' || !Array.isArray(data.items)) {
+        return { items: [], error: 'mirror_invalid_payload' };
+      }
       const items: UrduNewsItem[] = [];
-
-      for (const block of itemMatches.slice(0, 12)) {
-        const title = extractTag(block, 'title');
-        const link = extractTag(block, 'link');
-        if (!title || !link || !/^https?:\/\//i.test(link)) continue;
-
-        const desc = extractTag(block, 'description');
-        const pubRaw = extractTag(block, 'pubDate') || extractTag(block, 'dc:date');
-        const parsedDate = pubRaw ? Date.parse(pubRaw) : NaN;
+      for (const raw of data.items.slice(0, 12)) {
+        const title = decodeXmlEntities(String(raw?.title || ''));
+        const link = normalizeSafeHttpsUrl(String(raw?.link || ''), true);
+        if (!title || !link) continue;
+        const summary = decodeXmlEntities(String(raw?.description || ''));
+        const parsedDate = raw?.pubDate ? Date.parse(raw.pubDate) : NaN;
         const publishedMs = Number.isNaN(parsedDate) ? Date.now() : parsedDate;
-        const publishedAt = new Date(publishedMs).toISOString();
-        const imageUrl = extractImageUrl(block);
+        const imageUrl =
+          normalizeSafeHttpsUrl(String(raw?.thumbnail || ''), false) ||
+          normalizeSafeHttpsUrl(String(raw?.enclosure?.link || ''), false);
         const id = crypto.createHash('sha1').update(`${feed.id}:${link}`).digest('hex').slice(0, 16);
-
         items.push({
           id,
           title: title.slice(0, 260),
-          summary: desc.slice(0, 320),
+          summary: summary.slice(0, 320),
           link,
           source: feed.name,
           sourceId: feed.id,
-          publishedAt,
+          publishedAt: new Date(publishedMs).toISOString(),
           publishedMs,
           ...(imageUrl ? { imageUrl } : {}),
         });
       }
-      return items;
-    } catch {
-      return [];
+      return { items };
+    } catch (err) {
+      return { items: [], error: err instanceof Error && err.name === 'AbortError' ? 'mirror_timeout' : 'mirror_network' };
     } finally {
       clearTimeout(tid);
     }
   };
 
-  const loadFreshUrduNews = async (): Promise<{ fetchedAt: string; articles: UrduNewsItem[] }> => {
+  const fetchSingleRssFeed = async (
+    feed: { id: string; name: string; url: string }
+  ): Promise<{ items: UrduNewsItem[]; health: UrduNewsSourceHealth }> => {
+    const safeFeedUrl = normalizeSafeHttpsUrl(feed.url, false);
+    if (!safeFeedUrl || !ALLOWED_URDU_NEWS_URLS.has(feed.url)) {
+      return {
+        items: [],
+        health: { id: feed.id, name: feed.name, ok: false, count: 0, via: 'failed', error: 'disallowed_feed' },
+      };
+    }
+
+    let lastError = 'fetch_failed';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const controller = new AbortController();
+      const tid = setTimeout(() => controller.abort(), 9000);
+      try {
+        const resp = await fetch(safeFeedUrl, {
+          signal: controller.signal,
+          redirect: 'follow',
+          headers: {
+            Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5',
+            'Accept-Language': 'ur,hi;q=0.8,en;q=0.7',
+            'Cache-Control': 'no-cache',
+            'User-Agent':
+              attempt === 0
+                ? 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36'
+                : 'Mozilla/5.0 (compatible; MuawineenNewsReader/2.0; +https://news.google.com)',
+          },
+        });
+        if (!resp.ok) {
+          lastError = `http_${resp.status}`;
+          if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+            break;
+          }
+        } else {
+          const xml = await resp.text();
+          const parsed = parseFeedXmlItems(xml, feed);
+          if (parsed.length > 0) {
+            return {
+              items: parsed,
+              health: { id: feed.id, name: feed.name, ok: true, count: parsed.length, via: 'direct' },
+            };
+          }
+          lastError = 'empty_xml';
+        }
+      } catch (err) {
+        lastError = err instanceof Error && err.name === 'AbortError' ? 'timeout' : 'network_error';
+      } finally {
+        clearTimeout(tid);
+      }
+
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 400));
+      }
+    }
+
+    // Tier 1b: HTTPS RSS-to-JSON mirror fallback for the allowlisted feed
+    const mirror = await fetchFeedViaHttpsMirror(feed);
+    if (mirror.items.length > 0) {
+      return {
+        items: mirror.items,
+        health: { id: feed.id, name: feed.name, ok: true, count: mirror.items.length, via: 'mirror' },
+      };
+    }
+
+    return {
+      items: [],
+      health: {
+        id: feed.id,
+        name: feed.name,
+        ok: false,
+        count: 0,
+        via: 'failed',
+        error: `${lastError}|${mirror.error || 'mirror_empty'}`,
+      },
+    };
+  };
+
+  const loadFreshUrduNews = async (): Promise<{
+    fetchedAt: string;
+    articles: UrduNewsItem[];
+    sourceHealth: UrduNewsSourceHealth[];
+    stale: boolean;
+    partial: boolean;
+  }> => {
+    await loadUrduNewsDiskCache();
     if (inflightUrduNewsPromise) return inflightUrduNewsPromise;
 
     inflightUrduNewsPromise = (async () => {
       const results = await Promise.all(URDU_NEWS_FEEDS.map((feed) => fetchSingleRssFeed(feed)));
+      const sourceHealth = results.map((r) => r.health);
       const merged: UrduNewsItem[] = [];
       const seenTitles = new Set<string>();
 
-      for (const batch of results) {
-        for (const item of batch) {
-          const normTitle = item.title.toLowerCase().slice(0, 70);
+      for (const r of results) {
+        for (const item of r.items) {
+          const normTitle = item.title.toLowerCase().slice(0, 72);
           if (seenTitles.has(normTitle)) continue;
           seenTitles.add(normTitle);
           merged.push(item);
@@ -2947,20 +3225,30 @@ async function startServer() {
       }
 
       merged.sort((a, b) => b.publishedMs - a.publishedMs);
-      const topArticles = merged.slice(0, 45);
+      const topArticles = merged.slice(0, 50);
       const fetchedAt = new Date().toISOString();
+      const succeededCount = sourceHealth.filter((s) => s.ok).length;
+      const partial = succeededCount > 0 && succeededCount < URDU_NEWS_FEEDS.length;
 
       if (topArticles.length > 0) {
-        urduNewsCache = {
+        const cacheEntry: PersistedUrduNewsCache = {
           fetchedAt,
-          expiresAt: Date.now() + 15 * 60 * 1000,
+          expiresAt: Date.now() + NEWS_CACHE_TTL_MS,
           articles: topArticles,
+          sourceHealth,
         };
+        urduNewsCache = cacheEntry;
+        void persistUrduNewsDiskCache(cacheEntry);
+        return { fetchedAt, articles: topArticles, sourceHealth, stale: false, partial };
       }
 
+      const fallback = urduNewsCache?.articles || [];
       return {
-        fetchedAt,
-        articles: topArticles.length > 0 ? topArticles : urduNewsCache?.articles || [],
+        fetchedAt: urduNewsCache?.fetchedAt || fetchedAt,
+        articles: fallback,
+        sourceHealth,
+        stale: fallback.length > 0,
+        partial: false,
       };
     })();
 
@@ -2971,19 +3259,39 @@ async function startServer() {
     }
   };
 
+  const applyPublicNewsCorsHeaders = (res: Response): void => {
+    // Public, unauthenticated read-only GET news feed: allow WebViews & cross-origin preview hosts
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Accept, Content-Type');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+  };
+
+  app.options('/api/urdu-news', (_req: Request, res: Response) => {
+    applyPublicNewsCorsHeaders(res);
+    res.status(204).end();
+  });
+
   app.get('/api/urdu-news', async (req: Request, res: Response) => {
+    applyPublicNewsCorsHeaders(res);
+    await loadUrduNewsDiskCache();
+
     const forceRefresh = req.query?.refresh === '1';
     const now = Date.now();
     const sourceNames = URDU_NEWS_FEEDS.map((f) => f.name);
+    const sourceList = URDU_NEWS_FEEDS.map((f) => ({ id: f.id, name: f.name }));
 
     if (!forceRefresh && urduNewsCache && urduNewsCache.expiresAt > now && urduNewsCache.articles.length > 0) {
-      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Cache-Control', 'public, max-age=180, stale-while-revalidate=600');
       res.json({
         ok: true,
         cached: true,
+        stale: false,
+        partial: false,
         fetchedAt: urduNewsCache.fetchedAt,
         sources: sourceNames,
-        sourceList: URDU_NEWS_FEEDS.map((f) => ({ id: f.id, name: f.name })),
+        sourceList,
+        sourceHealth: urduNewsCache.sourceHealth || [],
         items: urduNewsCache.articles,
         articles: urduNewsCache.articles,
       });
@@ -2991,26 +3299,54 @@ async function startServer() {
     }
 
     try {
-      const { fetchedAt, articles } = await loadFreshUrduNews();
-      res.setHeader('Cache-Control', 'public, max-age=300');
-      res.json({
-        ok: true,
+      const { fetchedAt, articles, sourceHealth, stale, partial } = await loadFreshUrduNews();
+      if (articles.length > 0) {
+        res.setHeader(
+          'Cache-Control',
+          stale ? 'public, max-age=30, stale-while-revalidate=300' : 'public, max-age=180, stale-while-revalidate=600'
+        );
+        res.json({
+          ok: true,
+          cached: stale,
+          stale,
+          partial,
+          fetchedAt,
+          sources: sourceNames,
+          sourceList,
+          sourceHealth,
+          items: articles,
+          articles,
+        });
+        return;
+      }
+
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(502).json({
+        ok: false,
         cached: false,
+        stale: false,
+        partial: false,
+        error: 'All upstream Urdu news feeds are temporarily unavailable.',
         fetchedAt,
         sources: sourceNames,
-        sourceList: URDU_NEWS_FEEDS.map((f) => ({ id: f.id, name: f.name })),
-        items: articles,
-        articles,
+        sourceList,
+        sourceHealth,
+        items: [],
+        articles: [],
       });
     } catch {
       const fallbackArticles = urduNewsCache?.articles || [];
+      res.setHeader('Cache-Control', 'no-store');
       res.status(fallbackArticles.length > 0 ? 200 : 502).json({
         ok: fallbackArticles.length > 0,
         cached: fallbackArticles.length > 0,
+        stale: fallbackArticles.length > 0,
+        partial: false,
         error: fallbackArticles.length > 0 ? undefined : 'Unable to fetch Urdu news feeds right now',
         fetchedAt: urduNewsCache?.fetchedAt || new Date().toISOString(),
         sources: sourceNames,
-        sourceList: URDU_NEWS_FEEDS.map((f) => ({ id: f.id, name: f.name })),
+        sourceList,
+        sourceHealth: urduNewsCache?.sourceHealth || [],
         items: fallbackArticles,
         articles: fallbackArticles,
       });

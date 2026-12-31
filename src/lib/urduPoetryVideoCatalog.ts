@@ -21,8 +21,14 @@ import {
   TAWAKKUL_STORY_STANZAS,
   type StoryShotConfig,
 } from './poetryStoryTawakkul';
+import type { NoorFrameShotCue } from './noorFrameVisualEngine';
+import {
+  NOORFRAME_PARENTS_DUA_CAPTIONS_HI,
+  NOORFRAME_PARENTS_DUA_SHOTS,
+  NOORFRAME_PARENTS_DUA_STANZAS,
+} from './poetryStoryNoorFrame';
 
-export type { StoryShotConfig };
+export type { NoorFrameShotCue, StoryShotConfig };
 
 export type PoetryVideoAspectRatio = VideoPoetryAspectRatio;
 
@@ -94,6 +100,10 @@ export interface PoetryVideoItem {
   storyShots?: StoryShotConfig[];
   /** Optional Hindi subtitle line paired with each stanza for bilingual storytelling */
   captionHiLines?: string[];
+  /** Uses procedural canvas nature scenes + strict backlit silhouette-only characters */
+  useProceduralScenes?: boolean;
+  /** Per-shot procedural nature & silhouette cues synced word-by-word to audio */
+  noorFrameCues?: NoorFrameShotCue[];
 }
 
 export const VIDEO_INTRO_SECONDS = 3.0;
@@ -378,7 +388,34 @@ export const TAWAKKUL_STORY_VIDEO: PoetryVideoItem = {
   captionHiLines: TAWAKKUL_STORY_CAPTIONS_HI,
 };
 
+export const NOORFRAME_PARENTS_DUA_VIDEO: PoetryVideoItem = {
+  id: 'vp-noorframe-parents-dua',
+  index: 0,
+  category: 'sabr',
+  titleUr: 'صبر، یقین اور والدین کی دعا',
+  titleHi: 'सब्र, यक़ीन और माँ-बाप की दुआ',
+  titleEn: 'Sabr, Yaqeen & Parents Dua (NoorFrame)',
+  penNameUr: 'معاونین یونیفائیڈ ہب',
+  penNameHi: 'मुआविनीन यूनिफ़ाइड हब',
+  penNameEn: 'Muawineen Unified Hub',
+  stanzas: NOORFRAME_PARENTS_DUA_STANZAS,
+  totalVerses: NOORFRAME_PARENTS_DUA_STANZAS.length,
+  totalLines: NOORFRAME_PARENTS_DUA_STANZAS.length * 2,
+  estimatedSeconds: 80,
+  moodBadgeUr: 'نور فریم · لفظ بہ لفظ اینی میشن',
+  moodBadgeHi: 'नूरफ्रेम · शब्द-दर-शब्द एनिमेशन',
+  moodBadgeEn: 'NoorFrame · Word-Synced Story',
+  sceneDisplayMode: 'per-couplet',
+  defaultStyle: 'tarannum',
+  featured: true,
+  isAnimatedStory: true,
+  useProceduralScenes: true,
+  noorFrameCues: NOORFRAME_PARENTS_DUA_SHOTS,
+  captionHiLines: NOORFRAME_PARENTS_DUA_CAPTIONS_HI,
+};
+
 export const ALL_POETRY_VIDEOS: PoetryVideoItem[] = [
+  NOORFRAME_PARENTS_DUA_VIDEO,
   TAWAKKUL_STORY_VIDEO,
   MAA_CINEMATIC_VIDEO,
   WALID_CINEMATIC_VIDEO,

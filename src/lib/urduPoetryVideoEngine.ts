@@ -16,6 +16,20 @@ import {
   detectSpeechWindows,
   startMehfilAmbienceBed,
 } from './urduPoetryMastering';
+import {
+  analyzeAudioReactiveProfile,
+  sampleAudioReactiveFrame,
+  type AudioReactiveFrame,
+  type AudioReactiveProfile,
+} from './audioReactiveEngine';
+import {
+  drawDualAudioVisualizer,
+  drawHumanSilhouette,
+  drawProceduralNatureScene,
+  drawSubtitleGlassStrip,
+  matchWordToNoorScene,
+  type NoorFrameSceneKind,
+} from './noorFrameVisualEngine';
 
 export interface WordTiming {
   word: string;
@@ -49,6 +63,7 @@ export interface PreparedPoetryVideo {
   introEndSec: number;
   outroStartSec: number;
   totalDurationSec: number;
+  audioProfile?: AudioReactiveProfile | null;
 }
 
 export interface VideoExportProgress {
@@ -207,13 +222,16 @@ function drawMoodAmbientParticles(
   width: number,
   height: number,
   currentSec: number,
-  mood: PoetryVideoItem['category']
+  mood: PoetryVideoItem['category'],
+  reactive?: AudioReactiveFrame
 ): void {
+  const energy = reactive ? (reactive.isPaused ? 0.15 : 0.45 + reactive.rms * 0.9) : 1;
+  const onsetBoost = reactive ? reactive.onset * 0.35 : 0;
   ctx.save();
 
   // Soft angled golden dawn rays for uplifting/devotional moods
   if (mood === 'hamd' || mood === 'naat' || mood === 'sabr' || mood === 'hosla') {
-    const rayPulse = 0.72 + Math.sin(currentSec * 0.55) * 0.28;
+    const rayPulse = (0.72 + Math.sin(currentSec * 0.55) * 0.28) * Math.min(1.25, 0.72 + energy * 0.4 + onsetBoost * 0.3);
     const rays = [0.16, 0.44, 0.72];
     for (let i = 0; i < rays.length; i += 1) {
       const topX = width * rays[i] + Math.sin(currentSec * 0.25 + i) * width * 0.03;
@@ -236,12 +254,12 @@ function drawMoodAmbientParticles(
   // Warm breathing lantern bokeh orbs for akhlaq/family warmth
   if (mood === 'akhlaq') {
     for (const orb of BOKEH_ORBS) {
-      const oy = (((orb.y - currentSec * orb.speedY) % 1) + 1) % 1;
+      const oy = (((orb.y - currentSec * orb.speedY * (reactive?.isPaused ? 0.45 : 1)) % 1) + 1) % 1;
       const ox = orb.x + Math.sin(currentSec * 0.4 + orb.phase) * 0.015;
-      const breathe = 0.65 + Math.sin(currentSec * 0.95 + orb.phase) * 0.35;
+      const breathe = (0.65 + Math.sin(currentSec * 0.95 + orb.phase) * 0.35) * (0.78 + energy * 0.35);
       const cx = ox * width;
       const cy = oy * height;
-      const r = orb.radius;
+      const r = orb.radius * (1 + (reactive ? reactive.bass * 0.16 : 0));
       const grad = ctx.createRadialGradient(cx, cy, r * 0.08, cx, cy, r);
       grad.addColorStop(0, `rgba(255, 209, 102, ${orb.alpha * breathe * 1.45})`);
       grad.addColorStop(0.55, `rgba(255, 196, 86, ${orb.alpha * breathe * 0.5})`);
@@ -256,12 +274,13 @@ function drawMoodAmbientParticles(
   // Soft diagonal rain streaks for reflective/longing moods
   if (mood === 'dard' || mood === 'taubah') {
     ctx.lineCap = 'round';
+    const rainAlphaBoost = reactive ? 0.72 + reactive.high * 0.55 : 1;
     for (const drop of RAIN_STREAKS) {
       const progressY = (((drop.y + currentSec * drop.speed) % 1.15) + 1.15) % 1.15 - 0.08;
       const progressX = (((drop.x - currentSec * drop.speed * 0.18) % 1.15) + 1.15) % 1.15 - 0.08;
       const x1 = progressX * width;
       const y1 = progressY * height;
-      ctx.strokeStyle = `rgba(226, 232, 240, ${drop.alpha})`;
+      ctx.strokeStyle = `rgba(226, 232, 240, ${Math.min(0.42, drop.alpha * rainAlphaBoost)})`;
       ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(x1, y1);
@@ -271,12 +290,13 @@ function drawMoodAmbientParticles(
   }
 
   // Subtle floating dust motes / stardust across all moods
+  const dustGain = reactive ? (reactive.isPaused ? 0.62 : 0.8 + reactive.mid * 0.45 + onsetBoost) : 1;
   for (const p of STAR_PARTICLES) {
     const py = (((p.y - currentSec * p.speedY) % 1) + 1) % 1;
     const twinkle = 0.52 + Math.sin(currentSec * 1.85 + p.phase) * 0.48;
-    ctx.fillStyle = `rgba(255, 224, 146, ${p.alpha * twinkle * 0.88})`;
+    ctx.fillStyle = `rgba(255, 224, 146, ${Math.min(0.95, p.alpha * twinkle * 0.88 * dustGain)})`;
     ctx.beginPath();
-    ctx.arc(p.x * width, py * height, p.radius, 0, Math.PI * 2);
+    ctx.arc(p.x * width, py * height, p.radius * (1 + (reactive ? reactive.high * 0.25 : 0)), 0, Math.PI * 2);
     ctx.fill();
   }
 
@@ -653,6 +673,7 @@ export async function preparePoetryVideo(
     rawSegments,
     VIDEO_INTRO_SEC
   );
+  const audioProfile = analyzeAudioReactiveProfile(fullAudioBuffer);
   const outroStartSec =
     segments[segments.length - 1]?.endSec ?? VIDEO_INTRO_SEC + fullAudioBuffer.duration;
   const totalDurationSec = outroStartSec + VIDEO_OUTRO_SEC;
@@ -668,6 +689,7 @@ export async function preparePoetryVideo(
     introEndSec: VIDEO_INTRO_SEC,
     outroStartSec,
     totalDurationSec,
+    audioProfile,
   };
 }
 
@@ -747,6 +769,7 @@ export function buildBrowserSpeechTimeline(
     introEndSec: VIDEO_INTRO_SEC,
     outroStartSec,
     totalDurationSec: outroStartSec + VIDEO_OUTRO_SEC,
+    audioProfile: null,
   };
 }
 
@@ -798,14 +821,17 @@ function drawCrescentMoon(
   cx: number,
   cy: number,
   radius: number,
-  timeSec: number
+  timeSec: number,
+  reactive?: AudioReactiveFrame
 ): void {
-  const pulse = 0.88 + Math.sin(timeSec * 1.1) * 0.12;
+  const pulse =
+    (0.88 + Math.sin(timeSec * 1.1) * 0.12) *
+    (reactive ? (reactive.isPaused ? 0.85 : 0.92 + reactive.rms * 0.25 + reactive.onset * 0.18) : 1);
 
   ctx.save();
   const halo = ctx.createRadialGradient(cx, cy, radius * 0.2, cx, cy, radius * 3.1);
-  halo.addColorStop(0, `rgba(243, 221, 160, ${0.24 * pulse})`);
-  halo.addColorStop(0.5, `rgba(229, 193, 104, ${0.08 * pulse})`);
+  halo.addColorStop(0, `rgba(243, 221, 160, ${Math.min(0.45, 0.24 * pulse)})`);
+  halo.addColorStop(0.5, `rgba(229, 193, 104, ${Math.min(0.22, 0.08 * pulse)})`);
   halo.addColorStop(1, 'rgba(4, 35, 26, 0)');
   ctx.fillStyle = halo;
   ctx.beginPath();
@@ -917,7 +943,8 @@ function drawSyncedUrduRow(
   centerX: number,
   y: number,
   currentSec: number,
-  overPainting = false
+  overPainting = false,
+  reactive?: AudioReactiveFrame
 ): void {
   const spaceW = ctx.measureText(' ').width * 1.15;
   const widths = row.map((item) => ctx.measureText(item.word).width);
@@ -950,10 +977,11 @@ function drawSyncedUrduRow(
     ctx.shadowOffsetY = 3;
     ctx.strokeText(item.word, cursorX, y);
 
-    // Pass 2: Clean vibrant fill (active word blooms in #FFD166)
+    // Pass 2: Clean vibrant fill (active word blooms gently with vocal energy in #FFD166)
     if (isActive) {
-      ctx.shadowColor = 'rgba(255, 209, 102, 0.92)';
-      ctx.shadowBlur = overPainting ? 26 : 22;
+      const glowBoost = reactive ? Math.min(10, reactive.mid * 8 + reactive.onset * 4) : 0;
+      ctx.shadowColor = `rgba(255, 209, 102, ${Math.min(0.98, 0.85 + (reactive?.rms ?? 0) * 0.14)})`;
+      ctx.shadowBlur = (overPainting ? 24 : 20) + glowBoost;
       ctx.shadowOffsetY = 0;
       ctx.fillStyle = '#FFD166';
     } else if (isPast) {
@@ -1457,12 +1485,87 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
   const isPortrait = aspect === '9:16';
   const introEnd = prepared?.introEndSec ?? VIDEO_INTRO_SEC;
   const outroStart = prepared?.outroStartSec ?? Math.max(introEnd + 1, totalSec - VIDEO_OUTRO_SEC);
+  const reactive = sampleAudioReactiveFrame(prepared?.audioProfile, currentSec, introEnd, audioLevel);
   const sceneUrls = video.lineBackgrounds && video.lineBackgrounds.length > 0 ? video.lineBackgrounds : null;
+  const useProcedural = Boolean(video.useProceduralScenes && video.noorFrameCues && video.noorFrameCues.length > 0);
   let renderedPaintedScene = false;
   let activeLineSceneIdx = 0;
 
-  // 1. Custom Per-Line Painted Cinematic Background (if provided) OR Deep Emerald Gradient
-  if (sceneUrls) {
+  // 1a. Procedural NoorFrame Word-by-Word Nature & Strict Silhouette-Only Background
+  if (useProcedural && video.noorFrameCues) {
+    const cues = video.noorFrameCues;
+    let segIdx = 0;
+    let segProgress = 0;
+    let activeWordText = '';
+    if (prepared && prepared.segments.length > 0) {
+      if (currentSec < introEnd) {
+        segIdx = 0;
+        segProgress = Math.min(1, currentSec / Math.max(0.5, introEnd));
+      } else if (currentSec >= outroStart) {
+        segIdx = Math.min(cues.length - 1, prepared.segments.length - 1);
+        segProgress = Math.min(1, (currentSec - outroStart) / Math.max(0.5, totalSec - outroStart));
+      } else {
+        const found = prepared.segments.findIndex(
+          (s) => currentSec >= s.startSec && currentSec < s.endSec
+        );
+        segIdx = found === -1 ? prepared.segments.length - 1 : found;
+        const seg = prepared.segments[segIdx];
+        const span = Math.max(0.8, seg.endSec - seg.startSec);
+        segProgress = Math.max(0, Math.min(1, (currentSec - seg.startSec) / span));
+        for (const ln of seg.lines) {
+          for (const wd of ln.words) {
+            if (currentSec >= wd.startSec) activeWordText = wd.word;
+          }
+        }
+      }
+    }
+    const clampedIdx = Math.max(0, Math.min(cues.length - 1, segIdx));
+    activeLineSceneIdx = clampedIdx;
+    const activeCue = cues[clampedIdx];
+    const prevCue = clampedIdx > 0 ? cues[clampedIdx - 1] : null;
+    const wordScene: NoorFrameSceneKind | null = activeWordText
+      ? matchWordToNoorScene(activeWordText)
+      : null;
+    const targetScene: NoorFrameSceneKind = wordScene ?? activeCue.scene;
+    const baseScene: NoorFrameSceneKind = prevCue ? prevCue.scene : activeCue.scene;
+    const crossFadeSec = 0.85;
+    const activeSegStart =
+      prepared?.segments[segIdx]?.startSec ?? introEnd;
+    const blendAlpha =
+      prevCue && currentSec >= activeSegStart && currentSec - activeSegStart < crossFadeSec
+        ? Math.max(0, Math.min(1, (currentSec - activeSegStart) / crossFadeSec))
+        : 1;
+
+    ctx.fillStyle = '#021610';
+    ctx.fillRect(0, 0, width, height);
+
+    if (prevCue && blendAlpha < 0.995) {
+      drawProceduralNatureScene(ctx, width, height, baseScene, currentSec, 1, reactive, 1);
+    }
+    drawProceduralNatureScene(
+      ctx,
+      width,
+      height,
+      targetScene,
+      currentSec,
+      segProgress,
+      reactive,
+      prevCue && blendAlpha < 0.995 ? blendAlpha : 1
+    );
+    drawHumanSilhouette(ctx, width, height, activeCue.silhouette, currentSec, reactive);
+
+    // Subtle emerald-dark bottom scrim keeps frosted Nastaliq subtitle bar crisp
+    const storyScrim = ctx.createLinearGradient(0, 0, 0, height);
+    storyScrim.addColorStop(0, 'rgba(2, 18, 13, 0.34)');
+    storyScrim.addColorStop(0.18, 'rgba(2, 18, 13, 0.04)');
+    storyScrim.addColorStop(0.56, 'rgba(2, 18, 13, 0.06)');
+    storyScrim.addColorStop(0.76, 'rgba(2, 18, 13, 0.42)');
+    storyScrim.addColorStop(1, 'rgba(2, 18, 13, 0.78)');
+    ctx.fillStyle = storyScrim;
+    ctx.fillRect(0, 0, width, height);
+    renderedPaintedScene = true;
+  } else if (sceneUrls) {
+    // 1b. Custom Per-Line Painted Cinematic Background (if provided) OR Deep Emerald Gradient
     ctx.fillStyle = '#021610';
     ctx.fillRect(0, 0, width, height);
 
@@ -1587,20 +1690,22 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       width * (isPortrait ? 0.78 : 0.86),
       height * (isPortrait ? 0.12 : 0.17),
       isPortrait ? 42 : 36,
-      currentSec
+      currentSec,
+      reactive
     );
   }
 
   // 3. Mood-Aware Ambient Motion Layer (rain streaks, dawn light rays, lantern bokeh & dust motes)
-  drawMoodAmbientParticles(ctx, width, height, currentSec, video.category);
+  drawMoodAmbientParticles(ctx, width, height, currentSec, video.category, reactive);
 
-  // 4. Refined Double Islamic Frame & Corner Filigree
+  // 4. Refined Double Islamic Frame & Corner Filigree (subtly breathes with vocal loudness)
   const pad = isPortrait ? 30 : 28;
+  const frameGlow = reactive.isPaused ? 0 : Math.min(0.22, reactive.rms * 0.18 + reactive.onset * 0.1);
   ctx.save();
-  ctx.strokeStyle = 'rgba(229, 193, 104, 0.28)';
+  ctx.strokeStyle = `rgba(229, 193, 104, ${(0.28 + frameGlow).toFixed(3)})`;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(pad, pad, width - pad * 2, height - pad * 2);
-  ctx.strokeStyle = 'rgba(229, 193, 104, 0.14)';
+  ctx.strokeStyle = `rgba(229, 193, 104, ${(0.14 + frameGlow * 0.55).toFixed(3)})`;
   ctx.lineWidth = 1;
   ctx.strokeRect(pad + 10, pad + 10, width - (pad + 10) * 2, height - (pad + 10) * 2);
   ctx.restore();
@@ -1723,13 +1828,14 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
         ctx.restore();
       }
 
-      drawWaveformBar(
+      drawDualAudioVisualizer(
         ctx,
         width / 2,
         height - (isPortrait ? 68 : 38),
-        isPortrait ? 210 : 240,
+        isPortrait ? 220 : 250,
         currentSec,
-        audioLevel,
+        reactive,
+        style,
         prepared !== null
       );
     }
@@ -1969,6 +2075,24 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       const centerZoneY = isStory ? height * (isPortrait ? 0.72 : 0.72) : height * (isPortrait ? 0.45 : 0.44);
       const startY = centerZoneY - blockHeight / 2 + lineHeight / 2;
 
+      if (useProcedural) {
+        const stripPadX = isPortrait ? 38 : 66;
+        const stripTop = startY - lineHeight * 0.56;
+        const hasHiCap = Boolean(isStory && video.captionHiLines && video.captionHiLines[activeIdx]);
+        const stripBottom = Math.min(
+          height - (isPortrait ? 174 : 96),
+          startY + blockHeight + (hasHiCap ? (isPortrait ? 68 : 50) : (isPortrait ? 26 : 18))
+        );
+        drawSubtitleGlassStrip(
+          ctx,
+          stripPadX,
+          stripTop,
+          width - stripPadX * 2,
+          Math.max(lineHeight, stripBottom - stripTop),
+          reactive.rms
+        );
+      }
+
       for (let r = 0; r < visualRows.length; r += 1) {
         drawSyncedUrduRow(
           ctx,
@@ -1976,7 +2100,8 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
           width / 2,
           startY + r * lineHeight,
           currentSec,
-          renderedPaintedScene
+          renderedPaintedScene,
+          reactive
         );
       }
 
@@ -2052,14 +2177,15 @@ export function renderPoetryVideoFrame(params: RenderFrameParams): void {
       ctx.restore();
     }
 
-    // Minimal golden audio-reactive waveform bar
-    drawWaveformBar(
+    // Style-matched dual audio-reactive visualizer (tarannum flowing ribbon vs taht_ul_lafz bars)
+    drawDualAudioVisualizer(
       ctx,
       width / 2,
       height - (isPortrait ? 120 : 48),
-      isPortrait ? 240 : 260,
+      isPortrait ? 248 : 268,
       currentSec,
-      audioLevel,
+      reactive,
+      style,
       isSpeaking
     );
   }
