@@ -6,7 +6,6 @@ import {
   Copy,
   Download,
   Feather,
-  Film,
   ImageDown,
   Loader2,
   Mic,
@@ -54,10 +53,22 @@ import {
 } from '../lib/urduPoetryMastering';
 import type { ReadingFontSize } from './FazailAmaalReader';
 import { IslamicBookPage, triggerBookPagePrint } from './IslamicBookPage';
-import { UrduPoetryVideoStudio } from './UrduPoetryVideoStudio';
+import { LongFormKalamView } from './LongFormKalamView';
 import { SherPhotoDownloadModal } from './SherPhotoDownloadModal';
 import { getSherCardBackground } from '../lib/poetrySceneLibrary';
-import { selectBestBrowserUrduVoice } from '../lib/urduPoetryVideoEngine';
+
+function selectBestBrowserUrduVoice(): SpeechSynthesisVoice | null {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (voices.length === 0) return null;
+  const exactUrdu = voices.find((v) => /^ur(-|_|$)/i.test(v.lang));
+  if (exactUrdu) return exactUrdu;
+  const nameUrdu = voices.find((v) => /urdu/i.test(v.name));
+  if (nameUrdu) return nameUrdu;
+  const exactHindi = voices.find((v) => /^hi(-|_|$)/i.test(v.lang));
+  if (exactHindi) return exactHindi;
+  return voices.find((v) => /en-IN/i.test(v.lang)) || null;
+}
 
 const SCRIPT_STORAGE_KEY = 'urdu_poetry_script_mode_v1';
 const AUDIO_STYLE_STORAGE_KEY = 'urdu_poetry_audio_style_v1';
@@ -138,7 +149,7 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
   const isHindi = language === 'hi';
   const dir = isUrdu ? 'rtl' : 'ltr';
 
-  const [viewMode, setViewMode] = useState<'read' | 'video'>('read');
+  const [viewMode, setViewMode] = useState<'read' | 'kalam'>('read');
   const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
   const [lengthFilter, setLengthFilter] = useState<PoetryLengthFilter>('all');
   const [selectedPoet, setSelectedPoet] = useState<string>('all');
@@ -696,9 +707,9 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
   const showHindi = scriptMode === 'ur_hi' || scriptMode === 'all';
   const showRoman = scriptMode === 'ur_roman' || scriptMode === 'all';
 
-  const handleSwitchViewMode = (mode: 'read' | 'video') => {
+  const handleSwitchViewMode = (mode: 'read' | 'kalam') => {
     if (mode === viewMode) return;
-    if (mode === 'video') {
+    if (mode === 'kalam') {
       cleanupPlayback(true);
     }
     setViewMode(mode);
@@ -706,7 +717,7 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
 
   return (
     <div dir={dir} className="space-y-4">
-      {/* Top Folder Switcher: Read Anthology vs 160-Video Studio */}
+      {/* Top Folder Switcher: Read Anthology vs Long-form Kalam */}
       <div className="no-print bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-1.5 inline-flex flex-wrap items-center gap-1.5 w-full sm:w-auto">
         <button
           type="button"
@@ -729,26 +740,26 @@ export const UrduPoetryView: React.FC<UrduPoetryViewProps> = ({ fontSize }) => {
 
         <button
           type="button"
-          onClick={() => handleSwitchViewMode('video')}
+          onClick={() => handleSwitchViewMode('kalam')}
           className={`flex-1 sm:flex-initial min-h-[42px] px-4 rounded-xl inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-black transition-colors cursor-pointer whitespace-nowrap ${
-            viewMode === 'video'
+            viewMode === 'kalam'
               ? 'bg-[#064E3B] text-white shadow-xs'
               : 'text-[#064E3B] hover:bg-[#F2E9D6]'
           }`}
         >
-          <Film className="w-4 h-4 shrink-0" />
+          <BookOpen className="w-4 h-4 shrink-0" />
           <span className={isUrdu ? 'font-nastaleeq text-base leading-none' : ''}>
             {isUrdu
-              ? 'ویڈیو فولڈر (100)'
+              ? 'طویل کلام (24)'
               : isHindi
-                ? 'वीडियो फ़ोल्डर (100)'
-                : 'Video Folder (100)'}
+                ? 'दीर्घ कलाम (24)'
+                : 'Long-form Kalam (24)'}
           </span>
         </button>
       </div>
 
-      {viewMode === 'video' ? (
-        <UrduPoetryVideoStudio />
+      {viewMode === 'kalam' ? (
+        <LongFormKalamView />
       ) : (
         <>
       {/* Archival Control Panel (No Print) */}

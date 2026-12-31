@@ -1,4 +1,11 @@
-import type { VideoPoetryCategoryId } from './poetryVideos';
+type VideoPoetryCategoryId =
+  | 'hamd'
+  | 'naat'
+  | 'sabr'
+  | 'taubah'
+  | 'dard'
+  | 'akhlaq'
+  | 'hosla';
 import type { PoetryCategoryId } from './urduPoetryTypes';
 import sunlitTurquoiseDome from '../assets/images/sunlit_turquoise_dome_1798200255439.jpg';
 import sunlitMarbleArches from '../assets/images/sunlit_marble_arches_1798200254976.jpg';
