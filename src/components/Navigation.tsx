@@ -34,7 +34,8 @@ export type TabType =
   | 'meeting'
   | 'admin_portal'
   | 'settings'
-  | 'app_settings';
+  | 'app_settings'
+  | 'student_directory';
 
 interface NavigationProps {
   activeTab: TabType;

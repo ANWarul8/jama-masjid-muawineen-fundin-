@@ -815,39 +815,6 @@ export const PdfReportModal: React.FC<PdfReportModalProps> = ({
                   </div>
                 )}
 
-                {/* Jama Masjid WhatsApp Group QR Code Badge: Positioned at Top Right Corner of EVERY Page */}
-                {isMasjid && (
-                  <div
-                    className="whatsapp-group-badge absolute top-1 right-1 sm:top-2 sm:right-2 z-20 flex flex-col items-center bg-white/95 p-1 rounded-md border border-slate-300 shadow-2xs select-none"
-                    style={{ direction: 'rtl' }}
-                  >
-                    <div className="w-[42px] h-[42px] sm:w-[46px] sm:h-[46px] p-0.5 bg-white rounded border border-slate-200 overflow-hidden flex items-center justify-center">
-                      <img
-                        src="/assets/aistudio/jama_masjid_whatsapp_qr_clean.jpg"
-                        alt="جامع مسجد واٹس ایپ گروپ کیو آر"
-                        className="w-full h-full object-contain"
-                        crossOrigin="anonymous"
-                      />
-                    </div>
-                    <span className="text-[7.5px] font-bold text-emerald-950 font-nastaleeq leading-none mt-0.5 block text-center">
-                      {language === 'ur'
-                        ? 'واٹس ایپ گروپ'
-                        : language === 'hi'
-                          ? 'व्हाट्सएप ग्रुप'
-                          : 'WhatsApp Group'}
-                    </span>
-                    <a
-                      href="https://chat.whatsapp.com/IZf1IxHGjn5Ju6gUEB2KiP?s=cl&p=a&iam=2"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-[6.5px] font-mono text-emerald-800 hover:text-emerald-950 block text-center leading-none mt-0.5 font-bold tracking-tighter"
-                      title="https://chat.whatsapp.com/IZf1IxHGjn5Ju6gUEB2KiP?s=cl&p=a&iam=2"
-                    >
-                      chat.whatsapp.com
-                    </a>
-                  </div>
-                )}
-
                 {/* Header: Full header on Page 1, clean running header on Page 2+ */}
                 {page.isFirstPage ? (
                   <div className="relative z-10 pb-1 border-b border-emerald-800/30 print:pb-0.5">

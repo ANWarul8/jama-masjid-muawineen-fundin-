@@ -4,6 +4,34 @@
  * for reflective reading, styled poster downloads, and effortless sharing.
  */
 
+// 6 newly generated theme-specific hero paintings (zero human faces, no text)
+import kalamHamdDawn from '../assets/images/kalam_hamd_dawn_1798740305047.jpg';
+import kalamNaatMadinah from '../assets/images/kalam_naat_madinah_1798740305228.jpg';
+import kalamSabrDunes from '../assets/images/kalam_sabr_dunes_1798740305196.jpg';
+import kalamTaubahRain from '../assets/images/kalam_taubah_rain_1798740307181.jpg';
+import kalamWaldainHome from '../assets/images/kalam_waldain_home_1798740308492.jpg';
+import kalamAakhiratHorizon from '../assets/images/kalam_aakhirat_horizon_1798740306769.jpg';
+
+// 18 distinct existing curated Islamic art images (zero human faces, no text)
+import imgTurquoiseDome from '../assets/images/sunlit_turquoise_dome_1798200255439.jpg';
+import imgMunajatLanterns from '../assets/images/munajat1_scene1_lanterns_1798176873629.jpg';
+import imgRehalDawn from '../assets/images/sunlit_rehal_dawn_1798200255761.jpg';
+import imgNaatStainedGlass from '../assets/images/mood_naat_stained_glass_1798301161812.jpg';
+import imgMarbleArches from '../assets/images/sunlit_marble_arches_1798200254976.jpg';
+import imgBrassLanternArch from '../assets/images/sunlit_brass_lanterns_arch_1798200255046.jpg';
+import imgSabrOasis from '../assets/images/mood_sabr_desert_oasis_1798199281522.jpg';
+import imgSabrGoldenDunes from '../assets/images/mood_sabr_golden_dunes_1798301162530.jpg';
+import imgMountainRise from '../assets/images/mood_hosla_mountain_rise_1798199283475.jpg';
+import imgTaubahRainLantern from '../assets/images/mood_taubah_rain_lantern_1798199318242.jpg';
+import imgRainLane from '../assets/images/munajat2_scene3_rain_lane_1798176882184.jpg';
+import imgCourtyard from '../assets/images/munajat1_scene3_courtyard_1798176872989.jpg';
+import imgLanternVeranda from '../assets/images/mood_akhlaq_lantern_veranda_1798199280746.jpg';
+import imgOliveCourtyard from '../assets/images/sunlit_olive_courtyard_1798200259691.jpg';
+import imgCandlesRoses from '../assets/images/mood_classical_candles_roses_1798301160629.jpg';
+import imgGardenStream from '../assets/images/mood_homeland_garden_stream_1798301162051.jpg';
+import imgMunajatGarden from '../assets/images/munajat1_scene4_garden_1798176876896.jpg';
+import imgSunriseLake from '../assets/images/munajat2_scene4_sunrise_lake_1798176879174.jpg';
+
 export type KalamCategoryId =
   | 'hamd'
   | 'naat'
@@ -33,6 +61,9 @@ export interface LongFormKalam {
   reflectionEn: string;
   authorUr: string;
   authorEn: string;
+  /** Unique theme-matched zero-human background image for card & PNG poster */
+  backgroundImage: string;
+  imageAltEn: string;
   featured?: boolean;
 }
 
@@ -75,6 +106,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Never despair at the door of Allah; He hears even silent prayers.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: kalamHamdDawn,
+    imageAltEn: 'Golden dawn sunlight over a serene turquoise mosque dome and reflecting pool',
   },
   {
     id: 'kalam-02',
@@ -95,6 +128,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Gratitude brings blessing to sustenance and peace to the heart.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgTurquoiseDome,
+    imageAltEn: 'Sunlit turquoise dome and warm architectural courtyard',
   },
   {
     id: 'kalam-03',
@@ -115,6 +150,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'One tear shed in prostration heals a thousand hidden wounds.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgMunajatLanterns,
+    imageAltEn: 'Warm glowing lanterns illuminating a quiet night courtyard',
   },
   {
     id: 'kalam-04',
@@ -134,6 +171,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Even when delayed, what Allah writes is always the finest good.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgRehalDawn,
+    imageAltEn: 'Wooden book stand bathed in tranquil morning light',
   },
 
   // ── 2. NAAT & ADAB (4 Kalams) ──
@@ -158,6 +197,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Abundant salawat lifts sorrow and illuminates the heart.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: kalamNaatMadinah,
+    imageAltEn: 'Emerald stained glass archways and glowing brass lanterns at twilight',
   },
   {
     id: 'kalam-06',
@@ -178,6 +219,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'True love shines through following the Sunnah with noble character.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgNaatStainedGlass,
+    imageAltEn: 'Vibrant stained glass light filtering into a calm sanctuary',
   },
   {
     id: 'kalam-07',
@@ -198,6 +241,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Remembrance of the Prophet ﷺ turns a weary heart into a garden.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgMarbleArches,
+    imageAltEn: 'Serene sunlit white marble arches casting soft shadows',
   },
   {
     id: 'kalam-08',
@@ -217,6 +262,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Gentleness and forgiveness remain the highest spiritual strength.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgBrassLanternArch,
+    imageAltEn: 'Ornate brass lanterns beneath a carved Islamic archway',
   },
 
   // ── 3. SABR & TAWAKKUL (4 Kalams) ──
@@ -241,6 +288,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'With every hardship comes ease; hold firmly to your trust in Allah.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: kalamSabrDunes,
+    imageAltEn: 'Sunlight breaking through clouds over serene desert dunes and oasis palms',
   },
   {
     id: 'kalam-10',
@@ -261,6 +310,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Autumn never lasts forever; spring always follows patient faith.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgSabrOasis,
+    imageAltEn: 'Peaceful desert oasis glowing in warm golden dusk',
   },
   {
     id: 'kalam-11',
@@ -281,6 +332,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Silent patience is worship rewarded beyond all human measure.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgSabrGoldenDunes,
+    imageAltEn: 'Quiet golden sand dunes under a calm twilight sky',
   },
   {
     id: 'kalam-12',
@@ -300,6 +353,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Effort is our duty; the outcome is a trust placed with Allah.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgMountainRise,
+    imageAltEn: 'Radiant sunrise cresting over serene mountain peaks',
   },
 
   // ── 4. TAUBAH & DUA (4 Kalams) ──
@@ -324,6 +379,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'The door of repentance stays open; returning sincerely is never too late.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: kalamTaubahRain,
+    imageAltEn: 'Night rain glistening on an antique brass lantern beside a stone archway',
   },
   {
     id: 'kalam-14',
@@ -344,6 +401,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Allah hears every prayer and answers it in the wisest form.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgTaubahRainLantern,
+    imageAltEn: 'Warm lantern light reflecting softly in peaceful evening rain',
   },
   {
     id: 'kalam-15',
@@ -364,6 +423,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'One honest moment of remorse lifts a lifetime of heaviness.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgRainLane,
+    imageAltEn: 'Quiet rain-washed stone lane glowing with gentle amber reflections',
   },
   {
     id: 'kalam-16',
@@ -383,6 +444,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'True serenity lives only in remembrance of Allah and quiet prayer.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgCourtyard,
+    imageAltEn: 'Tranquil evening sanctuary courtyard inviting silent prayer',
   },
 
   // ── 5. WALDAIN (4 Kalams) ──
@@ -407,6 +470,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Serving parents and earning their prayer unlocks blessing in both worlds.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: kalamWaldainHome,
+    imageAltEn: 'Warm courtyard veranda at dusk with brass lantern, olive tree, and folded prayer rug',
   },
   {
     id: 'kalam-18',
@@ -427,6 +492,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'A father’s silent sacrifices build the foundation of every triumph.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgLanternVeranda,
+    imageAltEn: 'Nostalgic lantern-lit home veranda glowing warmly at sunset',
   },
   {
     id: 'kalam-19',
@@ -447,6 +514,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Give parents your time and tenderness today—it is priceless.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgOliveCourtyard,
+    imageAltEn: 'Peaceful ancient olive courtyard bathed in soft afternoon light',
   },
   {
     id: 'kalam-20',
@@ -466,6 +535,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Keep sending ongoing charity and sincere prayers for them.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgCandlesRoses,
+    imageAltEn: 'Gentle candlelight and soft roses in a quiet commemorative setting',
   },
 
   // ── 6. ZINDAGI & AAKHIRAT (4 Kalams) ──
@@ -490,6 +561,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Good character and kind deeds today are our true lasting wealth.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: kalamAakhiratHorizon,
+    imageAltEn: 'Solitary winding stone path over misty hills toward a calm sunrise horizon',
   },
   {
     id: 'kalam-22',
@@ -510,6 +583,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Breaking hearts is easy; mending them is true nobility.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgGardenStream,
+    imageAltEn: 'Peaceful garden stream winding gently through lush calm greenery',
   },
   {
     id: 'kalam-23',
@@ -530,6 +605,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Never belittle a small kindness; it may open the gate of mercy.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgMunajatGarden,
+    imageAltEn: 'Serene walled garden resting quietly in soft dawn light',
   },
   {
     id: 'kalam-24',
@@ -549,6 +626,8 @@ export const LONG_FORM_KALAMS: LongFormKalam[] = [
     reflectionEn: 'Every breath is precious—spend it in faith and service.',
     authorUr: DEFAULT_AUTHOR_UR,
     authorEn: DEFAULT_AUTHOR_EN,
+    backgroundImage: imgSunriseLake,
+    imageAltEn: 'Still reflective lake meeting a luminous sunrise horizon',
   },
 ];
 

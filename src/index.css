@@ -499,49 +499,6 @@ html[lang="hi"] .font-arabic {
     page-break-inside: avoid !important;
   }
 
-  /* Fixed repeating QR badge for Jama Masjid printed pages */
-  .print-fixed-qr-badge {
-    position: fixed !important;
-    top: 2.5mm !important;
-    z-index: 99999 !important;
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: center !important;
-  }
-  [dir="rtl"] .print-fixed-qr-badge {
-    left: 4mm !important;
-    right: auto !important;
-  }
-  [dir="ltr"] .print-fixed-qr-badge {
-    right: 4mm !important;
-    left: auto !important;
-  }
-  .print-fixed-qr-badge .qr-box {
-    width: 52px !important;
-    height: 52px !important;
-    padding: 1.5px !important;
-    background: #ffffff !important;
-    border: 1px solid #94a3b8 !important;
-    border-radius: 6px !important;
-    overflow: hidden !important;
-    box-shadow: 0 1px 2px rgba(0,0,0,0.08) !important;
-  }
-  .print-fixed-qr-badge img {
-    width: 100% !important;
-    height: 100% !important;
-    object-fit: cover !important;
-    display: block !important;
-  }
-  .print-fixed-qr-badge .qr-label {
-    font-size: 8px !important;
-    font-weight: 700 !important;
-    color: #064e3b !important;
-    margin-top: 1.5px !important;
-    text-align: center !important;
-    line-height: 1 !important;
-    white-space: nowrap !important;
-  }
-
   /* Ultra-faint watermark: Exactly centered per page with exact single-layer 0.022 opacity */
   .watermark-bg,
   .pdf-page .watermark-bg,
@@ -994,6 +951,47 @@ html[lang="hi"] .font-arabic {
   body.is-printing-book-page .islamic-book-running-footer {
     display: flex !important;
     border-color: #C9B794 !important;
+  }
+
+  /* Student Directory print sheet renders its own top-right brand header & 6% diagonal watermark */
+  body.is-printing-student-roster .print-brand-watermark,
+  body.is-printing-book-page:has(.student-directory-print-sheet) .print-brand-watermark {
+    display: none !important;
+  }
+
+  body.is-printing-book-page .student-directory-print-sheet .student-print-latin {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif !important;
+    direction: ltr !important;
+    unicode-bidi: isolate !important;
+  }
+
+  body.is-printing-book-page .student-print-watermark {
+    position: fixed !important;
+    inset: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    pointer-events: none !important;
+    z-index: 9999 !important;
+    overflow: hidden !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.is-printing-book-page .student-print-watermark-inner {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 3mm !important;
+    transform: rotate(-30deg) !important;
+    opacity: 0.06 !important;
+    white-space: nowrap !important;
+  }
+
+  body.is-printing-book-page .student-print-qr-footer {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
   /* Pure-white compact override for Taqreer book-page printing (Fehrist & Month Index) */

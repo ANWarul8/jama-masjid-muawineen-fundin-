@@ -140,6 +140,11 @@ const EntityRegistrationView = lazyWithRetry(() =>
     default: m.EntityRegistrationView,
   }))
 );
+const StudentDirectoryModule = lazyWithRetry(() =>
+  import('./modules/08-student-directory').then((m) => ({
+    default: m.StudentDirectoryModule,
+  }))
+);
 const NamazAlertSettingsModal = lazyWithRetry(() =>
   import('./components/NamazAlertSettingsModal').then((m) => ({
     default: m.NamazAlertSettingsModal,
@@ -232,6 +237,7 @@ const ALL_ACCESSIBLE_TABS: TabType[] = [
   'app_settings',
   'settings',
   'meeting',
+  'student_directory',
 ];
 
 export const App: React.FC = () => {
@@ -1055,6 +1061,9 @@ export const App: React.FC = () => {
         ) : (
           renderRestrictedGate()
         );
+
+      case 'student_directory':
+        return <StudentDirectoryModule />;
 
       case 'matrix':
         return canViewFolder('muawineen') ? (

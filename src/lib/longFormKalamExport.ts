@@ -12,7 +12,7 @@ import {
   type LongFormKalam,
 } from './longFormKalamData';
 
-export type KalamPosterTheme = 'emerald' | 'parchment';
+export type KalamPosterTheme = 'rich' | 'deep';
 
 const BOOKMARKS_KEY = 'long_form_kalam_bookmarks_v1';
 const DOWNLOADED_KEY = 'long_form_kalam_downloaded_v1';
@@ -53,6 +53,53 @@ async function ensureUrduFontReady(): Promise<void> {
   } catch {
     // proceed with fallback font
   }
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    if (!src || typeof Image === 'undefined') {
+      resolve(null);
+      return;
+    }
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timer = window.setTimeout(() => resolve(null), 3500);
+    img.onload = () => {
+      window.clearTimeout(timer);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = src;
+  });
+}
+
+function drawImageCover(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  targetW: number,
+  targetH: number
+): void {
+  const imgRatio = img.naturalWidth / Math.max(1, img.naturalHeight);
+  const targetRatio = targetW / Math.max(1, targetH);
+  let drawW = targetW;
+  let drawH = targetH;
+  let offsetX = 0;
+  let offsetY = 0;
+
+  if (imgRatio > targetRatio) {
+    drawH = targetH;
+    drawW = targetH * imgRatio;
+    offsetX = (targetW - drawW) / 2;
+  } else {
+    drawW = targetW;
+    drawH = targetW / imgRatio;
+    offsetY = (targetH - drawH) / 2;
+  }
+
+  ctx.drawImage(img, offsetX, offsetY, drawW, drawH);
 }
 
 function wrapUrduLine(
@@ -122,9 +169,12 @@ function safeSlug(id: string): string {
 
 export async function renderKalamPosterCanvas(
   kalam: LongFormKalam,
-  theme: KalamPosterTheme
+  theme: KalamPosterTheme = 'rich'
 ): Promise<HTMLCanvasElement> {
-  await ensureUrduFontReady();
+  const [, bgImg] = await Promise.all([
+    ensureUrduFontReady(),
+    loadImageElement(kalam.backgroundImage),
+  ]);
 
   const width = 1080;
   const height = 1350;
@@ -134,35 +184,67 @@ export async function renderKalamPosterCanvas(
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas unavailable');
 
-  const isEmerald = theme === 'emerald';
+  const isDeep = theme === 'deep';
   const cat = KALAM_CATEGORY_MAP.get(kalam.category);
 
-  // Background
-  if (isEmerald) {
-    const grad = ctx.createRadialGradient(width * 0.5, height * 0.22, 60, width * 0.5, height * 0.55, 980);
-    grad.addColorStop(0, '#0D4F3B');
-    grad.addColorStop(0.55, '#052E22');
-    grad.addColorStop(1, '#021912');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
-  } else {
-    const grad = ctx.createLinearGradient(0, 0, 0, height);
-    grad.addColorStop(0, '#FBF6EC');
-    grad.addColorStop(0.5, '#F6EFE1');
-    grad.addColorStop(1, '#EDE2CC');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, width, height);
+  // Base fallback gradient
+  const fallbackGrad = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.25,
+    80,
+    width * 0.5,
+    height * 0.58,
+    1020
+  );
+  fallbackGrad.addColorStop(0, '#0D4F3B');
+  fallbackGrad.addColorStop(0.55, '#052E22');
+  fallbackGrad.addColorStop(1, '#021610');
+  ctx.fillStyle = fallbackGrad;
+  ctx.fillRect(0, 0, width, height);
+
+  // Theme-matched background photograph (cover-cropped)
+  if (bgImg) {
+    ctx.save();
+    drawImageCover(ctx, bgImg, width, height);
+    ctx.restore();
   }
 
-  // Refined double hairline frame + subtle corners
+  // Dark measured scrim for effortless white & antique-gold Nastaliq legibility
+  const topScrim = isDeep ? 0.68 : 0.5;
+  const midScrim = isDeep ? 0.8 : 0.64;
+  const botScrim = isDeep ? 0.92 : 0.84;
+
+  const linearScrim = ctx.createLinearGradient(0, 0, 0, height);
+  linearScrim.addColorStop(0, `rgba(2, 18, 13, ${topScrim})`);
+  linearScrim.addColorStop(0.32, `rgba(2, 20, 14, ${midScrim})`);
+  linearScrim.addColorStop(0.7, `rgba(2, 16, 11, ${midScrim + 0.08})`);
+  linearScrim.addColorStop(1, `rgba(2, 12, 8, ${botScrim})`);
+  ctx.fillStyle = linearScrim;
+  ctx.fillRect(0, 0, width, height);
+
+  // Subtle center vignette to lift verse contrast without hiding photo edges
+  const vignette = ctx.createRadialGradient(
+    width * 0.5,
+    height * 0.5,
+    220,
+    width * 0.5,
+    height * 0.5,
+    860
+  );
+  vignette.addColorStop(0, isDeep ? 'rgba(0, 0, 0, 0.25)' : 'rgba(0, 0, 0, 0.14)');
+  vignette.addColorStop(1, 'rgba(0, 0, 0, 0.52)');
+  ctx.fillStyle = vignette;
+  ctx.fillRect(0, 0, width, height);
+
+  // Refined double antique-gold hairline frame + corners
   const pad = 54;
-  const outerStroke = isEmerald ? 'rgba(229, 193, 104, 0.36)' : 'rgba(6, 78, 59, 0.24)';
-  const innerStroke = isEmerald ? 'rgba(229, 193, 104, 0.18)' : 'rgba(6, 78, 59, 0.12)';
-  const cornerStroke = isEmerald ? 'rgba(229, 193, 104, 0.62)' : 'rgba(138, 106, 40, 0.52)';
-  const titleColor = isEmerald ? '#F3DDA0' : '#064E3B';
-  const bodyColor = isEmerald ? '#F8F5EC' : '#1C1917';
-  const mutedColor = isEmerald ? 'rgba(243, 221, 160, 0.78)' : '#57534E';
-  const dividerColor = isEmerald ? 'rgba(229, 193, 104, 0.4)' : 'rgba(6, 78, 59, 0.22)';
+  const outerStroke = 'rgba(243, 221, 160, 0.44)';
+  const innerStroke = 'rgba(243, 221, 160, 0.22)';
+  const cornerStroke = 'rgba(243, 221, 160, 0.72)';
+  const goldColor = '#F3DDA0';
+  const whiteColor = '#F8F5EC';
+  const mutedGold = 'rgba(243, 221, 160, 0.86)';
+  const dividerColor = 'rgba(243, 221, 160, 0.48)';
 
   ctx.strokeStyle = outerStroke;
   ctx.lineWidth = 2;
@@ -176,24 +258,32 @@ export async function renderKalamPosterCanvas(
   drawCornerAccent(ctx, pad, height - pad, 56, 1, -1, cornerStroke);
   drawCornerAccent(ctx, width - pad, height - pad, 56, -1, -1, cornerStroke);
 
+  // Subtle shadow for razor-sharp text over photography
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+  ctx.shadowBlur = 12;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 2;
+
   // Bismillah & Category header
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.direction = 'rtl';
-  ctx.fillStyle = titleColor;
+  ctx.fillStyle = goldColor;
   ctx.font = '600 38px "Amiri", "Scheherazade New", serif';
   ctx.fillText('بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ', width / 2, 152);
 
-  ctx.fillStyle = mutedColor;
+  ctx.fillStyle = mutedGold;
   ctx.font = `600 28px ${URDU_FONT}`;
   ctx.fillText(cat ? `${cat.ur}  ·  طویل کلام` : 'طویل کلام', width / 2, 224);
 
-  // Title
-  ctx.fillStyle = titleColor;
+  // Title in antique gold
+  ctx.fillStyle = goldColor;
   ctx.font = `700 54px ${URDU_FONT}`;
   ctx.fillText(kalam.titleUr, width / 2, 316, width - 190);
 
   // Ornamental hairline divider
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   const drawDivider = (y: number) => {
     const g = ctx.createLinearGradient(220, 0, width - 220, 0);
     g.addColorStop(0, 'rgba(0,0,0,0)');
@@ -208,8 +298,8 @@ export async function renderKalamPosterCanvas(
   };
   drawDivider(382);
 
-  // Auto-fit 4–6 Urdu lines gracefully inside center band (y: 420..1040)
-  const maxTextW = width - 210;
+  // Auto-fit 4–6 pure-white Urdu lines gracefully inside center band (y: 420..1040)
+  const maxTextW = width - 204;
   let fontSize = kalam.lines.length >= 6 ? 42 : kalam.lines.length === 5 ? 45 : 48;
   let wrappedLines: string[] = [];
   let lineHeight = fontSize * 2.02;
@@ -225,7 +315,10 @@ export async function renderKalamPosterCanvas(
   const totalBlockH = wrappedLines.length * lineHeight;
   let cursorY = 720 - totalBlockH / 2 + lineHeight / 2;
 
-  ctx.fillStyle = bodyColor;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.72)';
+  ctx.shadowBlur = 16;
+  ctx.shadowOffsetY = 3;
+  ctx.fillStyle = whiteColor;
   ctx.font = `700 ${fontSize}px ${URDU_FONT}`;
   ctx.direction = 'rtl';
   for (const row of wrappedLines) {
@@ -233,20 +326,25 @@ export async function renderKalamPosterCanvas(
     cursorY += lineHeight;
   }
 
+  ctx.shadowBlur = 0;
+  ctx.shadowOffsetY = 0;
   drawDivider(1068);
 
   // Short reflection line
-  ctx.fillStyle = mutedColor;
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.6)';
+  ctx.shadowBlur = 10;
+  ctx.shadowOffsetY = 2;
+  ctx.fillStyle = mutedGold;
   ctx.font = `600 28px ${URDU_FONT}`;
   ctx.fillText(kalam.reflectionUr, width / 2, 1138, width - 210);
 
   // Attribution footer
-  ctx.fillStyle = titleColor;
+  ctx.fillStyle = goldColor;
   ctx.font = `700 32px ${URDU_FONT}`;
   ctx.fillText(`— ${kalam.authorUr}`, width / 2, 1210);
 
   ctx.direction = 'ltr';
-  ctx.fillStyle = mutedColor;
+  ctx.fillStyle = 'rgba(248, 245, 236, 0.76)';
   ctx.font = `600 18px ${LATIN_FONT}`;
   ctx.fillText('MUAWINEEN UNIFIED HUB  ·  LONG-FORM KALAM', width / 2, 1258);
 
@@ -255,10 +353,10 @@ export async function renderKalamPosterCanvas(
 
 export async function downloadKalamPosterPng(
   kalam: LongFormKalam,
-  theme: KalamPosterTheme
+  theme: KalamPosterTheme = 'rich'
 ): Promise<string> {
   const canvas = await renderKalamPosterCanvas(kalam, theme);
-  const fileName = `muawineen-kalam-${safeSlug(kalam.id)}-${theme}.png`;
+  const fileName = `muawineen-kalam-${safeSlug(kalam.id)}.png`;
 
   const blob = await new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('PNG export failed'))), 'image/png');

@@ -7,10 +7,7 @@ import {
   HADITH_CYCLE_LENGTH,
 } from '../lib/dailyHadiths';
 import { NamazAlertKey } from '../lib/prayerTimes';
-import {
-  URDU_POETRY_MULTILINE_COUNT,
-  URDU_POETRY_TOTAL_COUNT,
-} from '../lib/urduPoetryTypes';
+import { LONG_FORM_KALAMS } from '../lib/longFormKalamData';
 import { PRAYER_FAZILAT_VIRTUES } from '../lib/prayerVirtues';
 import {
   prewarmHadithVoices,
@@ -54,8 +51,8 @@ const KhutbatShaheedView = lazy(() =>
   import('./KhutbatShaheedView').then((m) => ({ default: m.KhutbatShaheedView }))
 );
 
-const UrduPoetryView = lazy(() =>
-  import('./UrduPoetryView').then((m) => ({ default: m.UrduPoetryView }))
+const LongFormKalamView = lazy(() =>
+  import('./LongFormKalamView').then((m) => ({ default: m.LongFormKalamView }))
 );
 
 type HadithFontSize = ReadingFontSize;
@@ -148,12 +145,12 @@ const BOOK_PAGE_META: Record<
   },
   urdu_poetry: {
     icon: Feather,
-    ur: 'اُردو شاعری (منتخب دیوان)',
-    hi: 'उर्दू शायरी (चुनिंदा दीवान)',
-    en: 'Urdu Poetry',
-    subUr: `${URDU_POETRY_TOTAL_COUNT} اشعار، ${URDU_POETRY_MULTILINE_COUNT} رباعیات و نظمیں مع حقیقی مشاعرہ آواز`,
-    subHi: `${URDU_POETRY_TOTAL_COUNT} शेर व ${URDU_POETRY_MULTILINE_COUNT} लंबी रुबाई-नज़्में · हिंदी-रोमन व असली मुशायरा आवाज़`,
-    subEn: `${URDU_POETRY_TOTAL_COUNT} Urdu couplets & ${URDU_POETRY_MULTILINE_COUNT} multi-line poems with warm Mushaira recitation`,
+    ur: 'طویل کلام',
+    hi: 'दीर्घ कलाम',
+    en: 'Long-form Kalam',
+    subUr: `${LONG_FORM_KALAMS.length} منتخب روحانی کلام (4 تا 6 مصرعے) مع موضوعاتی تصاویر، پوسٹر، پرنٹ و شیئر`,
+    subHi: `${LONG_FORM_KALAMS.length} चुनिंदा रूहानी कलाम (4–6 पंक्तियाँ) विषय-आधारित तस्वीरों, पोस्टर व शेयर सहित`,
+    subEn: `${LONG_FORM_KALAMS.length} curated 4–6 line spiritual Kalams with theme imagery, PNG/TXT, print & share`,
   },
 };
 
@@ -909,7 +906,7 @@ export const HadithCollectionView: React.FC<HadithCollectionViewProps> = ({
         </Suspense>
       )}
 
-      {/* Book 7: Urdu Poetry Anthology with Mushaira Taht-ul-Lafz & Tarannum Audio */}
+      {/* Book 7: Theme-Illustrated Long-form Kalam (4–6 lines per Kalam) */}
       {activeBook === 'urdu_poetry' && (
         <Suspense
           fallback={
@@ -917,15 +914,15 @@ export const HadithCollectionView: React.FC<HadithCollectionViewProps> = ({
               <Loader2 className="w-5 h-5 animate-spin" />
               <span className="text-sm font-bold">
                 {isUrdu
-                  ? 'اُردو شاعری کا دیوان لوڈ ہو رہا ہے...'
+                  ? 'طویل کلام لوڈ ہو رہا ہے...'
                   : isHindi
-                    ? 'उर्दू शायरी दीवान लोड हो रहा है...'
-                    : 'Loading Urdu Poetry Anthology...'}
+                    ? 'दीर्घ कलाम लोड हो रहा है...'
+                    : 'Loading Long-form Kalam...'}
               </span>
             </div>
           }
         >
-          <UrduPoetryView fontSize={fontSize} />
+          <LongFormKalamView fontSize={fontSize} />
         </Suspense>
       )}
 

@@ -33,6 +33,7 @@ import {
   Type as TypeIcon,
   PlusCircle,
   Crown,
+  Users,
 } from 'lucide-react';
 
 interface KashkolNavDrawerProps {
@@ -377,6 +378,40 @@ export const KashkolNavDrawer: React.FC<KashkolNavDrawerProps> = ({
                 </span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => handleNavigate('student_directory')}
+              className={`w-full min-h-[50px] px-3 py-2 rounded-xl flex items-center justify-between gap-3 text-start transition-colors cursor-pointer ${
+                activeTab === 'student_directory'
+                  ? 'bg-emerald-900 text-white'
+                  : 'hover:bg-[#EFE9D8] text-slate-900'
+              }`}
+            >
+              <span className="flex items-center gap-3 min-w-0">
+                <Users
+                  className={`w-5 h-5 shrink-0 ${
+                    activeTab === 'student_directory' ? 'text-amber-300' : 'text-emerald-800'
+                  }`}
+                />
+                <span className="min-w-0">
+                  <span className={`${itemTitleFont} block leading-snug`}>
+                    {t('طلباء ڈائریکٹری', 'छात्र डायरेक्टरी', 'Student Directory')}
+                  </span>
+                  <span
+                    className={`text-[11px] block ${
+                      activeTab === 'student_directory' ? 'text-emerald-200' : 'text-slate-500'
+                    }`}
+                  >
+                    {t(
+                      'قرآن شریف بیچ · روستر و پاس ورڈ لاک',
+                      'QURAAN SHAREEF बैच · रोस्टर व पासवर्ड लॉक',
+                      'QURAAN SHAREEF batch · Roster & Login Lock'
+                    )}
+                  </span>
+                </span>
+              </span>
+            </button>
           </section>
 
           {/* SECTION 2: Security & Governance Controls */}

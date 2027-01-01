@@ -1,10 +1,7 @@
 import React, { useState } from 'react';
 import { useMosque } from '../context/MosqueContext';
 import { HADITH_CYCLE_LENGTH } from '../lib/dailyHadiths';
-import {
-  URDU_POETRY_MULTILINE_COUNT,
-  URDU_POETRY_TOTAL_COUNT,
-} from '../lib/urduPoetryTypes';
+import { LONG_FORM_KALAMS } from '../lib/longFormKalamData';
 import {
   ArrowRight,
   BookA,
@@ -211,19 +208,19 @@ const LIBRARY_BOOKS: BookShowcaseItem[] = [
     icon: Feather,
     accentBg: 'bg-[#78350F]',
     accentText: 'text-amber-200',
-    shortTitleUr: 'اُردو شاعری',
-    shortTitleHi: 'उर्दू शायरी',
-    shortTitleEn: 'Urdu Poetry',
-    titleUr: 'اُردو شاعری (منتخب دیوان)',
-    titleHi: 'उर्दू शायरी (चुनिंदा दीवान)',
-    titleEn: 'Urdu Poetry Anthology',
-    arabicSubtitle: 'مُخْتَارَاتُ الشِّعْرِ الْأُرْدِيِّ',
-    descUr: `حمد، نعت، اقبال، غالب اور مشہور شعراء کے ${URDU_POETRY_TOTAL_COUNT} اشعار، رباعیات، قطعات اور نظمیں مع حقیقی مشاعرہ آواز۔`,
-    descHi: `हम्द, नात, इक़बाल, ग़ालिब व मशहूर शायरों के ${URDU_POETRY_TOTAL_COUNT} शेर, रुबाई व नज़्में — असली मुशायरा आवाज़ सहित।`,
-    descEn: `${URDU_POETRY_TOTAL_COUNT} classic Urdu couplets & ${URDU_POETRY_MULTILINE_COUNT} Rubaiyat, Qit’at & Nazm poems with warm Mushaira recitation.`,
-    metaUr: `${URDU_POETRY_TOTAL_COUNT} اشعار و نظمیں · ${URDU_POETRY_MULTILINE_COUNT} طویل کلام · محفل مشاعرہ آواز`,
-    metaHi: `${URDU_POETRY_TOTAL_COUNT} शेर व नज़्में · ${URDU_POETRY_MULTILINE_COUNT} लंबी रचनाएँ · महफ़िल मुशायरा आवाज़`,
-    metaEn: `${URDU_POETRY_TOTAL_COUNT} Works · ${URDU_POETRY_MULTILINE_COUNT} Multi-line Poems · Warm Mushaira Audio`,
+    shortTitleUr: 'طویل کلام',
+    shortTitleHi: 'दीर्घ कलाम',
+    shortTitleEn: 'Long Kalam',
+    titleUr: 'طویل کلام (منتخب مجموعہ)',
+    titleHi: 'दीर्घ कलाम (चुनिंदा संग्रह)',
+    titleEn: 'Long-form Kalam',
+    arabicSubtitle: 'الْكَلَامُ الطَّوِيلُ',
+    descUr: `موضوعاتی تصاویر، گہرے شیڈ اور نستعلیق کے ساتھ ${LONG_FORM_KALAMS.length} روحانی کلام (4 تا 6 مصرعے) مع پوسٹر، ٹیکسٹ، پرنٹ و شیئر۔`,
+    descHi: `विषय-आधारित तस्वीरों और साफ़ नस्तलीक़ में ${LONG_FORM_KALAMS.length} रूहानी कलाम (4–6 पंक्तियाँ) — पोस्टर, टेक्स्ट, प्रिंट व शेयर।`,
+    descEn: `${LONG_FORM_KALAMS.length} emotional 4–6 line spiritual Kalams with theme-matched imagery, PNG/TXT, print & share.`,
+    metaUr: `${LONG_FORM_KALAMS.length} طویل کلام · 4 تا 6 مصرعے · تصاویر و پرنٹ`,
+    metaHi: `${LONG_FORM_KALAMS.length} दीर्घ कलाम · 4–6 पंक्तियाँ · तस्वीरें व प्रिंट`,
+    metaEn: `${LONG_FORM_KALAMS.length} Kalams · 4–6 Lines · Theme Art & Print`,
   },
 ];
 
@@ -325,10 +322,10 @@ export const LibraryHomeShowcase: React.FC<LibraryHomeShowcaseProps> = ({
           <div className="text-center mb-1.5 sm:mb-2">
             <p className="text-[11px] sm:text-xs font-bold text-[#064E3B] tracking-tight leading-snug">
               {isUrdu
-                ? '7 مستند اسلامی کتب و دیوانِ شاعری · گول میز فہرست'
+                ? '7 مستند اسلامی کتب و طویل کلام · گول میز فہرست'
                 : isHindi
-                  ? '7 प्रमुख इस्लामी किताबें व उर्दू शायरी · गोल मेज़ फ़ेहरिस्त'
-                  : '7 Authentic Islamic Books & Urdu Poetry · Round Table Library'}
+                  ? '7 प्रमुख इस्लामी किताबें व दीर्घ कलाम · गोल मेज़ फ़ेहरिस्त'
+                  : '7 Authentic Islamic Books & Long-form Kalam · Round Table Library'}
             </p>
           </div>
 

@@ -16,6 +16,7 @@ import {
   HeartHandshake,
   GraduationCap,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 
 interface SideDrawerProps {
@@ -516,6 +517,28 @@ export const SideDrawer: React.FC<SideDrawerProps> = ({
                       <ChevronRight className={`w-4 h-4 text-slate-400 shrink-0 ${language === 'ur' ? 'rotate-180' : ''}`} />
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => handleSelectTab('student_directory')}
+                    className={`w-full min-h-[52px] px-3.5 py-3 rounded-xl border text-start transition-all cursor-pointer flex items-center justify-between ${
+                      activeTab === 'student_directory'
+                        ? 'bg-emerald-50 border-emerald-500'
+                        : 'bg-white hover:bg-emerald-50/40 border-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Users className="w-4 h-4 text-emerald-700 shrink-0" />
+                      <span className="text-xs font-black text-slate-900 truncate">
+                        {language === 'ur'
+                          ? 'طلباء ڈائریکٹری (QURAAN SHAREEF)'
+                          : language === 'hi'
+                            ? 'छात्र डायरेक्टरी (QURAAN SHAREEF)'
+                            : 'Student Directory (QURAAN SHAREEF)'}
+                      </span>
+                    </div>
+                    <ChevronRight className={`w-4 h-4 text-slate-400 shrink-0 ${language === 'ur' ? 'rotate-180' : ''}`} />
+                  </button>
 
                   <button
                     type="button"
