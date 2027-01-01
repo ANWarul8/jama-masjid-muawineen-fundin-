@@ -11,7 +11,6 @@ import {
 import {
   DEFAULT_AUTH_ID,
   DEFAULT_AUTH_PASSWORD,
-  SCRIPT_OPTIONS,
   isRtlScript,
   resetDirectoryCredentialsToDefault,
   verifyDirectoryCredentials,
@@ -19,14 +18,23 @@ import {
   type DirectoryScript,
 } from './TransliterationUtil';
 
+const LANGUAGE_OPTIONS: ReadonlyArray<{ id: DirectoryScript; label: string }> = [
+  { id: 'en', label: 'English' },
+  { id: 'hi', label: 'हिन्दी' },
+  { id: 'roman', label: 'Roman Urdu' },
+  { id: 'ur', label: 'اردو' },
+];
+
 interface SecurityGateProps {
   script: DirectoryScript;
+  instituteTitle: string;
   onChangeScript: (script: DirectoryScript) => void;
   onUnlock: (auth: DirectoryAuthRecord) => void;
 }
 
 export const SecurityGate: React.FC<SecurityGateProps> = ({
   script,
+  instituteTitle,
   onChangeScript,
   onUnlock,
 }) => {
@@ -35,7 +43,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
   const isHindi = script === 'hi';
   const isRoman = script === 'roman';
 
-  const t = (ur: string, hi: string, roman: string, en: string) =>
+  const t = (en: string, hi: string, roman: string, ur: string) =>
     isUrdu ? ur : isHindi ? hi : isRoman ? roman : en;
 
   const [username, setUsername] = useState('');
@@ -53,10 +61,10 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
     if (!username.trim() || !password) {
       setError(
         t(
-          'براہِ کرم آئی ڈی اور پاس ورڈ دونوں درج کریں۔',
-          'कृपया आईडी और पासवर्ड दोनों दर्ज करें।',
-          'Barah-e-karam ID aur Password dono darj karein.',
-          'Please enter both ID and password.'
+          'Please enter both User ID and password.',
+          'कृपया यूज़र आईडी और पासवर्ड दोनों दर्ज करें।',
+          'Barah-e-karam User ID aur Password dono darj karein.',
+          'براہِ کرم یوزر آئی ڈی اور پاس ورڈ دونوں درج کریں۔'
         )
       );
       return;
@@ -70,20 +78,20 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
       } else {
         setError(
           t(
-            'غلط آئی ڈی یا پاس ورڈ۔ دوبارہ کوشش کریں یا ڈیفالٹ ری سیٹ استعمال کریں۔',
-            'ग़लत आईडी या पासवर्ड। दोबारा कोशिश करें या Reset to Default इस्तेमाल करें।',
+            'Invalid User ID or password. Try again or use Reset to Default.',
+            'ग़लत आईडी या पासवर्ड। दोबारा कोशिश करें या Reset to Default दबाएँ।',
             'Galat ID ya Password. Dobara koshish karein ya Reset to Default dabayein.',
-            'Invalid ID or password. Try again or use Reset to Default.'
+            'غلط آئی ڈی یا پاس ورڈ۔ دوبارہ کوشش کریں یا ڈیفالٹ ری سیٹ استعمال کریں۔'
           )
         );
       }
     } catch {
       setError(
         t(
-          'تصدیق میں مسئلہ آیا۔ دوبارہ کوشش کریں۔',
+          'Verification failed. Please try again.',
           'जाँच में समस्या आई। कृपया दोबारा प्रयास करें।',
           'Verify karne mein masla aaya. Dobara koshish karein.',
-          'Verification failed. Please try again.'
+          'تصدیق میں مسئلہ آیا۔ دوبارہ کوشش کریں۔'
         )
       );
     } finally {
@@ -97,10 +105,10 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
     setError(null);
     setNotice(
       t(
-        'ڈیفالٹ آئی ڈی اور پاس ورڈ بھر دیا گیا۔',
+        'Default ID and password filled in.',
         'डिफ़ॉल्ट आईडी और पासवर्ड भर दिया गया।',
         'Default ID aur Password bhar diya gaya.',
-        'Default ID and password filled in.'
+        'ڈیفالٹ آئی ڈی اور پاس ورڈ بھر دیا گیا۔'
       )
     );
   };
@@ -114,10 +122,10 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
       setPassword(DEFAULT_AUTH_PASSWORD);
       setNotice(
         t(
-          'لاگ ان آئی ڈی اور پاس ورڈ ڈیفالٹ (admin / 1234) پر ری سیٹ ہو گیا۔',
+          'Credentials reset to default (admin / 1234).',
           'आईडी और पासवर्ड डिफ़ॉल्ट (admin / 1234) पर रीसेट हो गए।',
           'ID aur Password default (admin / 1234) par reset ho gaye.',
-          'Credentials reset to default (admin / 1234).'
+          'لاگ ان آئی ڈی اور پاس ورڈ ڈیفالٹ (admin / 1234) پر ری سیٹ ہو گیا۔'
         )
       );
     } finally {
@@ -132,46 +140,42 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
         isUrdu ? 'font-nastaleeq' : isHindi ? 'font-hindi' : 'font-sans'
       }`}
     >
-      <div className="w-full max-w-md bg-[#FBF6EC] border border-[#D8C9AA] rounded-2xl shadow-sm overflow-hidden">
-        {/* Top Emerald Header Strip */}
-        <div className="bg-[#064E3B] text-white px-6 py-5 border-b-2 border-[#B45309]/60">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <span className="w-11 h-11 rounded-xl bg-white/12 border border-amber-300/35 flex items-center justify-center shrink-0">
-                <Lock className="w-5 h-5 text-amber-300" />
-              </span>
-              <div className="min-w-0">
-                <h2 className="text-lg sm:text-xl font-black leading-snug truncate">
-                  {t(
-                    'طلباء ڈائریکٹری لاگ ان',
-                    'छात्र डायरेक्टरी लॉगिन',
-                    'Student Directory Login',
-                    'Student Directory Login'
-                  )}
-                </h2>
-                <p className="text-xs text-emerald-100/90 truncate">
-                  {t(
-                    'قرآن شریف بیچ اور تمام طلباء کا محفوظ ریکارڈ',
-                    'QURAAN SHAREEF बैच व सभी छात्रों का सुरक्षित रिकॉर्ड',
-                    'QURAAN SHAREEF batch aur sabhi students ka mehfooz record',
-                    'Protected QURAAN SHAREEF batch & student roster'
-                  )}
-                </p>
-              </div>
+      <div className="w-full max-w-md bg-white border border-slate-200/80 rounded-3xl shadow-xs overflow-hidden">
+        {/* Jama Masjid Fund Pattern Header */}
+        <div className="p-6 pb-5 border-b border-slate-100 space-y-4">
+          <div className="flex items-start gap-3">
+            <span className="w-12 h-12 rounded-2xl bg-emerald-700 text-white shadow-md shadow-emerald-700/20 flex items-center justify-center shrink-0">
+              <Lock className="w-5 h-5" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <h2
+                className={`font-black text-slate-900 break-words [overflow-wrap:anywhere] ${
+                  isUrdu ? 'text-2xl leading-[1.7]' : 'text-lg sm:text-xl leading-snug tracking-tight'
+                }`}
+              >
+                {t(
+                  'Student Directory Login',
+                  'छात्र डायरेक्टरी लॉगिन',
+                  'Talaba Directory Login',
+                  'طلباء ڈائریکٹری لاگ ان'
+                )}
+              </h2>
+              <p className={`text-slate-500 mt-0.5 break-words [overflow-wrap:anywhere] ${isUrdu ? 'text-sm leading-[1.7]' : 'text-xs'}`}>
+                {instituteTitle}
+              </p>
             </div>
           </div>
 
-          {/* Script Switcher */}
-          <div className="mt-4 flex flex-wrap gap-1.5">
-            {SCRIPT_OPTIONS.map((opt) => (
+          <div className="flex flex-wrap gap-1.5">
+            {LANGUAGE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
                 type="button"
                 onClick={() => onChangeScript(opt.id)}
-                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                className={`min-h-[34px] px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap border ${
                   script === opt.id
-                    ? 'bg-amber-400 text-[#064E3B]'
-                    : 'bg-white/10 text-emerald-50 hover:bg-white/20'
+                    ? 'bg-emerald-700 text-white border-emerald-700'
+                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
                 }`}
               >
                 {opt.label}
@@ -180,17 +184,17 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
           </div>
         </div>
 
-        {/* Login Form */}
-        <form onSubmit={handleSubmit} className="p-6 space-y-4">
-          <div className="space-y-1.5">
+        {/* Single-Column Vertical Login Form */}
+        <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
+          <div className="flex flex-col gap-1.5">
             <label
               htmlFor="sd-login-id"
-              className="block text-xs font-bold text-[#064E3B]"
+              className="text-xs font-black text-slate-700"
             >
-              {t('یوزر آئی ڈی', 'यूज़र आईडी (Username)', 'User ID (Username)', 'User ID (Username)')}
+              {t('User ID', 'यूज़र आईडी', 'User ID', 'یوزر آئی ڈی')}
             </label>
             <div className="relative">
-              <UserRound className="w-4 h-4 text-[#78716C] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <UserRound className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="sd-login-id"
                 type="text"
@@ -198,20 +202,20 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
                 placeholder="admin"
-                className="w-full min-h-[44px] ps-9 pe-3 rounded-xl bg-white border border-[#D8C9AA] text-sm font-semibold text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/30"
+                className="w-full min-h-[46px] ps-10 pe-3.5 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-700/25 focus:border-emerald-700"
               />
             </div>
           </div>
 
-          <div className="space-y-1.5">
+          <div className="flex flex-col gap-1.5">
             <label
               htmlFor="sd-login-pass"
-              className="block text-xs font-bold text-[#064E3B]"
+              className="text-xs font-black text-slate-700"
             >
-              {t('پاس ورڈ', 'पासवर्ड (Password)', 'Password', 'Password')}
+              {t('Password', 'पासवर्ड', 'Password', 'پاس ورڈ')}
             </label>
             <div className="relative">
-              <KeyRound className="w-4 h-4 text-[#78716C] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <KeyRound className="w-4 h-4 text-slate-400 absolute start-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 id="sd-login-pass"
                 type={showPassword ? 'text' : 'password'}
@@ -219,14 +223,14 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••"
-                className="w-full min-h-[44px] ps-9 pe-11 rounded-xl bg-white border border-[#D8C9AA] text-sm font-semibold text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/30"
+                className="w-full min-h-[46px] ps-10 pe-12 rounded-xl bg-slate-50 border border-slate-200 text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-2 focus:ring-emerald-700/25 focus:border-emerald-700"
               />
               <button
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
                 title={showPassword ? 'Hide Password' : 'Show Password'}
-                className="absolute end-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-lg text-[#57534E] hover:bg-[#F2E9D6] flex items-center justify-center cursor-pointer transition-colors"
+                className="absolute end-2 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg text-slate-500 hover:bg-slate-200/70 flex items-center justify-center cursor-pointer transition-colors"
               >
                 {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -236,7 +240,7 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
           {error && (
             <div
               role="alert"
-              className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-bold text-rose-800"
+              className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs font-bold text-rose-800"
             >
               {error}
             </div>
@@ -245,60 +249,49 @@ export const SecurityGate: React.FC<SecurityGateProps> = ({
           {notice && (
             <div
               role="status"
-              className="rounded-xl bg-emerald-50 border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-900"
+              className="rounded-xl bg-emerald-50 border border-emerald-200 px-3.5 py-2.5 text-xs font-bold text-emerald-800"
             >
               {notice}
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row gap-2 pt-1">
+          <div className="flex flex-col gap-2.5 pt-1">
             <button
               type="submit"
               disabled={busy}
-              className="flex-1 min-h-[44px] px-4 rounded-xl bg-[#064E3B] hover:bg-[#053D2E] disabled:opacity-60 text-white text-sm font-black transition-colors cursor-pointer"
+              className="w-full min-h-[48px] px-4 rounded-xl bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 text-white text-sm font-black transition-colors cursor-pointer shadow-xs"
             >
               {busy
-                ? t('کھل رہا ہے...', 'खुल रहा है...', 'Khul raha hai...', 'Unlocking...')
-                : t('ڈائریکٹری کھولیں', 'डायरेक्टरी खोलें', 'Unlock Directory', 'Unlock Directory')}
+                ? t('Unlocking…', 'खुल रहा है…', 'Khul raha hai…', 'کھل رہا ہے…')
+                : t('Login to Directory', 'लॉगिन करें', 'Directory Kholein', 'ڈائریکٹری کھولیں')}
             </button>
 
             <button
               type="button"
               onClick={handleAutoFillDefault}
-              className="min-h-[44px] px-3.5 rounded-xl bg-white hover:bg-[#F2E9D6] border border-[#D8C9AA] text-[#064E3B] text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors"
+              className="w-full min-h-[44px] px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-black inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
             >
-              <Sparkles className="w-3.5 h-3.5 text-[#B45309] shrink-0" />
+              <Sparkles className="w-3.5 h-3.5 text-emerald-700 shrink-0" />
               <span>Auto-fill Default</span>
             </button>
           </div>
 
-          {/* Required Default Credentials Info Box / Hint Badge */}
-          <div className="rounded-xl bg-[#F2E9D6] border border-[#D8C9AA] px-3.5 py-2.5 text-center space-y-1.5">
+          <div className="rounded-2xl bg-slate-50 border border-slate-200 px-4 py-3 text-center space-y-1.5">
             <p
               dir="ltr"
-              className="font-mono text-xs font-bold text-[#064E3B] tracking-wide"
+              className="font-mono text-xs font-bold text-slate-800 tracking-wide"
             >
               Default ID: {DEFAULT_AUTH_ID} | Password: {DEFAULT_AUTH_PASSWORD}
             </p>
-            <div className="flex items-center justify-center gap-3 flex-wrap">
-              <button
-                type="button"
-                onClick={() => void handleResetToDefault()}
-                disabled={busy}
-                className="inline-flex items-center gap-1 text-[11px] font-bold text-[#92400E] hover:text-[#78350F] underline underline-offset-2 cursor-pointer"
-              >
-                <RotateCcw className="w-3 h-3 shrink-0" />
-                <span>Reset to Default</span>
-              </button>
-            </div>
-            <p className="text-[11px] text-[#57534E] leading-snug">
-              {t(
-                'یہ اس ڈیوائس پر صرف لوکل پرائیویسی لاک ہے (براؤزر لوکل اسٹوریج میں محفوظ)۔',
-                'यह इस डिवाइस पर लोकल प्राइवेसी लॉक है (ब्राउज़र localStorage में सेव)।',
-                'Yeh is device par local privacy lock hai (browser localStorage mein save).',
-                'On-device local privacy lock stored in your browser.'
-              )}
-            </p>
+            <button
+              type="button"
+              onClick={() => void handleResetToDefault()}
+              disabled={busy}
+              className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 hover:text-emerald-900 underline underline-offset-2 cursor-pointer"
+            >
+              <RotateCcw className="w-3 h-3 shrink-0" />
+              <span>Reset to Default</span>
+            </button>
           </div>
         </form>
       </div>

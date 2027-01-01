@@ -953,46 +953,115 @@ html[lang="hi"] .font-arabic {
     border-color: #C9B794 !important;
   }
 
-  /* Student Directory print sheet renders a pure-white page with its own corner logo & 6% diagonal watermark */
+  /* Student Directory multi-page pure-white print sheet with repeating header, logo & 6% watermark */
   body.is-printing-student-roster,
-  body.is-printing-book-page:has(.student-directory-print-sheet) {
+  body.is-printing-student-roster #root,
+  body.is-printing-student-roster main,
+  body.is-printing-book-page:has(.student-directory-print-sheet),
+  body.is-printing-book-page:has(.student-directory-print-sheet) #root,
+  body.is-printing-book-page:has(.student-directory-print-sheet) main {
     background: #ffffff !important;
     color: #0a0a0a !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    margin: 0 !important;
   }
 
+  body.is-printing-student-roster header,
+  body.is-printing-student-roster footer,
+  body.is-printing-student-roster nav,
+  body.is-printing-student-roster aside,
+  body.is-printing-student-roster .no-print,
   body.is-printing-student-roster .print-brand-watermark,
   body.is-printing-book-page:has(.student-directory-print-sheet) .print-brand-watermark {
     display: none !important;
   }
 
+  body.is-printing-student-roster .student-directory-print-sheet .student-print-latin,
   body.is-printing-book-page .student-directory-print-sheet .student-print-latin {
     font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif !important;
     direction: ltr !important;
     unicode-bidi: isolate !important;
   }
 
-  body.is-printing-book-page .student-print-watermark {
+  body.is-printing-student-roster .student-print-fixed-header,
+  body.is-printing-book-page .student-print-fixed-header {
     position: fixed !important;
-    inset: 0 !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    pointer-events: none !important;
-    z-index: 9999 !important;
-    overflow: hidden !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: 0 !important;
+    z-index: 20 !important;
+    background: #ffffff !important;
+    border-bottom: 1.5px solid #047857 !important;
+    padding: 2.5mm 5mm 2mm !important;
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
 
-  body.is-printing-book-page .student-print-watermark-inner {
+  body.is-printing-student-roster .student-print-watermark,
+  body.is-printing-book-page .student-print-watermark {
+    position: fixed !important;
+    top: 50% !important;
+    left: 50% !important;
+    transform: translate(-50%, -50%) rotate(-30deg) !important;
     display: flex !important;
     flex-direction: column !important;
     align-items: center !important;
     justify-content: center !important;
     gap: 3mm !important;
-    transform: rotate(-30deg) !important;
+    pointer-events: none !important;
+    z-index: 1 !important;
     opacity: 0.06 !important;
     white-space: nowrap !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  body.is-printing-student-roster .student-print-table-wrap,
+  body.is-printing-book-page .student-print-table-wrap {
+    position: relative !important;
+    z-index: 5 !important;
+    padding: 0 3mm !important;
+    background: transparent !important;
+  }
+
+  body.is-printing-student-roster .student-print-table,
+  body.is-printing-book-page .student-print-table {
+    width: 100% !important;
+    border-collapse: collapse !important;
+    background: transparent !important;
+  }
+
+  body.is-printing-student-roster .student-print-table thead,
+  body.is-printing-book-page .student-print-table thead {
+    display: table-header-group !important;
+  }
+
+  body.is-printing-student-roster .student-print-table tbody,
+  body.is-printing-book-page .student-print-table tbody {
+    display: table-row-group !important;
+  }
+
+  body.is-printing-student-roster .student-print-table tr,
+  body.is-printing-book-page .student-print-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+    background: transparent !important;
+  }
+
+  body.is-printing-student-roster .student-print-table .student-print-header-spacer td,
+  body.is-printing-book-page .student-print-table .student-print-header-spacer td {
+    height: 24mm !important;
+    border: none !important;
+    padding: 0 !important;
+    background: transparent !important;
+  }
+
+  body.is-printing-student-roster .student-print-table thead .student-print-col-row th,
+  body.is-printing-book-page .student-print-table thead .student-print-col-row th {
+    background: #ffffff !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
   }
 
   /* Pure-white compact override for Taqreer book-page printing (Fehrist & Month Index) */

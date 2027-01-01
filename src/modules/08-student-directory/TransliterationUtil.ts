@@ -43,7 +43,21 @@ export const STORAGE_KEYS = {
   batches: 'muawineen_student_dir_batches_v1',
   script: 'muawineen_student_dir_script_v1',
   auth: 'muawineen_student_dir_auth_v1',
+  instituteTitles: 'muawineen_student_dir_institute_titles_v1',
+  trash: 'muawineen_student_dir_trash_v1',
+  session: 'muawineen_student_dir_session_v1',
 } as const;
+
+export interface TrashedStudentRecord extends StudentRecord {
+  deletedAt: string;
+}
+
+export const DEFAULT_INSTITUTE_TITLES: Record<DirectoryScript, string> = {
+  en: 'Maktabat-ul-Islamia Imdadia',
+  hi: 'मकतबत-उल-इस्लामिया इमदादिया',
+  roman: 'Maktabat-ul-Islamia Imdadia',
+  ur: 'مکتبۃ الاسلامیہ امدادیہ',
+};
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_FIELD_LEN = 240;
@@ -719,6 +733,114 @@ export function saveBatches(batches: string[]): void {
     localStorage.setItem(
       STORAGE_KEYS.batches,
       JSON.stringify(unique.length > 0 ? unique : [DEFAULT_BATCH_NAME])
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadInstituteTitles(): Record<DirectoryScript, string> {
+  const result: Record<DirectoryScript, string> = { ...DEFAULT_INSTITUTE_TITLES };
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.instituteTitles);
+    if (!raw) return result;
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === 'object') {
+      const obj = parsed as Partial<Record<DirectoryScript, unknown>>;
+      for (const key of ['en', 'hi', 'roman', 'ur'] as const) {
+        const val = typeof obj[key] === 'string' ? sanitizeCellText(obj[key], 120).trim() : '';
+        if (val) result[key] = val;
+      }
+    }
+  } catch {
+    // ignore storage errors and fall back to defaults
+  }
+  return result;
+}
+
+export function saveInstituteTitles(titles: Record<DirectoryScript, string>): void {
+  try {
+    const safe: Record<DirectoryScript, string> = {
+      en: sanitizeCellText(titles.en, 120).trim() || DEFAULT_INSTITUTE_TITLES.en,
+      hi: sanitizeCellText(titles.hi, 120).trim() || DEFAULT_INSTITUTE_TITLES.hi,
+      roman: sanitizeCellText(titles.roman, 120).trim() || DEFAULT_INSTITUTE_TITLES.roman,
+      ur: sanitizeCellText(titles.ur, 120).trim() || DEFAULT_INSTITUTE_TITLES.ur,
+    };
+    localStorage.setItem(STORAGE_KEYS.instituteTitles, JSON.stringify(safe));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadTrashedStudents(): TrashedStudentRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.trash);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const records: TrashedStudentRecord[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== 'object') continue;
+      const obj = item as Partial<TrashedStudentRecord>;
+      const id = sanitizeCellText(obj.id, 64).trim();
+      if (!id) continue;
+      const safeFields: Record<string, string> = {};
+      if (obj.fields && typeof obj.fields === 'object') {
+        for (const [k, v] of Object.entries(obj.fields)) {
+          if (FORBIDDEN_KEYS.has(k)) continue;
+          const cleanKey = sanitizeCellText(k, 48).replace(/[^a-zA-Z0-9_-]/g, '');
+          if (!cleanKey) continue;
+          safeFields[cleanKey] = sanitizeCellText(v);
+        }
+      }
+      const batch = normalizeBatchName(obj.batch || safeFields.batch);
+      safeFields.batch = batch;
+      records.push({
+        id,
+        batch,
+        fields: safeFields,
+        updatedAt: typeof obj.updatedAt === 'string' ? obj.updatedAt : new Date().toISOString(),
+        deletedAt: typeof obj.deletedAt === 'string' ? obj.deletedAt : new Date().toISOString(),
+      });
+    }
+    return records;
+  } catch {
+    return [];
+  }
+}
+
+export function saveTrashedStudents(records: TrashedStudentRecord[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.trash, JSON.stringify(records));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function loadLoginSession(): boolean {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.session);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw) as { active?: unknown; username?: unknown };
+    return parsed?.active === true && typeof parsed.username === 'string' && parsed.username.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export function saveLoginSession(active: boolean, username?: string): void {
+  try {
+    if (!active) {
+      localStorage.removeItem(STORAGE_KEYS.session);
+      return;
+    }
+    localStorage.setItem(
+      STORAGE_KEYS.session,
+      JSON.stringify({
+        active: true,
+        username: sanitizeCellText(username || DEFAULT_AUTH_ID, 64).trim() || DEFAULT_AUTH_ID,
+        signedInAt: new Date().toISOString(),
+      })
     );
   } catch {
     // ignore storage errors
