@@ -26,6 +26,7 @@ interface StudentTableProps {
   batches: string[];
   onUpdateCell: (studentId: string, columnId: string, value: string) => void;
   onRenameHeader: (columnId: string, nextLabel: string) => void;
+  onRenameBatch: (oldBatchName: string, nextBatchName: string) => void;
   onDeleteStudent: (studentId: string) => void;
   onQuickAddInBatch: (batchName: string) => void;
   onPrintBatch: (batchName: string) => void;
@@ -38,6 +39,7 @@ export const StudentTable: React.FC<StudentTableProps> = ({
   batches,
   onUpdateCell,
   onRenameHeader,
+  onRenameBatch,
   onDeleteStudent,
   onQuickAddInBatch,
   onPrintBatch,
@@ -58,6 +60,9 @@ export const StudentTable: React.FC<StudentTableProps> = ({
   const [editingHeaderId, setEditingHeaderId] = useState<string | null>(null);
   const [headerDraft, setHeaderDraft] = useState('');
 
+  const [editingBatch, setEditingBatch] = useState<string | null>(null);
+  const [batchDraft, setBatchDraft] = useState('');
+
   const [editingCell, setEditingCell] = useState<{
     studentId: string;
     columnId: string;
@@ -67,13 +72,15 @@ export const StudentTable: React.FC<StudentTableProps> = ({
   const [collapsedBatches, setCollapsedBatches] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
-  // Always grouped by batch, with protected QURAAN SHAREEF batch first
+  // Always grouped by batch; avoids re-spawning QURAAN SHAREEF after a user renames it
   const groupedSections = useMemo(() => {
     const map = new Map<string, StudentRecord[]>();
-    map.set(DEFAULT_BATCH_NAME, []);
+    if (batches.length === 0 && students.length === 0) {
+      map.set(DEFAULT_BATCH_NAME, []);
+    }
     for (const b of batches) {
-      const normalized = normalizeBatchName(b);
-      if (!map.has(normalized)) map.set(normalized, []);
+      const clean = sanitizeCellText(b, 80).trim();
+      if (clean && !map.has(clean)) map.set(clean, []);
     }
     for (const s of students) {
       const normalized = normalizeBatchName(s.batch);
@@ -116,6 +123,26 @@ export const StudentTable: React.FC<StudentTableProps> = ({
     setEditingCell(null);
   };
 
+  const startBatchEdit = (batch: string) => {
+    setEditingBatch(batch);
+    setBatchDraft(batch);
+  };
+
+  const commitBatchEdit = (oldBatch: string) => {
+    const clean = sanitizeCellText(batchDraft, 80).trim();
+    if (clean && clean !== oldBatch) {
+      onRenameBatch(oldBatch, clean);
+      setCollapsedBatches((prev) => {
+        if (!(oldBatch in prev)) return prev;
+        const next = { ...prev };
+        next[clean] = next[oldBatch];
+        delete next[oldBatch];
+        return next;
+      });
+    }
+    setEditingBatch(null);
+  };
+
   const toggleBatchCollapse = (batch: string) => {
     setCollapsedBatches((prev) => ({ ...prev, [batch]: !prev[batch] }));
   };
@@ -154,7 +181,7 @@ export const StudentTable: React.FC<StudentTableProps> = ({
     return rows.map((student, idx) => (
       <tr
         key={student.id}
-        className="border-t border-[#E6DBC2] hover:bg-[#FBF6EC]/70 transition-colors"
+        className="border-t border-zinc-200 bg-white hover:bg-zinc-50 transition-colors"
       >
         <td className="px-3 py-2.5 text-xs font-mono font-bold text-[#78716C] tabular-nums whitespace-nowrap align-middle w-12">
           {String(idx + 1).padStart(2, '0')}
@@ -209,7 +236,7 @@ export const StudentTable: React.FC<StudentTableProps> = ({
                           'Click to edit inline'
                         )
                   }
-                  className="group w-full min-h-[36px] px-2 py-1 rounded-lg hover:bg-[#F2E9D6]/85 text-start flex items-center justify-between gap-2 cursor-text transition-colors"
+                  className="group w-full min-h-[36px] px-2 py-1 rounded-lg hover:bg-zinc-100 text-start flex items-center justify-between gap-2 cursor-text transition-colors"
                 >
                   <span
                     className={`truncate ${
@@ -272,7 +299,7 @@ export const StudentTable: React.FC<StudentTableProps> = ({
   };
 
   const renderHeaderRow = () => (
-    <thead className="bg-[#F2E9D6] border-b border-[#D8C9AA]">
+    <thead className="bg-white border-b border-zinc-300">
       <tr>
         <th className="px-3 py-2.5 text-start text-[11px] font-black text-[#57534E] uppercase w-12">
           #
@@ -338,48 +365,80 @@ export const StudentTable: React.FC<StudentTableProps> = ({
 
       {groupedSections.map(({ batch, rows }) => {
         const isCollapsed = Boolean(collapsedBatches[batch]);
-        const isProtectedBatch = batch.toUpperCase() === DEFAULT_BATCH_NAME;
+        const isEditingThisBatch = editingBatch === batch;
 
         return (
           <section
             key={batch}
-            className="bg-white rounded-2xl border border-[#D8C9AA] overflow-hidden shadow-xs"
+            className="bg-white rounded-2xl border border-zinc-300 overflow-hidden"
           >
-            {/* Collapsible Roster Batch Header */}
-            <div className="bg-[#FBF6EC] px-4 py-3 border-b border-[#D8C9AA] flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={() => toggleBatchCollapse(batch)}
-                className="flex items-center gap-2 text-start cursor-pointer min-w-0 flex-1"
-              >
-                {isCollapsed ? (
-                  <ChevronRight className={`w-4 h-4 text-[#064E3B] shrink-0 ${rtl ? 'rotate-180' : ''}`} />
-                ) : (
-                  <ChevronDown className="w-4 h-4 text-[#064E3B] shrink-0" />
-                )}
-                <h3
-                  className={`font-black text-[#064E3B] truncate ${
-                    isUrdu ? 'text-xl leading-relaxed' : 'text-sm sm:text-base tracking-tight'
-                  }`}
+            {/* Pure White Collapsible & Inline-Editable Batch Header */}
+            <div className="bg-white px-4 py-3 border-b border-zinc-300 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => toggleBatchCollapse(batch)}
+                  aria-label={isCollapsed ? 'Expand batch' : 'Collapse batch'}
+                  className="w-8 h-8 rounded-lg hover:bg-zinc-100 inline-flex items-center justify-center shrink-0 cursor-pointer"
                 >
-                  {transliterateText(batch, script)}
-                </h3>
-                <span className="text-xs font-mono font-bold text-[#78716C] tabular-nums whitespace-nowrap">
+                  {isCollapsed ? (
+                    <ChevronRight className={`w-4 h-4 text-[#064E3B] ${rtl ? 'rotate-180' : ''}`} />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-[#064E3B]" />
+                  )}
+                </button>
+
+                {isEditingThisBatch ? (
+                  <input
+                    type="text"
+                    autoFocus
+                    value={batchDraft}
+                    onChange={(e) => setBatchDraft(e.target.value)}
+                    onBlur={() => commitBatchEdit(batch)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.currentTarget.blur();
+                      } else if (e.key === 'Escape') {
+                        setEditingBatch(null);
+                      }
+                    }}
+                    placeholder={t('بیچ کا نام...', 'बैच का नाम...', 'Batch ka naam...', 'Batch name...')}
+                    className="min-h-[36px] px-2.5 rounded-lg bg-white border-2 border-[#064E3B] text-sm font-black text-stone-900 focus:outline-none w-full max-w-xs"
+                  />
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => startBatchEdit(batch)}
+                    title={t(
+                      'بیچ کا نام تبدیل کرنے کے لیے کلک کریں',
+                      'बैच का नाम बदलने के लिए क्लिक करें',
+                      'Batch heading rename karne ke liye click karein',
+                      'Click to rename batch heading inline'
+                    )}
+                    className="group inline-flex items-center gap-2 min-w-0 px-1.5 py-1 rounded-lg hover:bg-zinc-100 text-start cursor-text transition-colors"
+                  >
+                    <h3
+                      className={`font-black text-[#064E3B] truncate ${
+                        isUrdu ? 'text-xl leading-relaxed' : 'text-sm sm:text-base tracking-tight'
+                      }`}
+                    >
+                      {transliterateText(batch, script)}
+                    </h3>
+                    <Pencil className="w-3.5 h-3.5 text-zinc-500 opacity-60 group-hover:opacity-100 shrink-0" />
+                  </button>
+                )}
+
+                <span className="text-xs font-mono font-bold text-zinc-500 tabular-nums whitespace-nowrap shrink-0">
                   · {rows.length} {t('طلباء', 'छात्र', 'students', 'students')}
                 </span>
-                {isProtectedBatch && (
-                  <span className="text-[11px] font-bold text-[#92400E] whitespace-nowrap">
-                    · {t('محفوظ بیچ', 'सुरक्षित बैच', 'Protected', 'Protected')}
-                  </span>
-                )}
-              </button>
+              </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
                   onClick={() => onPrintBatch(batch)}
                   title={t('اس بیچ کو پرنٹ کریں', 'इस बैच को प्रिंट करें', 'Is batch ko print karein', 'Print this batch')}
-                  className="min-h-[34px] px-2.5 rounded-lg bg-white hover:bg-[#F2E9D6] border border-[#D8C9AA] text-[#064E3B] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
+                  className="min-h-[34px] px-2.5 rounded-lg bg-white hover:bg-zinc-100 border border-zinc-300 text-[#064E3B] text-xs font-bold inline-flex items-center gap-1 cursor-pointer whitespace-nowrap"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   <span>{t('پرنٹ', 'प्रिंट', 'Print', 'Print')}</span>

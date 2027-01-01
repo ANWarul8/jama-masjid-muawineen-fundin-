@@ -680,14 +680,17 @@ export function saveStudents(students: StudentRecord[]): void {
 }
 
 export function loadBatches(students: StudentRecord[]): string[] {
-  const batchSet = new Set<string>([DEFAULT_BATCH_NAME]);
+  const batchSet = new Set<string>();
+  let loadedFromStorage = false;
   try {
     const raw = localStorage.getItem(STORAGE_KEYS.batches);
     if (raw) {
       const parsed = JSON.parse(raw) as unknown;
-      if (Array.isArray(parsed)) {
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        loadedFromStorage = true;
         for (const b of parsed) {
-          batchSet.add(normalizeBatchName(b));
+          const clean = sanitizeCellText(b, 80).trim();
+          if (clean) batchSet.add(clean);
         }
       }
     }
@@ -695,17 +698,30 @@ export function loadBatches(students: StudentRecord[]): string[] {
     // ignore
   }
   for (const s of students) {
-    batchSet.add(normalizeBatchName(s.batch || s.fields.batch));
+    const studentBatch = sanitizeCellText(s.batch || s.fields.batch, 80).trim();
+    if (studentBatch) batchSet.add(studentBatch);
+  }
+  if (!loadedFromStorage && batchSet.size === 0) {
+    batchSet.add(DEFAULT_BATCH_NAME);
   }
   return Array.from(batchSet);
 }
 
 export function saveBatches(batches: string[]): void {
   try {
-    const unique = Array.from(new Set([DEFAULT_BATCH_NAME, ...batches.map(normalizeBatchName)]));
-    localStorage.setItem(STORAGE_KEYS.batches, JSON.stringify(unique));
+    const unique = Array.from(
+      new Set(
+        batches
+          .map((b) => sanitizeCellText(b, 80).trim())
+          .filter(Boolean)
+      )
+    );
+    localStorage.setItem(
+      STORAGE_KEYS.batches,
+      JSON.stringify(unique.length > 0 ? unique : [DEFAULT_BATCH_NAME])
+    );
   } catch {
-    // ignore
+    // ignore storage errors
   }
 }
 

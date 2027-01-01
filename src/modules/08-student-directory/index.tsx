@@ -10,14 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import { IslamicBookPage, triggerBookPagePrint } from '../../components/IslamicBookPage';
-import { useMosque } from '../../context/MosqueContext';
 import {
   BRAND_LOGO_FALLBACK_SRC,
   BRAND_LOGO_SRC,
   BRAND_WATERMARK_TEXT,
   BRAND_WATERMARK_TEXT_UPPER,
 } from '../../lib/brandWatermark';
-import { DEFAULT_MOSQUE_QR_URL, generateUpiQrDataUrl } from '../../lib/qrHelper';
 import { SecurityGate } from './SecurityGate';
 import { SettingsModal } from './SettingsModal';
 import { StudentTable } from './StudentTable';
@@ -45,9 +43,6 @@ import {
 } from './TransliterationUtil';
 
 export const StudentDirectoryModule: React.FC = () => {
-  const { getFolderPaymentProfile } = useMosque();
-  const fundingProfile = getFolderPaymentProfile('muawineen');
-
   const [script, setScript] = useState<DirectoryScript>(loadDirectoryScript);
   const [columns, setColumns] = useState<DirectoryColumn[]>(loadColumns);
   const [students, setStudents] = useState<StudentRecord[]>(loadStudents);
@@ -64,7 +59,6 @@ export const StudentDirectoryModule: React.FC = () => {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [printPickerOpen, setPrintPickerOpen] = useState(false);
   const [printingBatch, setPrintingBatch] = useState<string | null>(null);
-  const [fundingQrUrl, setFundingQrUrl] = useState<string>(DEFAULT_MOSQUE_QR_URL);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const rtl = isRtlScript(script);
@@ -105,30 +99,6 @@ export const StudentDirectoryModule: React.FC = () => {
     };
   }, []);
 
-  // Resolve real Muawineen Funding QR code for the print footer (read-only)
-  useEffect(() => {
-    let isCurrent = true;
-    const resolveQr = async () => {
-      if (fundingProfile.qrCodeMode === 'custom_image' && fundingProfile.customQrImageUrl) {
-        if (isCurrent) setFundingQrUrl(fundingProfile.customQrImageUrl);
-      } else if (fundingProfile.qrCodeMode === 'auto_upi' && fundingProfile.upiId?.trim()) {
-        const gen = await generateUpiQrDataUrl(fundingProfile.upiId, fundingProfile.upiPayeeName);
-        if (isCurrent) setFundingQrUrl(gen);
-      } else {
-        if (isCurrent) setFundingQrUrl(DEFAULT_MOSQUE_QR_URL);
-      }
-    };
-    void resolveQr();
-    return () => {
-      isCurrent = false;
-    };
-  }, [
-    fundingProfile.qrCodeMode,
-    fundingProfile.customQrImageUrl,
-    fundingProfile.upiId,
-    fundingProfile.upiPayeeName,
-  ]);
-
   useEffect(() => {
     if (!feedback) return;
     const timer = window.setTimeout(() => setFeedback(null), 3200);
@@ -162,7 +132,7 @@ export const StudentDirectoryModule: React.FC = () => {
 
   const visibleBatches = useMemo(() => {
     if (batchFilter !== 'ALL') return [batchFilter];
-    return Array.from(new Set([DEFAULT_BATCH_NAME, ...batches]));
+    return batches.length > 0 ? batches : [DEFAULT_BATCH_NAME];
   }, [batchFilter, batches]);
 
   const printRows = useMemo(() => {
@@ -170,14 +140,6 @@ export const StudentDirectoryModule: React.FC = () => {
     const target = normalizeBatchName(printingBatch);
     return students.filter((s) => normalizeBatchName(s.batch) === target);
   }, [printingBatch, students]);
-
-  const qrFooterMessage = isUrdu
-    ? 'اسکین کرکے تعاون کریں'
-    : isHindi
-      ? 'स्कैन करके तावून करें'
-      : 'Scan Karke Taawun Karein';
-
-  const fundingUpiId = fundingProfile.upiId?.trim() || '';
 
   const preloadPrintImage = useCallback((src: string) => {
     if (typeof Image === 'undefined' || !src) return Promise.resolve();
@@ -198,7 +160,7 @@ export const StudentDirectoryModule: React.FC = () => {
 
   const handlePrintBatch = useCallback(
     (batchName: string) => {
-      const target = normalizeBatchName(batchName);
+      const target = sanitizeCellText(batchName, 80).trim() || DEFAULT_BATCH_NAME;
       setPrintPickerOpen(false);
       setPrintingBatch(target);
       document.body.classList.add('is-printing-student-roster');
@@ -211,10 +173,7 @@ export const StudentDirectoryModule: React.FC = () => {
         )
       );
       window.setTimeout(() => {
-        void Promise.all([
-          preloadPrintImage(BRAND_LOGO_SRC),
-          preloadPrintImage(fundingQrUrl),
-        ]).then(() =>
+        void preloadPrintImage(BRAND_LOGO_SRC).then(() =>
           triggerBookPagePrint(`Student-Roster-${target}`).finally(() => {
             window.setTimeout(() => {
               document.body.classList.remove('is-printing-student-roster');
@@ -224,7 +183,7 @@ export const StudentDirectoryModule: React.FC = () => {
         );
       }, 120);
     },
-    [fundingQrUrl, notify, preloadPrintImage, t]
+    [notify, preloadPrintImage, t]
   );
 
   useEffect(() => {
@@ -339,6 +298,42 @@ export const StudentDirectoryModule: React.FC = () => {
     [script, notify, t]
   );
 
+  const handleRenameBatch = useCallback(
+    (oldBatchName: string, nextBatchName: string) => {
+      const cleanOld = sanitizeCellText(oldBatchName, 80).trim();
+      const cleanNext = sanitizeCellText(nextBatchName, 80).trim();
+      if (!cleanNext || cleanNext === cleanOld) return;
+
+      setBatches((prev) => {
+        const mapped = prev.map((b) => (b === cleanOld ? cleanNext : b));
+        return Array.from(new Set(mapped));
+      });
+      setStudents((prev) =>
+        prev.map((s) =>
+          normalizeBatchName(s.batch) === normalizeBatchName(cleanOld)
+            ? {
+                ...s,
+                batch: cleanNext,
+                fields: { ...s.fields, batch: cleanNext },
+                updatedAt: new Date().toISOString(),
+              }
+            : s
+        )
+      );
+      setBatchFilter((prev) => (prev === cleanOld ? cleanNext : prev));
+      setPrintingBatch((prev) => (prev === cleanOld ? cleanNext : prev));
+      notify(
+        t(
+          `بیچ کا نام "${cleanNext}" محفوظ ہو گیا۔`,
+          `बैच का नाम "${cleanNext}" सेव हो गया।`,
+          `Batch ka naam "${cleanNext}" save ho gaya.`,
+          `Batch renamed to "${cleanNext}".`
+        )
+      );
+    },
+    [notify, t]
+  );
+
   const handleDeleteStudent = useCallback(
     (studentId: string) => {
       setStudents((prev) => prev.filter((s) => s.id !== studentId));
@@ -380,24 +375,23 @@ export const StudentDirectoryModule: React.FC = () => {
   return (
     <div
       dir={rtl ? 'rtl' : 'ltr'}
-      className={`max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5 ${
+      className={`min-h-[calc(100vh-4rem)] bg-white ${
         isUrdu ? 'font-nastaleeq' : isHindi ? 'font-hindi' : 'font-sans'
       }`}
     >
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-4 sm:py-6 space-y-5">
       {/* Main On-Screen UI (Hidden while printing single batch) */}
       <div className="no-print space-y-5">
-        {/* Editorial Directory Header */}
-        <div className="bg-[#FBF6EC] rounded-2xl border border-[#D8C9AA] p-4 sm:p-6 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-[#D8C9AA]">
+        {/* Pure White Editorial Directory Header */}
+        <div className="bg-white rounded-2xl border border-zinc-300 p-4 sm:p-6 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-zinc-300">
             <div className="space-y-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#57534E] tabular-nums">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-zinc-500 tabular-nums">
                 <span>{t('معاونین یونیفائیڈ ہب', 'मुआविनीन यूनिफाइड हब', 'Muawineen Unified Hub', 'Muawineen Unified Hub')}</span>
                 <span aria-hidden="true">·</span>
                 <span>{students.length} {t('طلباء', 'छात्र', 'students', 'students')}</span>
                 <span aria-hidden="true">·</span>
                 <span>{batches.length} {t('بیچ', 'बैच', 'batches', 'batches')}</span>
-                <span aria-hidden="true">·</span>
-                <span className="font-bold text-[#92400E]">{DEFAULT_BATCH_NAME}</span>
               </div>
               <h1
                 className={`font-black text-[#064E3B] ${
@@ -412,7 +406,7 @@ export const StudentDirectoryModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setSettingsOpen(true)}
-                className="min-h-[40px] px-3.5 rounded-xl bg-white hover:bg-[#F2E9D6] border border-[#D8C9AA] text-[#064E3B] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-3.5 rounded-xl bg-white hover:bg-zinc-100 border border-zinc-300 text-[#064E3B] text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Settings className="w-4 h-4 shrink-0" />
                 <span>{t('سیٹنگز / کالم', 'सेटिंग्स / पासवर्ड', 'Settings', 'Settings')}</span>
@@ -432,7 +426,7 @@ export const StudentDirectoryModule: React.FC = () => {
           {/* Script / Transliteration Switcher */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs font-bold text-[#57534E] me-1">
+              <span className="text-xs font-bold text-zinc-500 me-1">
                 {t('زبان و رسم الخط:', 'भाषा / लिप्यंतरण:', 'Script:', 'Transliteration:')}
               </span>
               {SCRIPT_OPTIONS.map((opt) => (
@@ -443,7 +437,7 @@ export const StudentDirectoryModule: React.FC = () => {
                   className={`min-h-[36px] px-3 rounded-xl text-xs font-bold transition-colors cursor-pointer whitespace-nowrap border ${
                     script === opt.id
                       ? 'bg-[#064E3B] text-white border-[#064E3B]'
-                      : 'bg-white text-stone-800 border-[#D8C9AA] hover:bg-[#F2E9D6]'
+                      : 'bg-white text-stone-800 border-zinc-300 hover:bg-zinc-100'
                   }`}
                 >
                   {opt.label}
@@ -454,7 +448,7 @@ export const StudentDirectoryModule: React.FC = () => {
             {/* Search & Batch Filter */}
             <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
               <div className="relative flex-1 sm:w-60">
-                <Search className="w-4 h-4 text-[#78716C] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <Search className="w-4 h-4 text-zinc-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
@@ -465,14 +459,14 @@ export const StudentDirectoryModule: React.FC = () => {
                     'Search name, mobile, batch...',
                     'Search name, mobile, batch...'
                   )}
-                  className="w-full min-h-[40px] ps-9 pe-3 rounded-xl bg-white border border-[#D8C9AA] text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25"
+                  className="w-full min-h-[40px] ps-9 pe-3 rounded-xl bg-white border border-zinc-300 text-sm text-stone-900 placeholder:text-stone-400 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25"
                 />
               </div>
 
               <select
                 value={batchFilter}
                 onChange={(e) => setBatchFilter(e.target.value)}
-                className="min-h-[40px] px-3 rounded-xl bg-white border border-[#D8C9AA] text-xs font-bold text-[#064E3B] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25"
+                className="min-h-[40px] px-3 rounded-xl bg-white border border-zinc-300 text-xs font-bold text-[#064E3B] focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25"
               >
                 <option value="ALL">
                   {t('تمام بیچ', 'सभी बैच', 'All Batches', 'All Batches')}
@@ -491,7 +485,9 @@ export const StudentDirectoryModule: React.FC = () => {
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={() => handleAddStudent(batchFilter === 'ALL' ? DEFAULT_BATCH_NAME : batchFilter)}
+                onClick={() =>
+                  handleAddStudent(batchFilter === 'ALL' ? visibleBatches[0] || DEFAULT_BATCH_NAME : batchFilter)
+                }
                 className="min-h-[40px] px-3.5 rounded-xl bg-[#064E3B] hover:bg-[#053D2E] text-white text-xs font-black inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <Plus className="w-4 h-4 shrink-0" />
@@ -501,7 +497,7 @@ export const StudentDirectoryModule: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setNewBatchOpen((prev) => !prev)}
-                className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-[#F2E9D6] border border-[#D8C9AA] text-[#064E3B] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                className="min-h-[40px] px-3 rounded-xl bg-white hover:bg-zinc-100 border border-zinc-300 text-[#064E3B] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
               >
                 <FolderPlus className="w-4 h-4 shrink-0" />
                 <span>{t('نیا بیچ', 'नया बैच', 'New Batch', 'New Batch')}</span>
@@ -522,7 +518,7 @@ export const StudentDirectoryModule: React.FC = () => {
           {newBatchOpen && (
             <form
               onSubmit={handleCreateBatch}
-              className="pt-3 border-t border-[#D8C9AA] flex flex-col sm:flex-row gap-2"
+              className="pt-3 border-t border-zinc-300 flex flex-col sm:flex-row gap-2"
             >
               <input
                 type="text"
@@ -534,7 +530,7 @@ export const StudentDirectoryModule: React.FC = () => {
                   'Naye batch ka naam (e.g. Hifz Batch A)',
                   'New batch name (e.g. Hifz Batch A)'
                 )}
-                className="flex-1 min-h-[40px] px-3 rounded-xl bg-white border border-[#D8C9AA] text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25"
+                className="flex-1 min-h-[40px] px-3 rounded-xl bg-white border border-zinc-300 text-sm text-stone-900 focus:outline-none focus:ring-2 focus:ring-[#064E3B]/25"
               />
               <button
                 type="submit"
@@ -566,6 +562,7 @@ export const StudentDirectoryModule: React.FC = () => {
           batches={visibleBatches}
           onUpdateCell={handleUpdateCell}
           onRenameHeader={handleRenameHeader}
+          onRenameBatch={handleRenameBatch}
           onDeleteStudent={handleDeleteStudent}
           onQuickAddInBatch={handleAddStudent}
           onPrintBatch={handlePrintBatch}
@@ -597,60 +594,54 @@ export const StudentDirectoryModule: React.FC = () => {
           </div>
 
           <IslamicBookPage
+            variant="white-classic"
             bookTitle={t('طلباء ڈائریکٹری', 'छात्र डायरेक्टरी', 'Student Directory', 'Student Directory')}
-            sectionTitle={transliterateText(printingBatch, script)}
+            sectionTitle={
+              <span
+                dir="ltr"
+                className="student-print-latin inline-flex items-center gap-1.5 text-xs font-black text-zinc-900"
+              >
+                <img
+                  src={BRAND_LOGO_SRC}
+                  alt={BRAND_WATERMARK_TEXT}
+                  onError={(e) => {
+                    const img = e.currentTarget;
+                    if (!img.dataset.fallback) {
+                      img.dataset.fallback = '1';
+                      img.src = BRAND_LOGO_FALLBACK_SRC;
+                    }
+                  }}
+                  className="w-6 h-6 rounded-full object-contain border border-zinc-300 bg-white shrink-0"
+                />
+                <span>{BRAND_WATERMARK_TEXT}</span>
+              </span>
+            }
             pageNumber={1}
             footerLeft={BRAND_WATERMARK_TEXT}
             footerRight={`${printRows.length} ${t('طلباء', 'छात्र', 'students', 'students')}`}
             dir={rtl ? 'rtl' : 'ltr'}
           >
-            <div className="relative z-10 space-y-5">
-              {/* Fixed Top-Right Brand Header (always pinned top-right in LTR & RTL) */}
-              <div className="relative min-h-[44px] pb-3 border-b border-[#D8C9AA]">
-                <div
-                  dir="ltr"
-                  className="student-print-latin absolute top-0 right-0 flex items-center gap-2 text-right"
-                >
-                  <div className="leading-tight">
-                    <div className="text-[11px] font-black tracking-tight text-[#064E3B] whitespace-nowrap">
-                      {BRAND_WATERMARK_TEXT}
-                    </div>
-                  </div>
-                  <img
-                    src={BRAND_LOGO_SRC}
-                    alt={BRAND_WATERMARK_TEXT}
-                    onError={(e) => {
-                      const img = e.currentTarget;
-                      if (!img.dataset.fallback) {
-                        img.dataset.fallback = '1';
-                        img.src = BRAND_LOGO_FALLBACK_SRC;
-                      }
-                    }}
-                    className="w-9 h-9 rounded-full object-contain border border-[#C9B794] bg-white shrink-0"
-                  />
-                </div>
-
-                <div className="text-center pt-10 space-y-1">
-                  <h2 className="text-2xl font-black text-[#064E3B]">
-                    {transliterateText(printingBatch, script)}
-                  </h2>
-                  <p className="text-xs font-bold text-[#57534E] tabular-nums">
-                    {t('کل طلباء:', 'कुल छात्र:', 'Total Students:', 'Total Students:')}{' '}
-                    {printRows.length} · {new Date().toLocaleDateString('en-GB')}
-                  </p>
-                </div>
+            <div className="relative z-10 space-y-4">
+              <div className="text-center pb-3 border-b border-zinc-300 space-y-1">
+                <h2 className="text-2xl font-black text-zinc-950">
+                  {transliterateText(printingBatch, script)}
+                </h2>
+                <p className="text-xs font-bold text-zinc-600 tabular-nums">
+                  {t('کل طلباء:', 'कुल छात्र:', 'Total Students:', 'Total Students:')}{' '}
+                  {printRows.length} · {new Date().toLocaleDateString('en-GB')}
+                </p>
               </div>
 
-              <table className="w-full border-collapse border border-[#C9B794] text-xs bg-transparent">
-                <thead className="bg-[#F2E9D6]/90">
+              <table className="w-full border-collapse border border-zinc-400 text-xs bg-white">
+                <thead className="bg-white">
                   <tr>
-                    <th className="border border-[#C9B794] px-2 py-2 text-start font-black text-[#064E3B] w-10">
+                    <th className="border border-zinc-400 px-2 py-2 text-start font-black text-zinc-950 w-10">
                       #
                     </th>
                     {visibleColumns.map((col) => (
                       <th
                         key={col.id}
-                        className="border border-[#C9B794] px-2.5 py-2 text-start font-black text-[#064E3B]"
+                        className="border border-zinc-400 px-2.5 py-2 text-start font-black text-zinc-950"
                       >
                         {getColumnDisplayLabel(col, script)}
                       </th>
@@ -662,7 +653,7 @@ export const StudentDirectoryModule: React.FC = () => {
                     <tr>
                       <td
                         colSpan={visibleColumns.length + 1}
-                        className="border border-[#C9B794] px-3 py-6 text-center text-[#78716C]"
+                        className="border border-zinc-400 px-3 py-6 text-center text-zinc-500"
                       >
                         {t(
                           'اس بیچ میں ابھی کوئی طالبِ علم درج نہیں ہے۔',
@@ -674,8 +665,8 @@ export const StudentDirectoryModule: React.FC = () => {
                     </tr>
                   ) : (
                     printRows.map((student, idx) => (
-                      <tr key={student.id}>
-                        <td className="border border-[#C9B794] px-2 py-1.5 font-mono tabular-nums">
+                      <tr key={student.id} className="bg-white">
+                        <td className="border border-zinc-400 px-2 py-1.5 font-mono tabular-nums text-zinc-900">
                           {idx + 1}
                         </td>
                         {visibleColumns.map((col) => {
@@ -686,7 +677,7 @@ export const StudentDirectoryModule: React.FC = () => {
                           return (
                             <td
                               key={col.id}
-                              className={`border border-[#C9B794] px-2.5 py-1.5 ${
+                              className={`border border-zinc-400 px-2.5 py-1.5 text-zinc-900 ${
                                 col.type === 'tel' ? 'font-mono tabular-nums' : ''
                               }`}
                             >
@@ -699,46 +690,6 @@ export const StudentDirectoryModule: React.FC = () => {
                   )}
                 </tbody>
               </table>
-
-              {/* Centered Multilingual Muawineen Funding QR Footer */}
-              <div className="student-print-qr-footer pt-4 border-t border-[#D8C9AA] flex flex-col items-center justify-center text-center gap-2">
-                <p
-                  dir="ltr"
-                  className="student-print-latin text-xs font-black tracking-wide uppercase text-[#064E3B]"
-                >
-                  Muawineen Funding
-                </p>
-                <div className="bg-white p-1.5 rounded-xl border border-[#C9B794] inline-flex items-center justify-center">
-                  <img
-                    src={fundingQrUrl}
-                    alt="Muawineen Funding QR Code"
-                    onError={(e) => {
-                      const img = e.currentTarget;
-                      if (!img.dataset.fallback) {
-                        img.dataset.fallback = '1';
-                        img.src = DEFAULT_MOSQUE_QR_URL;
-                      }
-                    }}
-                    className="w-28 h-28 object-contain"
-                  />
-                </div>
-                <p
-                  dir={rtl ? 'rtl' : 'ltr'}
-                  className={`font-black text-[#064E3B] ${
-                    isUrdu ? 'font-nastaleeq text-lg leading-[1.9]' : isHindi ? 'font-hindi text-sm' : 'student-print-latin text-sm'
-                  }`}
-                >
-                  {qrFooterMessage}
-                </p>
-                {fundingUpiId && (
-                  <p
-                    dir="ltr"
-                    className="student-print-latin font-mono text-[11px] font-bold text-[#44403C]"
-                  >
-                    UPI ID: {fundingUpiId}
-                  </p>
-                )}
-              </div>
             </div>
           </IslamicBookPage>
         </div>
@@ -754,7 +705,7 @@ export const StudentDirectoryModule: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bg-[#FBF6EC] border border-[#D8C9AA] rounded-2xl shadow-xl w-full max-w-sm overflow-hidden"
+            className="bg-white border border-zinc-300 rounded-2xl shadow-xl w-full max-w-sm overflow-hidden"
           >
             <div className="bg-[#064E3B] text-white px-4 py-3 flex items-center justify-between gap-2">
               <h3 className="text-sm font-black">
@@ -782,12 +733,12 @@ export const StudentDirectoryModule: React.FC = () => {
                     key={b}
                     type="button"
                     onClick={() => handlePrintBatch(b)}
-                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-white hover:bg-[#F2E9D6] border border-[#D8C9AA] flex items-center justify-between gap-2 text-start cursor-pointer transition-colors"
+                    className="w-full min-h-[44px] px-3.5 rounded-xl bg-white hover:bg-zinc-100 border border-zinc-300 flex items-center justify-between gap-2 text-start cursor-pointer transition-colors"
                   >
                     <span className="font-bold text-sm text-[#064E3B] truncate">
                       {transliterateText(b, script)}
                     </span>
-                    <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-[#78716C] shrink-0">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-zinc-500 shrink-0">
                       <span>{count}</span>
                       <Printer className="w-3.5 h-3.5 text-[#064E3B]" />
                     </span>
@@ -814,6 +765,7 @@ export const StudentDirectoryModule: React.FC = () => {
           onAuthUpdated={(nextAuth) => setAuthRecord(nextAuth)}
         />
       )}
+      </div>
     </div>
   );
 };

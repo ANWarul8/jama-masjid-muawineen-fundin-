@@ -3,7 +3,7 @@ import { useMosque } from '../context/MosqueContext';
 
 export interface IslamicBookPageProps {
   bookTitle: string;
-  sectionTitle?: string;
+  sectionTitle?: React.ReactNode;
   pageNumber?: string | number;
   footerLeft?: string;
   footerRight?: string;

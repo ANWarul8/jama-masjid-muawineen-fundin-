@@ -953,7 +953,13 @@ html[lang="hi"] .font-arabic {
     border-color: #C9B794 !important;
   }
 
-  /* Student Directory print sheet renders its own top-right brand header & 6% diagonal watermark */
+  /* Student Directory print sheet renders a pure-white page with its own corner logo & 6% diagonal watermark */
+  body.is-printing-student-roster,
+  body.is-printing-book-page:has(.student-directory-print-sheet) {
+    background: #ffffff !important;
+    color: #0a0a0a !important;
+  }
+
   body.is-printing-student-roster .print-brand-watermark,
   body.is-printing-book-page:has(.student-directory-print-sheet) .print-brand-watermark {
     display: none !important;
@@ -987,11 +993,6 @@ html[lang="hi"] .font-arabic {
     transform: rotate(-30deg) !important;
     opacity: 0.06 !important;
     white-space: nowrap !important;
-  }
-
-  body.is-printing-book-page .student-print-qr-footer {
-    break-inside: avoid !important;
-    page-break-inside: avoid !important;
   }
 
   /* Pure-white compact override for Taqreer book-page printing (Fehrist & Month Index) */
